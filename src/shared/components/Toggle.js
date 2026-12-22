@@ -10,12 +10,16 @@ export default function Toggle({
   disabled = false,
   size = "md",
   className,
+  title,
+  "aria-label": ariaLabel,
 }) {
   const sizes = {
-    sm: { track: "w-8 h-4", thumb: "size-3", translate: "translate-x-4" },
-    md: { track: "w-11 h-6", thumb: "size-5", translate: "translate-x-5" },
-    lg: { track: "w-14 h-7", thumb: "size-6", translate: "translate-x-7" },
+    sm: { track: "w-6 h-3.5", thumb: "size-2", left: "left-[3px]", right: "right-[3px]" },
+    md: { track: "w-7 h-4", thumb: "size-2.5", left: "left-[3px]", right: "right-[3px]" },
+    lg: { track: "w-8 h-[18px]", thumb: "size-3", left: "left-[3px]", right: "right-[3px]" },
   };
+
+  const current = sizes[size] || sizes.md;
 
   const handleClick = () => {
     if (!disabled && onChange) onChange(!checked);
@@ -33,34 +37,35 @@ export default function Toggle({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel || label || title}
+        title={title}
         disabled={disabled}
         onClick={handleClick}
         className={cn(
-          "relative inline-flex shrink-0 cursor-pointer rounded-full",
-          "transition-colors duration-200 ease-in-out",
-          "focus:outline-none focus:ring-2 focus:ring-brand-500/30",
-          checked ? "bg-brand-500" : "bg-surface-3",
-          sizes[size].track,
+          "relative inline-flex shrink-0 cursor-pointer items-center rounded-none border border-w-16",
+          "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal",
+          "focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70",
+          checked ? "bg-highlight" : "bg-transparent",
+          current.track,
           disabled && "cursor-not-allowed"
         )}
       >
         <span
           className={cn(
-            "pointer-events-none inline-block rounded-full bg-white shadow-sm",
-            "transform transition duration-200 ease-in-out",
-            checked ? sizes[size].translate : "translate-x-0.5",
-            sizes[size].thumb,
-            "mt-0.5"
+            "pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-none",
+            "transition-[background-color,border-color,color,opacity] duration-[120ms] ease-out",
+            current.thumb,
+            checked ? cn("bg-[#04140d]", current.right) : cn("bg-w-40", current.left)
           )}
         />
       </button>
       {(label || description) && (
         <div className="flex flex-col">
           {label && (
-            <span className="text-sm font-medium text-text-main">{label}</span>
+            <span className="text-[13px] font-medium text-foreground">{label}</span>
           )}
           {description && (
-            <span className="text-xs text-text-muted">{description}</span>
+            <span className="text-[12px] text-muted">{description}</span>
           )}
         </div>
       )}

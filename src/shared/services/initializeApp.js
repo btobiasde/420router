@@ -16,6 +16,8 @@ import {
 import { getMitmStatus, startMitm, loadEncryptedPassword, initDbHooks, restoreToolDNS, removeAllDNSEntriesSync } from "@/mitm/manager";
 import { syncToJson as syncMitmAliasCache } from "@/lib/mitmAliasCache";
 import { killAllBridges } from "@/lib/mcp/stdioSseBridge";
+import { configureClaudeDiscordAlerts } from "@/shared/services/claudeDiscordAlerts.js";
+import { configureCodexDiscordAlerts } from "@/shared/services/codexDiscordAlerts.js";
 
 // Inject correct paths and DB hooks into manager.js (CJS) from ESM context
 (function bootstrapMitm() {
@@ -106,6 +108,8 @@ async function runHeavyStartup() {
   }
 
   configureTunnelMonitoring(settings);
+  configureClaudeDiscordAlerts(settings);
+  configureCodexDiscordAlerts(settings);
 
   if (hasQuotaAutoPingEnabled(settings)) {
     import("@/shared/services/quotaAutoPing")

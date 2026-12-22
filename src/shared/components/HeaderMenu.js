@@ -2,21 +2,19 @@
 
 import { useState, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
-import { useTheme } from "@/shared/hooks/useTheme";
-import ChangelogModal from "./ChangelogModal";
-import { ConfirmModal } from "./Modal";
+import { APP_CONFIG } from "@/shared/constants/config";
 
 function MenuItem({ icon, label, onClick, trailing, danger }) {
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-3 w-full px-4 py-2.5 text-sm transition-colors ${
+      className={`flex h-8 w-full items-center gap-2.5 px-2.5 text-[13px] transition-[background-color,color] duration-150 ease-terminal ${
         danger
-          ? "text-red-500 hover:bg-red-500/10"
-          : "text-text-main hover:bg-black/5 dark:hover:bg-white/5"
+          ? "text-danger hover:bg-danger-soft"
+          : "text-w-90 hover:bg-w-8 hover:text-foreground"
       }`}
     >
-      <span className={`material-symbols-outlined text-[20px] ${danger ? "" : "text-text-muted"}`}>
+      <span className={`material-symbols-outlined text-[16px] ${danger ? "" : "text-icon"}`}>
         {icon}
       </span>
       <span className="flex-1 text-left">{label}</span>
@@ -35,22 +33,7 @@ MenuItem.propTypes = {
 
 export default function HeaderMenu({ onLogout }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [changelogOpen, setChangelogOpen] = useState(false);
-  const [shutdownOpen, setShutdownOpen] = useState(false);
-  const [isShuttingDown, setIsShuttingDown] = useState(false);
-  const { toggleTheme, isDark } = useTheme();
   const menuRef = useRef(null);
-
-  const handleShutdown = async () => {
-    setIsShuttingDown(true);
-    try {
-      await fetch("/api/version/shutdown", { method: "POST" });
-    } catch (e) {
-      // Expected to fail as server shuts down; ignore error
-    }
-    setIsShuttingDown(false);
-    setShutdownOpen(false);
-  };
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -71,30 +54,22 @@ export default function HeaderMenu({ onLogout }) {
       <div className="relative" ref={menuRef}>
         <button
           onClick={() => setIsOpen((v) => !v)}
-          className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all"
+          aria-label="Menu"
+          aria-haspopup="menu"
+          aria-expanded={isOpen}
+          className="tick-corners flex h-8 items-center justify-center gap-2 rounded-none border border-w-10 bg-transparent px-2.5 font-mono text-[13px] leading-none tracking-[0.02em] text-w-70 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:border-w-20"
           title="Menu"
         >
-          <span className="material-symbols-outlined">grid_view</span>
+          <span className="material-symbols-outlined text-[18px]">grid_view</span>
         </button>
 
         {isOpen && (
-          <div className="absolute right-0 top-full mt-2 w-60 bg-surface border border-black/10 dark:border-white/10 rounded-xl shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150 overflow-hidden py-1">
-            <MenuItem
-              icon="history"
-              label="Change Log"
-              onClick={() => { close(); setChangelogOpen(true); }}
-            />
-            <MenuItem
-              icon={isDark ? "light_mode" : "dark_mode"}
-              label="Theme"
-              onClick={() => { toggleTheme(); close(); }}
-            />
-            <MenuItem
-              icon="power_settings_new"
-              label="Shutdown"
-              danger
-              onClick={() => { close(); setShutdownOpen(true); }}
-            />
+          <div className="popup-enter absolute right-0 top-full z-50 mt-1 w-56 origin-top-right overflow-hidden border border-w-16 bg-surface-2 py-1 shadow-[var(--shadow-popup)]">
+            <div className="flex items-center justify-between px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.02em] text-faint">
+              <span>Version</span>
+              <span className="text-w-70">v{APP_CONFIG.version}</span>
+            </div>
+            <div className="my-1 border-t border-w-5" />
             <MenuItem
               icon="logout"
               label="Logout"
@@ -104,19 +79,6 @@ export default function HeaderMenu({ onLogout }) {
           </div>
         )}
       </div>
-
-      <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
-      <ConfirmModal
-        isOpen={shutdownOpen}
-        onClose={() => setShutdownOpen(false)}
-        onConfirm={handleShutdown}
-        title="Close Proxy"
-        message="Are you sure you want to close the proxy server?"
-        confirmText="Close"
-        cancelText="Cancel"
-        variant="danger"
-        loading={isShuttingDown}
-      />
     </>
   );
 }

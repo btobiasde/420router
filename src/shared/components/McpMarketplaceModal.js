@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Modal from "./Modal";
+import { Spinner } from "./Loading";
+import Select from "./Select";
 
 const REGISTRY_ENDPOINT = "/api/cli-tools/cowork-mcp-registry";
 const TOOLS_ENDPOINT = "/api/cli-tools/cowork-mcp-tools";
@@ -112,26 +114,28 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by name or description..."
-            className="flex-1 px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
+            className="flex-1 px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70"
           />
-          <select
+          <Select
+            aria-label="Filter MCP servers"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
-          >
-            <option value="all">All</option>
-            <option value="authless">Authless</option>
-            <option value="oauth">OAuth</option>
-          </select>
+            options={[
+              { value: "all", label: "All" },
+              { value: "authless", label: "Authless" },
+              { value: "oauth", label: "OAuth" },
+            ]}
+            className="w-32"
+          />
         </div>
 
         {error && (
-          <div className="px-2 py-1.5 rounded text-xs bg-red-500/10 text-red-600">{error}</div>
+          <div className="px-2 py-1.5 rounded text-xs bg-danger-soft text-danger">{error}</div>
         )}
 
         {loading && (
-          <div className="flex items-center gap-2 text-text-muted text-xs py-4 justify-center">
-            <span className="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
+          <div className="flex items-center gap-2 text-w-70 text-xs py-4 justify-center">
+            <Spinner size="lg" />
             <span>Loading registry...</span>
           </div>
         )}
@@ -139,7 +143,7 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
         {!loading && (
           <div className="flex flex-col gap-1 max-h-[60vh] overflow-y-auto">
             {filtered.length === 0 && (
-              <div className="text-center text-xs text-text-muted py-6">No servers match filter</div>
+              <div className="text-center text-xs text-w-70 py-6">No servers match filter</div>
             )}
             {filtered.map((s) => {
               const added = addedSet.has(s.slug || s.name);
@@ -151,7 +155,7 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
               const selectedCount = Object.values(sel).filter(Boolean).length;
               return (
                 <div key={s.url} className="rounded border border-transparent hover:border-border">
-                  <div className="flex items-start gap-2 px-2 py-2 hover:bg-black/5 dark:hover:bg-white/5">
+                  <div className="flex items-start gap-2 px-2 py-2 hover:bg-w-5">
                     {s.iconUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={s.iconUrl} alt="" className="size-7 rounded shrink-0 object-contain" onError={(e) => { e.target.style.display = "none"; }} loading="lazy" decoding="async" />
@@ -162,26 +166,26 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-medium text-xs">{s.title}</span>
                         {s.oauth ? (
-                          <span className="px-1 py-0.5 text-[9px] rounded bg-amber-500/10 text-amber-600">OAuth</span>
+                          <span className="px-1 py-0.5 text-[9px] rounded bg-warning-soft text-warning">OAuth</span>
                         ) : (
-                          <span className="px-1 py-0.5 text-[9px] rounded bg-green-500/10 text-green-600">Authless</span>
+                          <span className="px-1 py-0.5 text-[9px] rounded bg-highlight-soft text-highlight">Authless</span>
                         )}
                         {s.toolCount > 0 && (
-                          <span className="text-[10px] text-text-muted">{s.toolCount} tools</span>
+                          <span className="text-[10px] text-w-70">{s.toolCount} tools</span>
                         )}
                       </div>
                       {s.description && (
-                        <p className="text-[10px] text-text-muted line-clamp-2 mt-0.5">{s.description}</p>
+                        <p className="text-[10px] text-w-70 line-clamp-2 mt-0.5">{s.description}</p>
                       )}
                     </div>
                     <button
                       onClick={() => added ? null : expandServer(s)}
                       disabled={added}
-                      className={`shrink-0 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                      className={`shrink-0 px-2 py-1 rounded text-[10px] font-medium transition-[background-color,border-color,color,opacity] duration-150 ease-terminal ${
                         added
-                          ? "bg-green-500/10 text-green-600 cursor-default"
+                          ? "bg-highlight-soft text-highlight cursor-default"
                           : expanded
-                          ? "bg-surface border border-border text-text-muted hover:bg-black/5"
+                          ? "bg-surface border border-border text-w-70 hover:bg-w-5"
                           : "bg-primary/10 border border-primary/40 text-primary hover:bg-primary/20"
                       }`}
                     >
@@ -191,35 +195,35 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
                   {expanded && (
                     <div className="px-3 py-2 bg-surface/40 border-t border-border flex flex-col gap-2">
                       {isLoadingTools && (
-                        <div className="flex items-center gap-2 text-text-muted text-[10px] py-1">
-                          <span className="material-symbols-outlined animate-spin text-[14px]">progress_activity</span>
+                        <div className="flex items-center gap-2 text-w-70 text-[10px] py-1">
+                          <Spinner size="sm" />
                           <span>Probing server for tools...</span>
                         </div>
                       )}
                       {!isLoadingTools && cache?.requiresAuth && (
-                        <p className="text-[10px] text-amber-600 bg-amber-500/10 px-2 py-1 rounded">
+                        <p className="text-[10px] text-warning bg-warning-soft px-2 py-1 rounded">
                           🔐 OAuth required. Add now and authenticate after Apply; tool list will be discovered after first connect.
                         </p>
                       )}
                       {!isLoadingTools && cache?.error && !cache?.requiresAuth && (
-                        <p className="text-[10px] text-red-600 bg-red-500/10 px-2 py-1 rounded">Probe failed: {cache.error}</p>
+                        <p className="text-[10px] text-danger bg-danger-soft px-2 py-1 rounded">Probe failed: {cache.error}</p>
                       )}
                       {!isLoadingTools && toolKeys.length === 0 && !cache?.requiresAuth && !cache?.error && (
-                        <p className="text-[10px] text-text-muted">No tools advertised by server.</p>
+                        <p className="text-[10px] text-w-70">No tools advertised by server.</p>
                       )}
                       {!isLoadingTools && toolKeys.length > 0 && (
                         <>
                           <div className="flex items-center justify-between">
-                            <span className="text-[10px] text-text-muted">{selectedCount}/{toolKeys.length} tools enabled</span>
+                            <span className="text-[10px] text-w-70">{selectedCount}/{toolKeys.length} tools enabled</span>
                             <div className="flex gap-1">
                               <button onClick={() => setAllTools(s.url, true)} className="text-[10px] text-primary hover:underline">All</button>
-                              <span className="text-[10px] text-text-muted">·</span>
+                              <span className="text-[10px] text-w-70">·</span>
                               <button onClick={() => setAllTools(s.url, false)} className="text-[10px] text-primary hover:underline">None</button>
                             </div>
                           </div>
                           <div className="grid grid-cols-2 gap-1 max-h-40 overflow-y-auto">
                             {toolKeys.map((t) => (
-                              <label key={t} className="flex items-center gap-1.5 text-[10px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 px-1 rounded">
+                              <label key={t} className="flex items-center gap-1.5 text-[10px] cursor-pointer hover:bg-w-5 px-1 rounded">
                                 <input
                                   type="checkbox"
                                   checked={!!sel[t]}
@@ -234,7 +238,7 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
                       )}
                       <button
                         onClick={() => confirmAdd(s)}
-                        className="self-end px-2 py-1 rounded text-[10px] font-medium bg-primary text-white hover:bg-primary/90"
+                        className="self-end px-2 py-1 rounded text-[10px] font-medium bg-primary text-foreground hover:bg-primary/90"
                       >
                         ✓ Confirm Add
                       </button>
@@ -246,7 +250,7 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
           </div>
         )}
 
-        <div className="text-[10px] text-text-muted text-right">
+        <div className="text-[10px] text-w-70 text-right">
           {filtered.length} of {servers.length} servers
         </div>
       </div>

@@ -2,60 +2,85 @@
 
 import { cn } from "@/shared/utils/cn";
 
-// Spinner loading
-export function Spinner({ size = "md", className }) {
-  const sizes = {
-    sm: "size-4",
-    md: "size-6",
-    lg: "size-8",
-    xl: "size-12",
-  };
+const sizes = {
+  xs: "size-3",
+  sm: "size-3.5",
+  md: "size-4",
+  lg: "size-5",
+  xl: "size-8",
+};
 
+export function Spinner({ size = "md", className, label = "Loading" }) {
   return (
     <span
-      className={cn(
-        "material-symbols-outlined animate-spin text-brand-500",
-        sizes[size],
-        className
-      )}
+      role="status"
+      aria-label={label}
+      className={cn("inline-flex shrink-0 items-center justify-center text-current", sizes[size] || sizes.md, className)}
     >
-      progress_activity
+      <svg
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+        className="spinner-svg block size-full animate-spin"
+        fill="none"
+      >
+        <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.5" opacity="0.2" />
+        <path d="M14.5 8a6.5 6.5 0 0 0-6.5-6.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+      </svg>
     </span>
   );
 }
 
-// Full page loading
-export function PageLoading({ message = "Loading..." }) {
+function SkelLine({ className }) {
+  return <div className={cn("skel", className)} />;
+}
+
+export function PageLoading({ message }) {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-bg">
-      <Spinner size="xl" />
-      <p className="mt-4 text-text-muted">{message}</p>
+    <div className="flex flex-col gap-8" role="status" aria-busy="true" aria-label={message || "Loading page"}>
+      <div className="flex flex-col gap-3">
+        <SkelLine className="h-7 w-48" />
+        <SkelLine className="h-3.5 w-80 max-w-full" />
+      </div>
+      <div className="grid grid-cols-1 gap-px border border-w-10 bg-w-10 sm:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="flex flex-col gap-3 bg-surface px-5 pb-5 pt-[18px]">
+            <SkelLine className="h-3 w-24" />
+            <SkelLine className="h-7 w-32" />
+            <SkelLine className="h-3 w-20" />
+          </div>
+        ))}
+      </div>
+      <div className="border border-w-10 bg-surface">
+        <div className="flex h-11 items-center justify-between border-b border-w-8 px-4">
+          <SkelLine className="h-3 w-28" />
+          <SkelLine className="h-6 w-20" />
+        </div>
+        <div className="flex flex-col">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="flex h-10 items-center gap-4 border-b border-w-5 px-4 last:border-b-0">
+              <SkelLine className="h-3 w-40" />
+              <SkelLine className="h-3 w-16" />
+              <SkelLine className="ml-auto h-3 w-24" />
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
-// Skeleton loading
 export function Skeleton({ className, ...props }) {
-  return (
-    <div
-      className={cn(
-        "animate-pulse rounded-[10px] bg-surface-2",
-        className
-      )}
-      {...props}
-    />
-  );
+  return <div className={cn("skel rounded-none", className)} {...props} />;
 }
 
-// Card skeleton
 export function CardSkeleton() {
   return (
-    <div className="p-6 rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
-      <div className="flex items-center justify-between mb-4">
-        <Skeleton className="h-4 w-24" />
-        <Skeleton className="size-10 rounded-[10px]" />
+    <div className="flex flex-col gap-3 border border-w-10 bg-surface p-4">
+      <div className="flex items-center justify-between">
+        <Skeleton className="h-3.5 w-24" />
+        <Skeleton className="size-8" />
       </div>
-      <Skeleton className="h-8 w-16 mb-2" />
+      <Skeleton className="h-8 w-16" />
       <Skeleton className="h-3 w-20" />
     </div>
   );

@@ -10,6 +10,7 @@ import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import { QUOTA_AUTOPING_CONFIG } from "@/shared/constants/config";
+import { getScheduleState } from "@/lib/accountSchedule/state.js";
 import { getDuePingSlot, normalizePingSchedule } from "@/shared/services/quotaPingSchedule";
 
 const C = QUOTA_AUTOPING_CONFIG;
@@ -215,7 +216,9 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
     return;
   }
 
-  const usage = await handler.getUsage(connection.accessToken, proxyOptions);
+  const usage = await handler.getUsage(connection.accessToken, proxyOptions, {
+    observe: connection.id ? { id: connection.id, name: connection.name || connection.email || connection.id } : null,
+  });
   const quotas = usage?.quotas || {};
   const quota = quotas?.[providerConfig.quotaKey];
   let resetAt = quota?.resetAt;
@@ -293,6 +296,7 @@ function createDefaultDeps() {
 
 export async function runQuotaAutoPingTick(deps = createDefaultDeps(), state = g) {
   if (state.running) return;
+  if (globalThis.__liveSessions?.draining) return;
   state.running = true;
   try {
     const settings = await deps.getSettings();
@@ -310,6 +314,8 @@ export async function runQuotaAutoPingTick(deps = createDefaultDeps(), state = g
       // reactive ping left off.
       const targets = conns.filter((conn) => (
         conn.authType === "oauth"
+        // A ping starts a 5h window: never on an account outside its usage hours.
+        && getScheduleState(conn)?.open !== false
         && (enabledMap[conn.id] === true || normalizePingSchedule(scheduleMap[conn.id]) !== null)
       ));
       for (const conn of targets) {

@@ -3,12 +3,13 @@
 import { useState } from "react";
 import PropTypes from "prop-types";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
+import { providerIconToneClass } from "@/shared/constants/providerIconTone";
 
 function resolveSrc(src, providerId) {
   if (providerId) return getProviderIconSrc(providerId);
   if (!src) return null;
-  const m = String(src).match(/^\/providers\/([^/]+)\.png$/i);
-  if (m) return getProviderIconSrc(m[1]);
+  const m = String(src).match(/^\/providers\/([^/]+)\.(png|svg)$/i);
+  if (m) return getProviderIconSrc(m[2].toLowerCase() === "png" ? m[1] : m[0]);
   return src;
 }
 
@@ -21,13 +22,22 @@ export default function ProviderIcon({
   fallbackText = "?",
   fallbackColor,
 }) {
-  const effectiveSrc = resolveSrc(src, providerId);
-  const [errored, setErrored] = useState(false);
+  const resolvedSrc = resolveSrc(src, providerId);
+  const [failedSrc, setFailedSrc] = useState(null);
+  const [svgFallbackFor, setSvgFallbackFor] = useState(null);
+
+  const errored = failedSrc === resolvedSrc;
+  const svgFallback = svgFallbackFor === resolvedSrc;
+
+  const effectiveSrc =
+    svgFallback && typeof resolvedSrc === "string" && resolvedSrc.endsWith(".png")
+      ? `${resolvedSrc.slice(0, -4)}.svg`
+      : resolvedSrc;
 
   if (!effectiveSrc || errored) {
     return (
       <span
-        className={`inline-flex items-center justify-center font-bold rounded-lg ${className}`.trim()}
+        className={`inline-flex items-center justify-center font-bold rounded-none ${className}`.trim()}
         style={{
           width: size,
           height: size,
@@ -46,14 +56,18 @@ export default function ProviderIcon({
       alt={alt}
       width={size}
       height={size}
-      className={className}
+      className={`object-contain ${providerIconToneClass(effectiveSrc)} ${className}`.trim()}
       loading="lazy"
       decoding="async"
       onError={() => {
-        const m = effectiveSrc.match(/^\/providers\/([^/]+)\.png$/i);
+        if (!svgFallback && effectiveSrc.endsWith(".png")) {
+          setSvgFallbackFor(resolvedSrc);
+          return;
+        }
+        const m = resolveSrc ? String(resolvedSrc).match(/^\/providers\/([^/]+\.(?:png|svg))$/i) : null;
         if (m) markProviderIconMissing(m[1]);
         if (providerId) markProviderIconMissing(providerId);
-        setErrored(true);
+        setFailedSrc(resolvedSrc);
       }}
     />
   );

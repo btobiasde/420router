@@ -14,6 +14,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
     name: "",
     priority: 1,
     apiKey: "",
+    budgetUsd: "",
+    maxAgents: "",
   });
   const [azureData, setAzureData] = useState({
     azureEndpoint: "",
@@ -37,6 +39,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         name: connection.name || "",
         priority: connection.priority || 1,
         apiKey: "",
+        budgetUsd: "",
+        maxAgents: connection.providerSpecificData?.maxAgents ?? "",
       });
       // Load Azure-specific data if present
       if (connection.provider === "azure" && connection.providerSpecificData) {
@@ -78,11 +82,14 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const isCompatible = connection
     ? (isOpenAICompatibleProvider(connection.provider) || isAnthropicCompatibleProvider(connection.provider))
     : false;
+  const isOpenAICompatible = connection ? isOpenAICompatibleProvider(connection.provider) : false;
   const providerRegions = connection ? (AI_PROVIDERS?.[connection.provider]?.regions || null) : null;
 
-  // Build providerSpecificData for region-aware providers
+  // Build providerSpecificData for region-aware providers. The response only
+  // carries has<Name> markers for secrets, so spreading it back would echo
+  // markers into storage - send only the field this form actually edits.
   const buildRegionSpecificData = () => {
-    if (providerRegions && region) return { ...((connection?.providerSpecificData) || {}), region };
+    if (providerRegions && region) return { region };
     return undefined;
   };
 
@@ -198,7 +205,23 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       if (providerRegions && region) {
         updates.providerSpecificData = buildRegionSpecificData();
       }
+      if (!isOAuth && formData.budgetUsd !== "") {
+        const amount = Number(String(formData.budgetUsd).replace(",", "."));
+        updates.providerSpecificData = {
+          ...(updates.providerSpecificData || {}),
+          budgetUsd: Number.isFinite(amount) && amount > 0 ? amount : null,
+          budgetSince: Number.isFinite(amount) && amount > 0 ? new Date().toISOString() : null,
+        };
+      }
       
+      if (isOpenAICompatible) {
+        const parsedMaxAgents = Number.parseInt(String(formData.maxAgents), 10);
+        updates.providerSpecificData = {
+          ...(updates.providerSpecificData || {}),
+          maxAgents: Number.isFinite(parsedMaxAgents) && parsedMaxAgents > 0 ? parsedMaxAgents : null,
+        };
+      }
+
       await onSave(updates);
     } finally {
       setSaving(false);
@@ -217,8 +240,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           placeholder={isOAuth ? "Account name" : "Production Key"}
         />
         {isOAuth && connection.email && (
-          <div className="bg-sidebar/50 p-3 rounded-lg">
-            <p className="text-sm text-text-muted mb-1">Email</p>
+          <div className="bg-sidebar/50 p-3 rounded-none">
+            <p className="text-sm text-w-70 mb-1">Email</p>
             <p className="font-medium">{connection.email}</p>
           </div>
         )}
@@ -228,6 +251,35 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           value={formData.priority}
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value, 10) || 1 })}
         />
+        {isOpenAICompatible && (
+          <Input
+            label="Max concurrent agents"
+            type="number"
+            min="0"
+            step="1"
+            placeholder="e.g. 8"
+            value={formData.maxAgents}
+            onChange={(e) => setFormData({ ...formData, maxAgents: e.target.value })}
+            hint="Concurrent requests this account may run at once (plan agent limit). Leave empty for no limit."
+          />
+        )}
+
+        {!isOAuth && (
+          <div className="flex flex-col gap-1">
+            <Input
+              label="Current balance (USD)"
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder={connection.budget ? `${connection.budget.remainingUsd.toFixed(2)} left (estimate)` : "e.g. 400"}
+              value={formData.budgetUsd}
+              onChange={(e) => setFormData({ ...formData, budgetUsd: e.target.value })}
+            />
+            <p className="text-xs text-w-70">
+              Enter the balance shown in the Anthropic Console. The router subtracts its own usage at list price from now on. Leave empty to keep the current value, enter 0 to stop tracking.
+            </p>
+          </div>
+        )}
 
         {!isOAuth && (
           <>
@@ -256,7 +308,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
 
         {isAzure && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+          <div className="bg-sidebar/50 p-4 rounded-none border border-accent/20">
             <h3 className="font-semibold mb-3 text-sm">Azure OpenAI Configuration</h3>
             <div className="flex flex-col gap-3">
               <Input
@@ -292,11 +344,11 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
 
         {usesAwsCredentialForm && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+          <div className="bg-sidebar/50 p-4 rounded-none border border-accent/20">
             <h3 className="font-semibold mb-3 text-sm">AWS Bedrock Credentials</h3>
             <div className="flex flex-col gap-3">
               <Input
-                label="AWS Profile (SSO — recommended)"
+                label="AWS Profile (SSO - recommended)"
                 value={awsData.profile}
                 onChange={(e) => setAwsData({ ...awsData, profile: e.target.value })}
                 placeholder="my-sso-profile"
@@ -323,7 +375,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
                 hint="Leave blank to keep the saved token. Enter a new token to replace it."
                 disabled={clearAwsSessionToken}
               />
-              <label className="flex items-center gap-2 text-sm text-text-muted">
+              <label className="flex items-center gap-2 text-sm text-w-70">
                 <input
                   type="checkbox"
                   checked={clearAwsSessionToken}

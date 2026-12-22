@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import PropTypes from "prop-types";
-import { Modal, Button, Input } from "@/shared/components";
+import { Modal, Button, Input } from "@/shared/components/ui";
 
 /**
  * iFlow Cookie Authentication Modal
@@ -62,12 +62,12 @@ export default function IFlowCookieModal({ isOpen, onSuccess, onClose }) {
           <div className="text-center py-8">
             <div className="text-6xl mb-4">✅</div>
             <p className="text-lg font-medium text-text-primary">Authentication Successful!</p>
-            <p className="text-sm text-text-muted mt-2">Fresh API key obtained</p>
+            <p className="text-sm text-w-70 mt-2">Fresh API key obtained</p>
           </div>
         ) : (
           <>
             <div className="space-y-2">
-              <p className="text-sm text-text-muted">
+              <p className="text-sm text-w-70">
                 To get a fresh API key, paste your browser cookie from{" "}
                 <a
                   href="https://platform.iflow.cn"
@@ -78,9 +78,9 @@ export default function IFlowCookieModal({ isOpen, onSuccess, onClose }) {
                   platform.iflow.cn
                 </a>
               </p>
-              <div className="bg-surface-secondary p-3 rounded-lg text-xs space-y-2">
+              <div className="bg-surface-secondary p-3 rounded-none text-xs space-y-2">
                 <p className="font-medium text-text-primary">How to get cookie:</p>
-                <ol className="list-decimal list-inside space-y-1 text-text-muted">
+                <ol className="list-decimal list-inside space-y-1 text-w-70">
                   <li>Open platform.iflow.cn in your browser</li>
                   <li>Login to your account</li>
                   <li>Open DevTools (F12) → Application/Storage → Cookies</li>
@@ -98,14 +98,14 @@ export default function IFlowCookieModal({ isOpen, onSuccess, onClose }) {
                 value={cookie}
                 onChange={(e) => setCookie(e.target.value)}
                 placeholder="BXAuth=xxx; ..."
-                className="w-full px-3 py-2 bg-surface-secondary border border-border rounded-lg text-sm text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                className="w-full px-3 py-2 bg-surface-secondary border border-border rounded-none text-sm text-text-primary placeholder-text-muted focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 resize-none"
                 rows={4}
                 disabled={loading}
               />
             </div>
 
             {error && (
-              <div className="p-3 bg-error/10 border border-error/20 rounded-lg">
+              <div className="p-3 bg-error/10 border border-error/20 rounded-none">
                 <p className="text-sm text-error">{error}</p>
               </div>
             )}

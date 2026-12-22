@@ -1,21 +1,30 @@
 "use client";
 
+import Link from "next/link";
 import { cn } from "@/shared/utils/cn";
+import { Spinner } from "./Loading";
 
 const variants = {
-  primary: "bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
-  secondary: "bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50",
-  outline: "border border-border text-text-main hover:bg-surface-2 hover:border-brand-500/40",
-  ghost: "text-text-muted hover:bg-surface-2 hover:text-text-main",
-  danger: "bg-red-500 hover:bg-red-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
-  success: "bg-green-600 hover:bg-green-700 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
+  primary:
+    "tick-corners tick-out border text-accent-foreground [--plate:var(--color-accent)] hover:[--plate:var(--color-accent-strong)] active:[--plate:var(--color-accent-press)] disabled:opacity-50",
+  secondary:
+    "tick-corners border border-w-10 bg-background text-w-90 hover:border-w-16 hover:bg-surface hover:text-foreground active:bg-surface-2 disabled:opacity-50",
+  outline:
+    "border border-w-10 bg-transparent text-w-90 hover:border-w-16 hover:bg-w-5 active:bg-w-8 disabled:opacity-50",
+  ghost:
+    "text-w-90 hover:bg-w-5 hover:text-foreground active:bg-w-8 disabled:opacity-50",
+  danger:
+    "tick-corners tick-danger text-danger hover:bg-danger-soft active:bg-danger-soft disabled:opacity-50",
+  success:
+    "bg-highlight text-accent-foreground hover:bg-highlight/90 active:bg-highlight/80 disabled:opacity-50",
 };
 
 const sizes = {
-  xs: "h-6 px-2.5 text-[11px] rounded-[6px] gap-1.5",
-  sm: "h-7 px-3 text-xs rounded-[8px]",
-  md: "h-9 px-4 text-sm rounded-[10px]",
-  lg: "h-11 px-6 text-sm rounded-[10px]",
+  xs: "h-6 px-2 text-xs gap-1",
+  sm: "h-7 px-2.5 text-[13px] gap-1.5",
+  md: "h-8 px-3 text-[13px] gap-1.5",
+  lg: "h-9 px-3 text-[13px] gap-1.5",
+  icon: "size-6 px-0",
 };
 
 export default function Button({
@@ -27,30 +36,49 @@ export default function Button({
   disabled = false,
   loading = false,
   fullWidth = false,
+  href,
   className,
   ...props
 }) {
+  const classNameValue = cn(
+    "inline-flex select-none items-center justify-center rounded-none font-medium tracking-[-0.13px] [&_svg]:size-3.5",
+    "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal",
+    "focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 focus:outline-none",
+    "disabled:cursor-not-allowed",
+    variants[variant] || variants.primary,
+    sizes[size] || sizes.md,
+    fullWidth && "w-full",
+    className
+  );
+
+  if (href) {
+    return (
+      <Link href={href} className={classNameValue} {...props}>
+        {icon ? (
+          <span className="material-symbols-outlined text-[14px]">{icon}</span>
+        ) : null}
+        {children}
+        {iconRight ? (
+          <span className="material-symbols-outlined text-[14px]">{iconRight}</span>
+        ) : null}
+      </Link>
+    );
+  }
+
   return (
     <button
-      className={cn(
-        "inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer",
-        "active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100",
-        variants[variant],
-        sizes[size],
-        fullWidth && "w-full",
-        className
-      )}
+      className={classNameValue}
       disabled={disabled || loading}
       {...props}
     >
-      {loading ? (
-        <span className={cn("material-symbols-outlined animate-spin", size === "xs" ? "text-[14px]" : "text-[18px]")}>progress_activity</span>
+      {loading || icon === "progress_activity" ? (
+        <Spinner size="sm" className="text-current" />
       ) : icon ? (
-        <span className={cn("material-symbols-outlined", size === "xs" ? "text-[14px]" : "text-[18px]")}>{icon}</span>
+        <span className="material-symbols-outlined text-[14px]">{icon}</span>
       ) : null}
       {children}
       {iconRight && !loading && (
-        <span className={cn("material-symbols-outlined", size === "xs" ? "text-[14px]" : "text-[18px]")}>{iconRight}</span>
+        <span className="material-symbols-outlined text-[14px]">{iconRight}</span>
       )}
     </button>
   );

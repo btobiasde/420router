@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/shared/utils/cn";
+import useDialogBehavior from "@/shared/hooks/useDialogBehavior";
 import Button from "./Button";
-import Tooltip from "./Tooltip";
 
 export default function Modal({
   isOpen,
@@ -13,102 +14,99 @@ export default function Modal({
   footer,
   size = "md",
   closeOnOverlay = true,
-  showTrafficLights = true,
+  showTrafficLights = false,
   className,
 }) {
-  const sizes = {
-    sm: "max-w-sm",
-    md: "max-w-md",
-    lg: "max-w-lg",
-    xl: "max-w-xl",
-    full: "max-w-4xl",
-  };
+  const panelRef = useRef(null);
+  const [mounted, setMounted] = useState(false);
+  const [visible, setVisible] = useState(isOpen);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
+      setVisible(true);
+      setClosing(false);
+      return undefined;
     }
-    return () => { document.body.style.overflow = ""; };
-  }, [isOpen]);
+    if (!visible) return undefined;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setVisible(false);
+      setClosing(false);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, visible]);
 
-  useEffect(() => {
-    const handleEscape = (e) => {
-      if (e.key === "Escape" && isOpen) onClose();
-    };
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, [isOpen, onClose]);
+  const sizes = {
+    sm: "max-w-[420px]",
+    md: "max-w-[560px]",
+    lg: "max-w-[760px]",
+    xl: "max-w-[880px]",
+    "2xl": "max-w-[640px]",
+    "3xl": "max-w-[768px]",
+    "6xl": "max-w-[1152px]",
+    full: "max-w-[960px]",
+  };
 
-  if (!isOpen) return null;
+  const active = isOpen && mounted;
+  useDialogBehavior({ isOpen: active, onClose, panelRef });
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Overlay */}
+  if (!visible || !mounted) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6" role="presentation">
       <div
-        className="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"
+        className={cn("absolute inset-0 bg-scrim backdrop-blur-[2px]", closing ? "scrim-leave" : "scrim-enter")}
         onClick={closeOnOverlay ? onClose : undefined}
+        aria-hidden="true"
       />
 
-      {/* Modal content */}
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || "Dialog"}
+        tabIndex={-1}
+        data-state={closing ? "ending" : "open"}
         className={cn(
-          "relative w-full bg-surface",
-          "border border-border-subtle",
-          "rounded-[14px] shadow-[var(--shadow-elev)]",
-          "fade-in",
-          sizes[size],
+          "modal-panel relative flex w-full flex-col overflow-hidden border border-w-10 bg-surface text-text-main shadow-[var(--shadow-popup)] focus:outline-none",
+          closing ? "modal-leave" : "modal-enter",
+          sizes[size] || sizes.md,
           className
         )}
       >
-        {/* Header */}
         {(title || showTrafficLights) && (
-          <div className="flex items-center justify-between p-2 border-b border-border-subtle">
-            <div className="flex items-center">
-              {/* Traffic lights — desktop only */}
-              {showTrafficLights && (
-                <div className="hidden md:flex items-center gap-2 mr-4 ml-2">
-                  <Tooltip text="Close" position="top" color="#FF5F56">
-                    <button
-                      onClick={onClose}
-                      aria-label="Close"
-                      title="Close"
-                      className="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-all cursor-pointer flex items-center justify-center group/dot"
-                    >
-                      <span className="text-[9px] font-bold text-white opacity-0 group-hover/dot:opacity-100 transition-opacity leading-none">✕</span>
-                    </button>
-                  </Tooltip>
-                  <div className="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed" />
-                  <div className="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed" />
-                </div>
-              )}
+          <div className="flex shrink-0 items-center justify-between gap-3 h-11 px-4 border-b border-w-8">
+            <div className="flex min-w-0 items-center gap-2">
               {title && (
-                <h2 className="text-lg font-semibold text-text-main">{title}</h2>
+                <h2 className="truncate text-[13px] font-medium text-text-main tracking-tight">{title}</h2>
               )}
             </div>
-            {/* X button — mobile only */}
             <button
+              type="button"
               onClick={onClose}
               aria-label="Close"
-              className="md:hidden p-1.5 rounded-[10px] text-text-muted hover:bg-surface-2 hover:text-text-main transition-colors"
+              className="flex size-7 shrink-0 items-center justify-center text-muted hover:bg-w-5 hover:text-text-main transition-[background-color,color] duration-150 ease-terminal focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70"
             >
-              <span className="material-symbols-outlined text-[20px]">close</span>
+              <span className="material-symbols-outlined text-[18px]">close</span>
             </button>
           </div>
         )}
 
-        {/* Body */}
-        <div className="p-6 max-h-[calc(85vh-100px)] overflow-y-auto custom-scrollbar">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 custom-scrollbar">{children}</div>
 
-        {/* Footer */}
         {footer && (
-          <div className="flex items-center justify-end gap-3 p-6 border-t border-border-subtle">
+          <div className="flex shrink-0 items-center justify-end gap-2 px-4 py-3 border-t border-w-8">
             {footer}
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

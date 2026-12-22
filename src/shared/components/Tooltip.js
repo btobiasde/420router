@@ -7,7 +7,6 @@ export default function Tooltip({ text, children, position = "top", color }) {
   const anchorRef = useRef(null);
   const [style, setStyle] = useState(null);
 
-  // Render via portal + fixed positioning so overflow/scroll ancestors can't clip the bubble
   const handleMouseEnter = () => {
     const rect = anchorRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -27,11 +26,17 @@ export default function Tooltip({ text, children, position = "top", color }) {
       className="relative inline-flex"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={() => setStyle(null)}
+      onFocus={handleMouseEnter}
+      onBlur={() => setStyle(null)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setStyle(null);
+      }}
     >
       {children}
       {style && createPortal(
         <div
-          className={`pointer-events-none z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug text-white whitespace-normal ${color ? "" : "bg-gray-900"}`}
+          role="tooltip"
+          className={`pointer-events-none z-[80] w-max max-w-56 rounded-none border border-w-10 px-2 py-1 text-[11px] leading-snug text-foreground whitespace-normal shadow-[var(--shadow-popup)] ${color ? "" : "bg-surface-2"}`}
           style={{ ...style, ...(color ? { backgroundColor: color } : {}) }}
         >
           {text}

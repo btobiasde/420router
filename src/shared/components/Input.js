@@ -18,17 +18,17 @@ export default function Input({
   ...props
 }) {
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
+    <div className={cn("flex flex-col gap-1", className)}>
       {label && (
-        <label htmlFor={props.id} className="text-sm font-medium text-text-main">
+        <label htmlFor={props.id} className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">
           {label}
-          {required && <span className="text-red-500 ml-1">*</span>}
+          {required && <span className="text-danger ml-0.5">*</span>}
         </label>
       )}
       <div className="relative">
         {icon && (
-          <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-text-muted">
-            <span className="material-symbols-outlined text-[20px]">{icon}</span>
+          <div className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-icon">
+            <span className="material-symbols-outlined text-[14px]">{icon}</span>
           </div>
         )}
         <input
@@ -38,27 +38,27 @@ export default function Input({
           onChange={onChange}
           disabled={disabled}
           className={cn(
-            "w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px]",
-            "border border-transparent placeholder-text-muted/70",
-            "focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40",
-            "transition-all duration-150 ease-out disabled:opacity-50 disabled:cursor-not-allowed",
-            // iOS zoom fix
-            "text-[16px] sm:text-sm",
-            icon && "pl-10",
-            error && "ring-1 ring-red-500 focus:ring-2 focus:ring-red-500/40 border-red-500/40",
+            "w-full h-8 px-2.5 text-[13px] text-foreground bg-well rounded-none",
+            "border border-w-10 placeholder:text-faint",
+            "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal",
+            "hover:border-w-16 focus:border-w-40 focus:outline-none",
+            "focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70",
+            "disabled:opacity-50 disabled:cursor-not-allowed",
+            icon && "pl-8",
+            error && "border-danger hover:border-danger focus:border-danger",
             inputClassName
           )}
           {...props}
         />
       </div>
       {error && (
-        <p className="text-xs text-red-500 flex items-center gap-1">
-          <span className="material-symbols-outlined text-[14px]">error</span>
+        <p className="text-[11px] text-danger flex items-center gap-1">
+          <span className="material-symbols-outlined text-[13px]">error</span>
           {error}
         </p>
       )}
       {hint && !error && (
-        <p className="text-xs text-text-muted">{hint}</p>
+        <p className="text-[11px] text-faint">{hint}</p>
       )}
     </div>
   );

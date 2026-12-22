@@ -10,56 +10,28 @@ export default function Avatar({
   className,
 }) {
   const sizes = {
-    xs: "size-6 text-xs",
-    sm: "size-8 text-sm",
-    md: "size-10 text-base",
-    lg: "size-12 text-lg",
-    xl: "size-16 text-xl",
+    xs: "size-6 text-[11px]",
+    sm: "size-8 text-[12px]",
+    md: "size-10 text-[13px]",
+    lg: "size-12 text-[14px]",
+    xl: "size-16 text-[18px]",
   };
 
-  // Get initials from name
-  const getInitials = (name) => {
-    if (!name) return "?";
-    const parts = name.split(" ");
+  const getInitials = (value) => {
+    if (!value) return "?";
+    const parts = value.trim().split(/\s+/);
     if (parts.length >= 2) {
       return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
     }
-    return name.substring(0, 2).toUpperCase();
-  };
-
-  // Generate color from name
-  const getColorFromName = (name) => {
-    if (!name) return "bg-primary";
-    const colors = [
-      "bg-red-500",
-      "bg-orange-500",
-      "bg-amber-500",
-      "bg-yellow-500",
-      "bg-lime-500",
-      "bg-green-500",
-      "bg-emerald-500",
-      "bg-teal-500",
-      "bg-cyan-500",
-      "bg-sky-500",
-      "bg-blue-500",
-      "bg-indigo-500",
-      "bg-violet-500",
-      "bg-purple-500",
-      "bg-fuchsia-500",
-      "bg-pink-500",
-      "bg-rose-500",
-    ];
-    const index = name.charCodeAt(0) % colors.length;
-    return colors[index];
+    return value.substring(0, 2).toUpperCase();
   };
 
   if (src) {
     return (
       <div
         className={cn(
-          "rounded-full bg-cover bg-center bg-no-repeat",
-          "ring-2 ring-white dark:ring-surface-dark shadow-sm",
-          sizes[size],
+          "rounded-none bg-cover bg-center bg-no-repeat border border-w-10",
+          sizes[size] || sizes.md,
           className
         )}
         style={{ backgroundImage: `url(${src})` }}
@@ -72,10 +44,9 @@ export default function Avatar({
   return (
     <div
       className={cn(
-        "rounded-full flex items-center justify-center font-semibold text-white",
-        "ring-2 ring-white dark:ring-surface-dark shadow-sm",
-        sizes[size],
-        getColorFromName(name),
+        "rounded-none flex items-center justify-center font-mono font-medium",
+        "bg-surface-2 border border-w-10 text-foreground",
+        sizes[size] || sizes.md,
         className
       )}
       role="img"
@@ -85,4 +56,3 @@ export default function Avatar({
     </div>
   );
 }
-

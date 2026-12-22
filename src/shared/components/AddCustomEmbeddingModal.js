@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import { Modal, Input, Button, Badge } from "@/shared/components";
+import { Modal, Input, Button, Badge } from "@/shared/components/ui";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
@@ -95,14 +95,14 @@ export default function AddCustomEmbeddingModal({ isOpen, onClose, onCreated, on
       return (
         <>
           <Badge variant="success">Valid</Badge>
-          {dimensions && <span className="text-sm text-text-muted">{dimensions} dims</span>}
+          {dimensions && <span className="text-sm text-w-70">{dimensions} dims</span>}
         </>
       );
     }
     return (
       <div className="flex flex-col gap-1">
         <Badge variant="error">Invalid</Badge>
-        {error && <span className="text-sm text-red-500">{error}</span>}
+        {error && <span className="text-sm text-danger">{error}</span>}
       </div>
     );
   };

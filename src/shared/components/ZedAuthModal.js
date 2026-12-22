@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
-import { Modal, Button, Input } from "@/shared/components";
+import { Modal, Button, Input, Spinner } from "@/shared/components/ui";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
 /**
@@ -295,10 +295,8 @@ export default function ZedAuthModal({ isOpen, providerInfo, onSuccess, onClose 
     <Modal isOpen={isOpen} title={title} onClose={handleClose} size="lg">
       <div className="flex flex-col gap-4">
         {(phase === "booting" || phase === "importing") && (
-          <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
-            <span className="material-symbols-outlined text-base text-primary animate-spin">
-              progress_activity
-            </span>
+          <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-none bg-sidebar/50">
+            <Spinner className="text-foreground" />
             <span className="text-sm">
               {phase === "importing"
                 ? "Importing session from Zed IDE…"
@@ -309,13 +307,13 @@ export default function ZedAuthModal({ isOpen, providerInfo, onSuccess, onClose 
 
         {phase === "ide-found" && ideSession && (
           <div className="space-y-3">
-            <div className="bg-green-50 dark:bg-green-900/20 p-3 rounded-lg border border-green-200 dark:border-green-800">
+            <div className="bg-highlight-soft p-3 rounded-none border border-highlight-border">
               <div className="flex gap-2">
-                <span className="material-symbols-outlined text-green-600 dark:text-green-400">
+                <span className="material-symbols-outlined text-highlight">
                   check_circle
                 </span>
-                <p className="text-sm text-green-800 dark:text-green-200">
-                  Zed IDE session detected (user {ideSession.userId}). Import failed — retry or use browser sign-in below.
+                <p className="text-sm text-highlight">
+                  Zed IDE session detected (user {ideSession.userId}). Import failed - retry or use browser sign-in below.
                 </p>
               </div>
             </div>
@@ -326,23 +324,21 @@ export default function ZedAuthModal({ isOpen, providerInfo, onSuccess, onClose 
         )}
 
         {phase === "success" && (
-          <div className="bg-green-50 dark:bg-green-900/20 p-3 rounded-lg border border-green-200 dark:border-green-800 text-sm text-green-800 dark:text-green-200">
+          <div className="bg-highlight-soft p-3 rounded-none border border-highlight-border text-sm text-highlight">
             Connected successfully.
           </div>
         )}
 
         {showBrowserUi && (
           <>
-            <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
-              <span className="material-symbols-outlined text-base text-primary animate-spin">
-                progress_activity
-              </span>
+            <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-none bg-sidebar/50">
+              <Spinner className="text-foreground" />
               <span className="text-sm">Waiting for popup authorization…</span>
             </div>
 
             <div className="flex items-center gap-3 my-1">
               <div className="flex-1 h-px bg-border" />
-              <span className="text-xs text-text-muted uppercase tracking-wider">
+              <span className="text-xs text-w-70 uppercase tracking-wider">
                 Or paste callback URL manually
               </span>
               <div className="flex-1 h-px bg-border" />
@@ -370,7 +366,7 @@ export default function ZedAuthModal({ isOpen, providerInfo, onSuccess, onClose 
 
               <div>
                 <p className="text-sm font-medium mb-2">Step 2: Paste the callback URL here</p>
-                <p className="text-xs text-text-muted mb-2">
+                <p className="text-xs text-w-70 mb-2">
                   After authorization, copy the full URL from your browser (or the local callback page).
                 </p>
                 <Input
@@ -383,8 +379,8 @@ export default function ZedAuthModal({ isOpen, providerInfo, onSuccess, onClose 
             </div>
 
             {error && (
-              <div className="bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-200 dark:border-red-800">
-                <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+              <div className="bg-danger-soft p-3 rounded-none border border-danger/30">
+                <p className="text-sm text-danger">{error}</p>
               </div>
             )}
 
