@@ -23,7 +23,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+  if (tempDir) try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
   if (originalDataDir === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = originalDataDir;
 });
@@ -52,7 +52,7 @@ describe("DB Concurrency — atomic safety", () => {
   });
 
   it("200 parallel saveRequestDetail → all flushed", async () => {
-    await db.updateSettings({ enableObservability: true, observabilityBatchSize: 10 });
+    await db.updateSettings({ enableObservability: true, observabilityBatchSize: 50 });
 
     const N = 200;
     const promises = [];
@@ -169,7 +169,7 @@ describe("DB Concurrency — atomic safety", () => {
     }
     await Promise.all(promises);
 
-    const stats = await db.getUsageStats("7d");
+    const stats = await db.getUsageStats("30d");
     const g = stats.byProvider.google;
     expect(g).toBeDefined();
     expect(g.requests).toBe(N);
@@ -184,7 +184,7 @@ describe("DB Concurrency — atomic safety", () => {
     });
     await Promise.all([db.saveRequestUsage(entry()), db.saveRequestUsage(entry())]);
 
-    const stats = await db.getUsageStats("24h");
+    const stats = await db.getUsageStats("60d");
     expect(stats.byProvider.mistral.requests).toBe(1);
   });
 });

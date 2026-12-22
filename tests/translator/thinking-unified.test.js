@@ -5,8 +5,10 @@ import {
   parseSuffix,
   extractThinking,
   applyThinking,
+  injectThinkingIntent,
+  thinkingConfigFromProviderMode,
 } from "../../open-sse/translator/concerns/thinkingUnified.js";
-import { extractReasoningText } from "../../open-sse/translator/concerns/reasoning.js";
+import { extractReasoningText, normalizeOpenAIReasoningFields } from "../../open-sse/translator/concerns/reasoning.js";
 
 const apply = (targetFormat, model, body, provider) => {
   const b = JSON.parse(JSON.stringify(body));
@@ -275,6 +277,33 @@ describe("applyThinking per provider format", () => {
   });
 });
 
+describe("forced provider thinking", () => {
+  it("maps dashboard modes onto unified configs", () => {
+    expect(thinkingConfigFromProviderMode("auto")).toBeNull();
+    expect(thinkingConfigFromProviderMode("on")).toEqual({ mode: "budget", budget: 10000 });
+    expect(thinkingConfigFromProviderMode("off")).toEqual({ mode: "none" });
+    expect(thinkingConfigFromProviderMode("high")).toEqual({ mode: "level", level: "high" });
+    expect(thinkingConfigFromProviderMode("xhigh")).toEqual({ mode: "level", level: "xhigh" });
+    expect(thinkingConfigFromProviderMode("8192")).toEqual({ mode: "budget", budget: 8192 });
+  });
+
+  it("overwrites a client effort=medium leftover", () => {
+    const out = injectThinkingIntent(
+      { reasoning_effort: "medium", thinking: { type: "disabled" } },
+      thinkingConfigFromProviderMode("high"),
+    );
+    expect(out.reasoning_effort).toBe("high");
+    expect(out.thinking).toBeUndefined();
+    expect(extractThinking(out)).toEqual({ mode: "level", level: "high" });
+  });
+
+  it("forces Claude-style on even when the client sent nothing", () => {
+    const out = injectThinkingIntent({ messages: [] }, thinkingConfigFromProviderMode("on"));
+    expect(out.thinking).toEqual({ type: "enabled", budget_tokens: 10000 });
+    expect(extractThinking(out)).toEqual({ mode: "budget", budget: 10000 });
+  });
+});
+
 describe("extractReasoningText (response shapes)", () => {
   it("reasoning_content (GLM/Qwen/DeepSeek)", () => {
     expect(extractReasoningText({ reasoning_content: "abc" })).toBe("abc");
@@ -287,6 +316,13 @@ describe("extractReasoningText (response shapes)", () => {
   });
   it("no reasoning → empty", () => {
     expect(extractReasoningText({ content: "hello" })).toBe("");
+  });
+  it("copies OpenRouter/Kilo reasoning onto reasoning_content", () => {
+    const payload = {
+      choices: [{ message: { role: "assistant", content: "Pong", reasoning: "think" } }],
+    };
+    normalizeOpenAIReasoningFields(payload);
+    expect(payload.choices[0].message.reasoning_content).toBe("think");
   });
 });
 

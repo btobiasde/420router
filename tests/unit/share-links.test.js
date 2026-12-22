@@ -1,0 +1,534 @@
+// Share links: migration 004, secret handling, admin + public API handlers,
+// key isolation, regeneration and rate limits against a temp SQLite DB.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+vi.mock("uuid", () => ({ v4: () => globalThis.crypto.randomUUID() }));
+vi.mock("bcryptjs", () => ({
+  default: {
+    hash: async (value) => `mock:${value}`,
+    compare: async () => false,
+    hashSync: () => "mock",
+    compareSync: () => false,
+  },
+}));
+vi.mock("next/server", () => {
+  class MockResponse {
+    constructor(body, init = {}) {
+      this.status = init.status || 200;
+      this.headers = new Headers(init.headers || {});
+      this.body = body;
+    }
+    async json() {
+      return this.body;
+    }
+  }
+  return {
+    NextResponse: {
+      json: (body, init) => new MockResponse(body, init),
+      next: () => ({ next: true }),
+      redirect: (url) => ({ status: 307, url: String(url) }),
+    },
+  };
+});
+vi.mock("@/lib/auth/currentUser", () => ({
+  requireAdmin: async () => ({ role: "admin", userId: "admin-1" }),
+}));
+
+let tempDir;
+const originalDataDir = process.env.DATA_DIR;
+const originalBaseUrl = process.env.NEXT_PUBLIC_BASE_URL;
+
+function resetEnv() {
+  delete process.env.NEXT_PUBLIC_BASE_URL;
+  delete process.env.BASE_URL;
+}
+
+beforeEach(() => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "9router-share-"));
+  process.env.DATA_DIR = tempDir;
+  resetEnv();
+  delete global._dbAdapter;
+  vi.resetModules();
+});
+
+afterEach(() => {
+  try { global._dbAdapter?.instance?.close?.(); } catch {}
+  delete global._dbAdapter;
+  if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
+  if (originalBaseUrl === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+  else process.env.NEXT_PUBLIC_BASE_URL = originalBaseUrl;
+});
+
+async function load() {
+  const driver = await import("@/lib/db/driver.js");
+  const apiKeysRepo = await import("@/lib/db/repos/apiKeysRepo.js");
+  const usersRepo = await import("@/lib/db/repos/usersRepo.js");
+  const shareRepo = await import("@/lib/share/repo.js");
+  const service = await import("@/lib/share/service.js");
+  const rateLimit = await import("@/lib/share/rateLimit.js");
+  const adminRoute = await import("../../src/app/api/access/share-links/route.js");
+  const adminIdRoute = await import("../../src/app/api/access/share-links/[id]/route.js");
+  const summaryRoute = await import("../../src/app/api/share/[id]/summary/route.js");
+  const usageRoute = await import("../../src/app/api/share/[id]/usage/route.js");
+  const liveRoute = await import("../../src/app/api/share/[id]/live/route.js");
+  const keyRoute = await import("../../src/app/api/share/[id]/key/route.js");
+  const regenRoute = await import("../../src/app/api/share/[id]/regenerate/route.js");
+  const liveSessions = await import("open-sse/services/liveSessions.js");
+  return {
+    driver, apiKeysRepo, usersRepo, shareRepo, service, rateLimit, liveSessions,
+    adminRoute, adminIdRoute, summaryRoute, usageRoute, liveRoute, keyRoute, regenRoute,
+  };
+}
+
+function jsonRequest(url, { method = "GET", body, headers = {} } = {}) {
+  return new Request(url, {
+    method,
+    headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+function shareRequest(id, sub, secret, { method = "GET" } = {}) {
+  const headers = secret === undefined ? {} : { "x-share-secret": secret };
+  return jsonRequest(`http://localhost/api/share/${id}/${sub}`, { method, headers });
+}
+
+const ctx = (id) => ({ params: Promise.resolve({ id }) });
+
+async function createAdminLink(mod, apiKeyId, expiresInDays = null) {
+  const res = await mod.adminRoute.POST(jsonRequest("http://localhost/api/access/share-links", {
+    method: "POST",
+    body: { apiKeyId, expiresInDays },
+  }));
+  const body = await res.json();
+  const url = body.data?.url || "";
+  const [beforeHash, secret] = url.split("#");
+  return { res, body, id: body.data?.id, url, secret, base: beforeHash };
+}
+
+function insertUsage(db, { apiKey, model = "model-a", provider = "openai", input = 100, output = 50, cost = 0.5, status = "ok", timestamp = new Date().toISOString(), meta = {} }) {
+  db.run(
+    `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, clientIp)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      timestamp, provider, model, "conn-secret-id", apiKey, "/v1/chat/completions",
+      input, output, cost, status,
+      JSON.stringify({ prompt_tokens: input, completion_tokens: output }),
+      JSON.stringify(meta), "203.0.113.9",
+    ]
+  );
+}
+
+describe("migration 004 share links", () => {
+  it("creates share_links table, columns and index", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const cols = db.all(`PRAGMA table_info(share_links)`).map((row) => row.name);
+    expect(cols).toEqual(expect.arrayContaining([
+      "id", "apiKeyId", "secretHash", "createdAt", "createdBy", "expiresAt", "revokedAt", "lastUsedAt",
+    ]));
+    const indexes = db.all(`PRAGMA index_list(share_links)`).map((row) => row.name);
+    expect(indexes).toContain("idx_share_links_apiKeyId");
+    const { latestVersion } = await import("@/lib/db/migrations/index.js");
+    expect(latestVersion()).toBeGreaterThanOrEqual(5);
+    const row = db.get(`SELECT value FROM _meta WHERE key = 'schemaVersion'`);
+    expect(parseInt(row.value, 10)).toBe(latestVersion());
+  });
+});
+
+describe("admin share-link API", () => {
+  it("returns the full url once, stores only the sha256 of the secret", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+
+    const created = await createAdminLink(mod, apiKey.id, 7);
+    expect(created.res.status).toBe(201);
+    expect(created.body.success).toBe(true);
+    expect(created.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(created.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(created.base).toBe(`http://localhost/share/${created.id}`);
+    expect(Date.parse(created.body.data.expiresAt)).toBeGreaterThan(Date.now());
+
+    const row = db.get(`SELECT * FROM share_links WHERE id = ?`, [created.id]);
+    expect(row.apiKeyId).toBe(apiKey.id);
+    expect(row.secretHash).toBe(crypto.createHash("sha256").update(created.secret).digest("hex"));
+    for (const value of Object.values(row)) {
+      expect(String(value ?? "")).not.toContain(created.secret);
+    }
+
+    const listRes = await mod.adminRoute.GET(new Request(`http://localhost/api/access/share-links?apiKeyId=${apiKey.id}`));
+    const listBody = await listRes.json();
+    expect(listBody.data.link.id).toBe(created.id);
+    expect(listBody.data.link.expiresAt).toBe(created.body.data.expiresAt);
+    expect(JSON.stringify(listBody)).not.toContain(created.secret);
+    expect(listBody.data.link.secretHash).toBeUndefined();
+  });
+
+  it("creating a second link revokes the first", async () => {
+    const mod = await load();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const first = await createAdminLink(mod, apiKey.id);
+    const second = await createAdminLink(mod, apiKey.id, 30);
+
+    const firstRead = await mod.summaryRoute.GET(shareRequest(first.id, "summary", first.secret), ctx(first.id));
+    expect(firstRead.status).toBe(404);
+    const secondRead = await mod.summaryRoute.GET(shareRequest(second.id, "summary", second.secret), ctx(second.id));
+    expect(secondRead.status).toBe(200);
+
+    const meta = await mod.adminRoute.GET(new Request(`http://localhost/api/access/share-links?apiKeyId=${apiKey.id}`));
+    const metaBody = await meta.json();
+    expect(metaBody.data.link.id).toBe(second.id);
+  });
+
+  it("DELETE revokes the active link", async () => {
+    const mod = await load();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+    const del = await mod.adminIdRoute.DELETE(
+      new Request(`http://localhost/api/access/share-links/${link.id}`, { method: "DELETE" }),
+      ctx(link.id)
+    );
+    expect(del.status).toBe(200);
+    const read = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect(read.status).toBe(404);
+    const missing = await mod.adminIdRoute.DELETE(
+      new Request(`http://localhost/api/access/share-links/${link.id}`, { method: "DELETE" }),
+      ctx(link.id)
+    );
+    expect(missing.status).toBe(404);
+  });
+
+  it("rejects unknown keys and invalid expiry values", async () => {
+    const mod = await load();
+    const missing = await mod.adminRoute.POST(jsonRequest("http://localhost/api/access/share-links", {
+      method: "POST",
+      body: { apiKeyId: "nope" },
+    }));
+    expect(missing.status).toBe(404);
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    for (const bad of [0, 366, -1, 1.5, "abc", true]) {
+      const res = await mod.adminRoute.POST(jsonRequest("http://localhost/api/access/share-links", {
+        method: "POST",
+        body: { apiKeyId: apiKey.id, expiresInDays: bad },
+      }));
+      expect(res.status).toBe(400);
+    }
+  });
+});
+
+describe("public share-link API access", () => {
+  it("returns the same generic 404 for wrong secret, missing secret, unknown id, revoked and expired links", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+
+    const wrong = await mod.summaryRoute.GET(shareRequest(link.id, "summary", "wrong-secret"), ctx(link.id));
+    const missing = await mod.summaryRoute.GET(shareRequest(link.id, "summary", undefined), ctx(link.id));
+    const unknown = await mod.summaryRoute.GET(shareRequest("doesnotexist", "summary", link.secret), ctx("doesnotexist"));
+    for (const res of [wrong, missing, unknown]) {
+      expect(res.status).toBe(404);
+      const body = await res.json();
+      expect(body.success).toBe(false);
+      expect(body.message).toBe("Invalid or revoked link");
+      expect(body.data).toBeNull();
+    }
+
+    db.run(`UPDATE share_links SET expiresAt = ? WHERE id = ?`, [new Date(Date.now() - 1000).toISOString(), link.id]);
+    const expired = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect(expired.status).toBe(404);
+    expect((await expired.json()).message).toBe("Invalid or revoked link");
+
+    db.run(`UPDATE share_links SET expiresAt = NULL, revokedAt = ? WHERE id = ?`, [new Date().toISOString(), link.id]);
+    const revoked = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect(revoked.status).toBe(404);
+    expect((await revoked.json()).message).toBe("Invalid or revoked link");
+
+    db.run(`DELETE FROM apiKeys WHERE id = ?`, [apiKey.id]);
+    db.run(`UPDATE share_links SET revokedAt = NULL WHERE id = ?`, [link.id]);
+    const deletedKey = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect(deletedKey.status).toBe(404);
+  });
+
+  it("reveals the full key only through /key and updates lastUsedAt at most once per minute", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+
+    const summary = await (await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).json();
+    expect(summary.data.name).toBe("Laptop");
+    expect(summary.data.isActive).toBe(true);
+    expect(summary.data.maskedKey).not.toBe(apiKey.key);
+    expect(JSON.stringify(summary)).not.toContain(apiKey.key);
+    expect(summary.data.limits).toEqual([]);
+
+    const keyRes = await mod.keyRoute.GET(shareRequest(link.id, "key", link.secret), ctx(link.id));
+    const keyBody = await keyRes.json();
+    expect(keyBody.data.key).toBe(apiKey.key);
+
+    const firstUsed = db.get(`SELECT lastUsedAt FROM share_links WHERE id = ?`, [link.id]).lastUsedAt;
+    expect(firstUsed).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    const secondUsed = db.get(`SELECT lastUsedAt FROM share_links WHERE id = ?`, [link.id]).lastUsedAt;
+    expect(secondUsed).toBe(firstUsed);
+  });
+
+  it("keeps one link strictly to its own key: usage, live rows, summary and revealed key", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const keyA = await mod.apiKeysRepo.createApiKey("Key A", "machine-12345678");
+    const keyB = await mod.apiKeysRepo.createApiKey("Key B", "machine-12345678");
+    const now = Date.now();
+    insertUsage(db, { apiKey: keyA.key, model: "model-a", cost: 0.5, input: 100, output: 50, timestamp: new Date(now - 2000).toISOString(), meta: { clientIp: "198.51.100.7", latencyMs: 321 } });
+    insertUsage(db, { apiKey: keyA.key, model: "model-a", cost: 0.25, input: 200, output: 25, timestamp: new Date(now - 1000).toISOString() });
+    insertUsage(db, { apiKey: keyA.key, model: "model-c", provider: "anthropic", cost: 0.1, input: 10, output: 5, timestamp: new Date(now - 500).toISOString() });
+    insertUsage(db, { apiKey: keyB.key, model: "model-b", provider: "anthropic", cost: 9, input: 9000, output: 9000, timestamp: new Date(now - 300).toISOString() });
+
+    const link = await createAdminLink(mod, keyA.id);
+
+    const usageBody = await (await mod.usageRoute.GET(shareRequest(link.id, "usage?period=7d", link.secret), ctx(link.id))).json();
+    expect(usageBody.data.period).toBe("7d");
+    expect(usageBody.data.totals.requests).toBe(3);
+    expect(usageBody.data.totals.cost).toBeCloseTo(0.85, 6);
+    expect(usageBody.data.totals.inputTokens).toBe(310);
+    expect(usageBody.data.totals.outputTokens).toBe(80);
+    const modelNames = usageBody.data.models.map((row) => row.model);
+    expect(modelNames.sort()).toEqual(["model-a", "model-c"]);
+    expect(modelNames).not.toContain("model-b");
+    expect(usageBody.data.models[0].model).toBe("model-a");
+    expect(usageBody.data.models[0].cost).toBeCloseTo(0.75, 6);
+    expect(usageBody.data.series).toHaveLength(7);
+    expect(JSON.stringify(usageBody)).not.toContain(keyB.key);
+    expect(JSON.stringify(usageBody)).not.toContain("conn-secret-id");
+    expect(JSON.stringify(usageBody)).not.toContain("198.51.100.7");
+
+    const todayBody = await (await mod.usageRoute.GET(shareRequest(link.id, "usage?period=today", link.secret), ctx(link.id))).json();
+    expect(todayBody.data.period).toBe("today");
+    expect(todayBody.data.series).toEqual([]);
+    expect(todayBody.data.models.some((row) => row.model === "model-b")).toBe(false);
+
+    const liveBody = await (await mod.liveRoute.GET(shareRequest(link.id, "live", link.secret), ctx(link.id))).json();
+    expect(liveBody.data.inFlight).toBe(0);
+    expect(liveBody.data.recent).toHaveLength(3);
+    expect(liveBody.data.recent.every((row) => row.model !== "model-b")).toBe(true);
+    expect(liveBody.data.recent.map((row) => row.timestamp)).toEqual([...liveBody.data.recent.map((row) => row.timestamp)].sort().reverse());
+    const recentText = JSON.stringify(liveBody);
+    expect(recentText).not.toContain("conn-secret-id");
+    expect(recentText).not.toContain("198.51.100.7");
+    expect(recentText).not.toContain("clientIp");
+
+    const linkB = await createAdminLink(mod, keyB.id);
+    const keyBodyB = await (await mod.keyRoute.GET(shareRequest(linkB.id, "key", linkB.secret), ctx(linkB.id))).json();
+    const summaryA = await (await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).json();
+    expect(keyBodyB.data.key).toBe(keyB.key);
+    expect(summaryA.data.maskedKey).not.toBe(keyBodyB.data.maskedKey);
+
+    mod.liveSessions.resetLiveSessions();
+    const handleA = mod.liveSessions.beginSessionRequest({
+      sessionId: "session-a1", apiKeyId: keyA.id, apiKeyName: "Key A", clientTool: "cursor",
+      model: "model-a", provider: "openai", body: { messages: [{ role: "user", content: "hello" }] },
+    });
+    const handleB = mod.liveSessions.beginSessionRequest({
+      sessionId: "session-b1", apiKeyId: keyB.id, apiKeyName: "Key B", clientTool: "cursor",
+      model: "model-b", provider: "anthropic", body: { messages: [{ role: "user", content: "hello" }] },
+    });
+    try {
+      const liveA = await (await mod.liveRoute.GET(shareRequest(link.id, "live", link.secret), ctx(link.id))).json();
+      expect(liveA.data.inFlight).toBe(1);
+      expect(liveA.data.recent.every((row) => row.model !== "model-b")).toBe(true);
+    } finally {
+      handleA.end();
+      handleB.end();
+      mod.liveSessions.resetLiveSessions();
+    }
+  });
+
+  it("shows account spend limits on the summary", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const limits = {
+      rules: [{ scope: "all", target: "", amount: 5, period: "month" }],
+      blocked: { providers: [], models: [] },
+      allowOnly: { providers: [], models: [] },
+    };
+    const user = await mod.usersRepo.createUser({ username: "acct-share", limits });
+    const apiKey = await mod.apiKeysRepo.createApiKey("Key A", "machine-12345678", user.id);
+    insertUsage(db, { apiKey: apiKey.key, cost: 1.25 });
+    const link = await createAdminLink(mod, apiKey.id);
+    const summary = await (await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).json();
+    expect(summary.data.limits).toHaveLength(1);
+    expect(summary.data.limits[0].amount).toBe(5);
+    expect(summary.data.limits[0].used).toBeCloseTo(1.25, 6);
+    expect(summary.data.limits[0].period).toBe("month");
+    expect(summary.data.limits[0].resetsAt).toBeTruthy();
+    expect(JSON.stringify(summary)).not.toContain("acct-share");
+  });
+});
+
+describe("regenerate key through a share link", () => {
+  it("replaces only the key secret, invalidates the old key and keeps owner, limits and settings", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const limits = {
+      rules: [{ scope: "all", target: "", amount: 5, period: "month" }],
+      blocked: { providers: [], models: [] },
+      allowOnly: { providers: [], models: [] },
+    };
+    const user = await mod.usersRepo.createUser({ username: "acct-regen", limits });
+    const apiKey = await mod.apiKeysRepo.createApiKey("My key", "machine-12345678", user.id);
+    await mod.apiKeysRepo.updateApiKey(apiKey.id, { requestLimit: 10, customPrompt: "stay", forceModel: "m1" });
+    const before = await mod.apiKeysRepo.getApiKeyById(apiKey.id);
+    const userBefore = db.get(`SELECT limits FROM users WHERE id = ?`, [user.id]);
+    const link = await createAdminLink(mod, apiKey.id);
+
+    const res = await mod.regenRoute.POST(shareRequest(link.id, "regenerate", link.secret, { method: "POST" }), ctx(link.id));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    const newKey = body.data.key;
+    expect(newKey).toBeTruthy();
+    expect(newKey).not.toBe(before.key);
+    expect(body.data.maskedKey).not.toContain(newKey);
+
+    expect(await mod.apiKeysRepo.getApiKeyBySecret(before.key)).toBeNull();
+    expect(await mod.apiKeysRepo.validateApiKey(before.key)).toBe(false);
+    expect(await mod.apiKeysRepo.validateApiKey(newKey)).toBe(true);
+    const byNew = await mod.apiKeysRepo.getApiKeyBySecret(newKey);
+    expect(byNew.id).toBe(before.id);
+
+    const after = await mod.apiKeysRepo.getApiKeyById(apiKey.id);
+    expect(after.key).toBe(newKey);
+    expect(after.name).toBe(before.name);
+    expect(after.ownerUserId).toBe(before.ownerUserId);
+    expect(after.machineId).toBe(before.machineId);
+    expect(after.isActive).toBe(true);
+    expect(after.requestLimit).toBe(10);
+    expect(after.customPrompt).toBe("stay");
+    expect(after.forceModel).toBe("m1");
+    expect(after.access).toEqual(before.access);
+    expect(db.get(`SELECT limits FROM users WHERE id = ?`, [user.id]).limits).toBe(userBefore.limits);
+
+    const reveal = await (await mod.keyRoute.GET(shareRequest(link.id, "key", link.secret), ctx(link.id))).json();
+    expect(reveal.data.key).toBe(newKey);
+    expect(db.all(`SELECT COUNT(*) AS c FROM apiKeys`)[0].c).toBe(1);
+  });
+
+  it("moves usage history to the new secret so an account spend limit cannot be reset by regenerating", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const enforce = await import("../../src/lib/access/enforce.js");
+    const limits = {
+      rules: [{ scope: "all", target: "", amount: 1, period: "day" }],
+      blocked: { providers: [], models: [] },
+      allowOnly: { providers: [], models: [] },
+    };
+    const user = await mod.usersRepo.createUser({ username: "acct-daily", limits });
+    const apiKey = await mod.apiKeysRepo.createApiKey("Daily key", "machine-12345678", user.id);
+    const now = new Date();
+    insertUsage(db, { apiKey: apiKey.key, model: "model-a", cost: 5, input: 1000, output: 500, timestamp: new Date(now.getTime() - 5000).toISOString() });
+    insertUsage(db, { apiKey: apiKey.key, model: "model-c", provider: "anthropic", cost: 0.5, input: 100, output: 50, timestamp: new Date(now.getTime() - 1000).toISOString() });
+    const link = await createAdminLink(mod, apiKey.id);
+
+    enforce.clearAccessUsageCache();
+    const blockedBefore = await enforce.accessDenialForSecret(apiKey.key);
+    expect(blockedBefore?.status).toBe(429);
+
+    const res = await mod.regenRoute.POST(shareRequest(link.id, "regenerate", link.secret, { method: "POST" }), ctx(link.id));
+    expect(res.status).toBe(200);
+    const newKey = (await res.json()).data.key;
+
+    expect(await mod.apiKeysRepo.getApiKeyBySecret(apiKey.key)).toBeNull();
+    expect(db.all(`SELECT COUNT(*) AS c FROM usageHistory WHERE apiKey = ?`, [apiKey.key])[0].c).toBe(0);
+    expect(db.all(`SELECT COUNT(*) AS c FROM usageHistory WHERE apiKey = ?`, [newKey])[0].c).toBe(2);
+
+    enforce.clearAccessUsageCache();
+    const blockedAfter = await enforce.accessDenialForSecret(newKey);
+    expect(blockedAfter?.status).toBe(429);
+    expect(blockedAfter?.message).toMatch(/Daily limit reached/);
+
+    const usageBody = await (await mod.usageRoute.GET(shareRequest(link.id, "usage?period=today", link.secret), ctx(link.id))).json();
+    expect(usageBody.data.totals.requests).toBe(2);
+    expect(usageBody.data.totals.cost).toBeCloseTo(5.5, 6);
+    expect(usageBody.data.totals.inputTokens).toBe(1100);
+    expect(usageBody.data.totals.outputTokens).toBe(550);
+    expect(usageBody.data.models.map((row) => row.model).sort()).toEqual(["model-a", "model-c"]);
+
+    const liveBody = await (await mod.liveRoute.GET(shareRequest(link.id, "live", link.secret), ctx(link.id))).json();
+    expect(liveBody.data.recent).toHaveLength(2);
+    expect(liveBody.data.recent.every((row) => row.model !== "model-b")).toBe(true);
+  });
+});
+
+describe("rate limits", () => {
+  it("closes the link when the key is deactivated or its account is deleted, and regenerate cannot revive it", async () => {
+    const mod = await load();
+    const user = await mod.usersRepo.createUser({ username: "acct-gone" });
+    const apiKey = await mod.apiKeysRepo.createApiKey("Gone key", "machine-12345678", user.id);
+    const link = await createAdminLink(mod, apiKey.id);
+    expect((await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).status).toBe(200);
+
+    await mod.apiKeysRepo.updateApiKey(apiKey.id, { isActive: false });
+    expect((await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).status).toBe(404);
+    const regen = await mod.regenRoute.POST(shareRequest(link.id, "regenerate", link.secret, { method: "POST" }), ctx(link.id));
+    expect(regen.status).toBe(404);
+    expect((await mod.apiKeysRepo.getApiKeyById(apiKey.id)).key).toBe(apiKey.key);
+
+    await mod.apiKeysRepo.updateApiKey(apiKey.id, { isActive: true });
+    expect((await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).status).toBe(200);
+
+    expect(await mod.usersRepo.deleteAccountUser(user.id)).toBe(true);
+    const stored = await mod.shareRepo.getShareLinkById(link.id);
+    expect(stored.revokedAt).toBeTruthy();
+    expect((await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id))).status).toBe(404);
+  });
+
+  it("allows 60 reads per minute per IP and link, then returns 429 with Retry-After", async () => {
+    const mod = await load();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+    mod.rateLimit.resetShareRateLimits();
+
+    for (let i = 0; i < 60; i += 1) {
+      const res = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+      expect(res.status).toBe(200);
+    }
+    const limited = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect(limited.status).toBe(429);
+    const retryAfter = Number(limited.headers.get("Retry-After"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    const body = await limited.json();
+    expect(body.success).toBe(false);
+
+    const otherLink = await createAdminLink(mod, apiKey.id);
+    const otherRes = await mod.summaryRoute.GET(shareRequest(otherLink.id, "summary", otherLink.secret), ctx(otherLink.id));
+    expect(otherRes.status).toBe(200);
+  });
+
+  it("allows 3 regenerations per hour per IP and link", async () => {
+    const mod = await load();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+    mod.rateLimit.resetShareRateLimits();
+
+    for (let i = 0; i < 3; i += 1) {
+      const res = await mod.regenRoute.POST(shareRequest(link.id, "regenerate", link.secret, { method: "POST" }), ctx(link.id));
+      expect(res.status).toBe(200);
+    }
+    const limited = await mod.regenRoute.POST(shareRequest(link.id, "regenerate", link.secret, { method: "POST" }), ctx(link.id));
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(1);
+
+    const readRes = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect(readRes.status).toBe(200);
+  });
+});

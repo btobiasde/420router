@@ -24,9 +24,13 @@ const SPECIALIZED = new Set([
 ]);
 
 // Per-process / per-request values: kimi's random device name, minimax's session UUID.
-const VOLATILE_HEADERS = new Set(["x-msh-device-name", "x-mavis-session-id"]);
+const VOLATILE_HEADERS = new Set([
+  "x-msh-device-name", "x-msh-device-model", "x-msh-version", "x-mavis-session-id", "x-mavis-timezone-offset",
+  "x-platform", "x-platform-version", "x-core-version", "x-client-version", "x-stainless-arch", "x-stainless-os",
+  "x-request-id", "x-conversation-id", "x-conversation-request-id", "x-conversation-message-id",
+]);
 
-// Sanitize header: khử token + field thời gian động (kimi X-Msh-Device-Id) để snapshot ổn định.
+// Masks tokens and values that change per machine or run, so the snapshot is stable.
 function sanitize(headers) {
   const out = {};
   for (const [k, v] of Object.entries(headers)) {
@@ -35,6 +39,7 @@ function sanitize(headers) {
       ? v.replace(/Bearer .+/, "Bearer <TOK>")
           .replace(/sk-test-APIKEY|tok-test-ACCESS/g, "<CRED>")
           .replace(/kimi-\d{10,}/g, "kimi-<TS>")
+          .replace(/9Router\/[\d.]+/, "9Router/<VERSION>")
       : v;
   }
   return out;

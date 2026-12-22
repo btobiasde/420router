@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/sse/services/auth.js", () => ({
+  accessLimitResponse: async () => null,
   getProviderCredentials: async () => ({
     apiKey: "provider-secret",
     connectionId: "connection-a",

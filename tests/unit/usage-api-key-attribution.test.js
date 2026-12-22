@@ -47,6 +47,8 @@ describe("Usage stats API key attribution", () => {
     const apiKeyEntries = Object.values(stats.byApiKey);
 
     expect(apiKeyEntries).toHaveLength(2);
+    expect(JSON.stringify(stats)).not.toContain(apiKeyA);
+    expect(JSON.stringify(stats)).not.toContain(apiKeyB);
 
     expect(
       apiKeyEntries

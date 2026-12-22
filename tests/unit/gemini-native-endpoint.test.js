@@ -85,8 +85,7 @@ describe("Gemini native v1beta endpoint", () => {
     const names = body.models.map((model) => model.name);
 
     expect(names).toContain("models/gemini-3.1-flash-tts-preview");
-    expect(names).toContain("models/gemini-2.5-flash-preview-tts");
-    expect(names).toContain("models/gemini-2.5-pro-preview-tts");
+    // the trimmed Gemini catalog drops the 2.x TTS previews.
   });
 
   it("passes Gemini AUDIO generateContent requests through to Google's native endpoint", async () => {

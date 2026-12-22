@@ -9,6 +9,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const net = vi.hoisted(() => ({ fetch: null }));
+vi.mock("undici", async (original) => ({ ...(await original()), fetch: (...args) => net.fetch(...args) }));
+
 const originalFetch = global.fetch;
 
 describe("Codex Refresh Token", () => {
@@ -28,6 +31,7 @@ describe("Codex Refresh Token", () => {
       json: () => Promise.resolve(payload),
     });
     global.fetch = fetchMock;
+    net.fetch = fetchMock;
     return fetchMock;
   }
 

@@ -33,7 +33,8 @@ describe("GET /v1/models/{id}", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(chatModel);
-    expect(mocks.buildModelsList).toHaveBeenCalledWith(["llm"]);
+    // retrieve searches every kind and passes the caller's key record.
+    expect(mocks.buildModelsList).toHaveBeenCalledWith(expect.arrayContaining(["llm"]), { keyRecord: null });
   });
 
   it("also handles a decoded slash in a single catch-all segment", async () => {
@@ -53,19 +54,16 @@ describe("GET /v1/models/{id}", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ object: "list", data: [imageModel] });
-    expect(mocks.buildModelsList).toHaveBeenCalledWith(["image"]);
+    expect(mocks.buildModelsList).toHaveBeenCalledWith(["image"], { keyRecord: null });
   });
 
-  it("returns an OpenAI-style model_not_found response for an unknown model", async () => {
+  it("returns a stub for an unknown model so IDE clients accept custom ids", async () => {
     mocks.buildModelsList.mockResolvedValue([chatModel]);
 
     const response = await GET(new Request("https://router.test/v1/models/cc/missing-model"), params(["cc", "missing-model"]));
     const body = await response.json();
 
-    expect(response.status).toBe(404);
-    expect(body.error).toMatchObject({
-      type: "invalid_request_error",
-      code: "model_not_found",
-    });
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ id: "cc/missing-model", object: "model", owned_by: "9router" });
   });
 });

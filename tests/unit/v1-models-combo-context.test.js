@@ -69,6 +69,47 @@ describe("/v1/models combo limits", () => {
     });
   });
 
+  it("lets a custom model cap replace the 64k default for a compatible prefix", async () => {
+    const providerId = "openai-compatible-chat-test";
+    db.getProviderConnections.mockResolvedValue([{
+      id: 1,
+      provider: providerId,
+      isActive: true,
+      providerSpecificData: { prefix: "tc", enabledModels: ["fable"] },
+    }]);
+    db.getCombos.mockResolvedValue([
+      { name: "TC Fable", models: ["tc/fable"] },
+    ]);
+    db.getCustomModels.mockResolvedValue([
+      {
+        providerAlias: providerId,
+        id: "fable",
+        type: "llm",
+        name: "TC Fable",
+        caps: { contextWindow: 1000000, maxOutput: 128000 },
+      },
+    ]);
+    setCatalogSource(null);
+    try {
+      const models = await buildModelsList(["llm"]);
+      const row = models.find((model) => model.id === "tc/fable");
+      const combo = models.find((model) => model.id === "TC Fable");
+      expect(row).toMatchObject({
+        context_length: 1000000,
+        max_completion_tokens: 128000,
+        capabilities: { contextWindow: 1000000, maxOutput: 128000 },
+      });
+      expect(combo).toMatchObject({
+        context_length: 1000000,
+        max_completion_tokens: 128000,
+        capabilities: { contextWindow: 1000000, maxOutput: 128000 },
+      });
+    } finally {
+      db.getCustomModels.mockResolvedValue([]);
+      setCatalogSource(null);
+    }
+  });
+
   it("publishes Devin CLI's 200k limit for a dv combo seat", async () => {
     const models = await modelsWithCombo("devin-cli", "gpt-5.5-high", [
       { name: "devin-combo", models: ["dv/gpt-5.5-high"] },

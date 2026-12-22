@@ -49,6 +49,7 @@ vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
 
 vi.mock("../../open-sse/translator/formats/claude.js", () => ({
   normalizeClaudePassthrough: vi.fn(),
+  isClaudeCompactRequest: vi.fn(() => false),
 }));
 
 vi.mock("../../open-sse/utils/toolDeduper.js", () => ({
@@ -91,6 +92,7 @@ vi.mock("../../open-sse/translator/concerns/prefetch.js", () => ({
 vi.mock("../../open-sse/handlers/chatCore/requestDetail.js", () => ({
   buildRequestDetail: vi.fn((detail) => detail),
   extractRequestConfig: vi.fn((body, stream) => ({ body, stream })),
+  extractClientIp: vi.fn(() => null),
 }));
 
 vi.mock("../../open-sse/utils/error.js", () => ({

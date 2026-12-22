@@ -79,7 +79,7 @@ describe("getUsageForProvider(cursor)", () => {
 
     const usage = await getUsageForProvider({
       provider: "cursor",
-      accessToken: "cursor-token",
+      accessToken: "cursor-token-onDemand",
     });
 
     expect(usage.quotas["Plan (USD)"]).toMatchObject({
@@ -108,7 +108,7 @@ describe("getUsageForProvider(cursor)", () => {
 
     const usage = await getUsageForProvider({
       provider: "cursor",
-      accessToken: "cursor-token",
+      accessToken: "cursor-token-authUsage",
     });
 
     expect(usage.quotas["gpt-4 requests"]).toMatchObject({

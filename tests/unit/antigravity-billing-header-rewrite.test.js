@@ -13,7 +13,7 @@ function systemTextSentToAntigravity(systemContent) {
       { role: "user", content: "hi" },
     ],
   }, true);
-  const finalBody = new AntigravityExecutor().transformRequest("gemini-3.8-flash-tiered", body, true, {});
+  const finalBody = new AntigravityExecutor().transformRequest("gemini-3.8-flash-tiered", body, true, { projectId: "test-project" });
   return finalBody.request.systemInstruction.parts.map((p) => p.text).join("\n");
 }
 

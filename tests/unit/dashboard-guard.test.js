@@ -37,9 +37,10 @@ const { proxy, __test__ } = await import("../../src/dashboardGuard.js");
 
 const PEER_TOKEN = "peer-token-fixture";
 
-function request(pathname, headers = {}) {
+function request(pathname, headers = {}, method = "GET") {
   const normalizedHeaders = new Headers(headers);
   return {
+    method,
     nextUrl: { pathname, searchParams: new URL(`http://localhost${pathname}`).searchParams },
     headers: normalizedHeaders,
     cookies: { get: vi.fn(() => undefined) },
@@ -49,8 +50,8 @@ function request(pathname, headers = {}) {
 
 // A request that actually came through custom-server.js: peer IP stamped from the TCP
 // socket and proven by the per-process secret.
-function localRequest(pathname, headers = {}) {
-  return request(pathname, { "x-9r-peer-token": PEER_TOKEN, "x-9r-real-ip": "127.0.0.1", ...headers });
+function localRequest(pathname, headers = {}, method = "GET") {
+  return request(pathname, { "x-9r-peer-token": PEER_TOKEN, "x-9r-real-ip": "127.0.0.1", ...headers }, method);
 }
 
 describe("dashboard guard public LLM API access", () => {
@@ -245,34 +246,66 @@ describe("dashboard guard local-only access", () => {
     expect(response.body.error).toBe("Local only: CLI token required");
   });
 
-  it("allows local-only route on loopback when requireLogin=false", async () => {
+  it("allows local-only route on loopback when requireLogin=false and ALLOW_DISABLE_LOGIN=true", async () => {
+    process.env.ALLOW_DISABLE_LOGIN = "true";
     mocks.getSettings.mockResolvedValue({ requireLogin: false });
 
-    const response = await proxy(localRequest("/api/cli-tools/antigravity-mitm", {
-      host: "localhost:20128",
-      origin: "http://localhost:20128",
-    }));
+    try {
+      const response = await proxy(localRequest("/api/cli-tools/antigravity-mitm", {
+        host: "localhost:20128",
+        origin: "http://localhost:20128",
+      }));
 
-    expect(response).toBe(mocks.nextResponse);
+      expect(response).toBe(mocks.nextResponse);
+    } finally {
+      delete process.env.ALLOW_DISABLE_LOGIN;
+    }
   });
 
-  it("rejects local-only route from tunnel host even when requireLogin=false", async () => {
+  it("treats a stored requireLogin=false as true without ALLOW_DISABLE_LOGIN", async () => {
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+
+    const response = await proxy(request("/api/settings", {
+      host: "localhost:20128",
+    }));
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe("Unauthorized");
+  });
+
+  it("allows MITM status GET from a remote dashboard when login is not required and opted in", async () => {
+    process.env.ALLOW_DISABLE_LOGIN = "true";
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+
+    try {
+      const response = await proxy(request("/api/cli-tools/antigravity-mitm", {
+        host: "router.example.com",
+      }));
+
+      expect(response).toBe(mocks.nextResponse);
+    } finally {
+      delete process.env.ALLOW_DISABLE_LOGIN;
+    }
+  });
+
+  it("rejects MITM start POST from a remote host", async () => {
     mocks.getSettings.mockResolvedValue({ requireLogin: false });
 
     const response = await proxy(request("/api/cli-tools/antigravity-mitm", {
       host: "router.example.com",
-    }));
+    }, "POST"));
 
     expect(response.status).toBe(403);
+    expect(response.body.error).toBe("Local only: CLI token required");
   });
 
-  it("rejects local-only route when Origin is non-loopback (CSRF block)", async () => {
+  it("rejects local-only MITM POST when Origin is non-loopback (CSRF block)", async () => {
     mocks.getSettings.mockResolvedValue({ requireLogin: false });
 
     const response = await proxy(localRequest("/api/cli-tools/antigravity-mitm", {
       host: "localhost:20128",
       origin: "http://evil.example.com",
-    }));
+    }, "POST"));
 
     expect(response.status).toBe(403);
   });

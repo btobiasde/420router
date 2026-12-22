@@ -37,6 +37,7 @@ describe("prepareClaudeRequest: a tool loop's final tool results", () => {
     const out = prepareClaudeRequest(loop(), "claude");
     expect(markers(out)).toEqual(["system[0]", "tools[1]", "messages[3].1", "messages[4].1"]);
     expect(out.messages[4].content[1].cache_control).toEqual({ type: "ephemeral" });
+    expect(out.messages[3].content[1].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
   });
 
   it("leave a request that ends with a typed message as it was", () => {

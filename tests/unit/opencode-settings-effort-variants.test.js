@@ -27,16 +27,16 @@ describe("opencode-settings POST effort variants", () => {
     fsMock.store = null;
     await post({ baseUrl: "http://localhost:20128", models: ["cc/claude-haiku-5-5"] });
     const levels = getThinkingLevels("claude", "claude-haiku-5-5");
-    expect(Object.keys(written()["cc/claude-haiku-5-5"].variants)).toEqual(levels);
-    expect(written()["cc/claude-haiku-5-5"].variants.high).toEqual({ reasoningEffort: "high" });
+    expect(Object.keys(written()["cc-claude-haiku-5-5"].variants)).toEqual(levels);
+    expect(written()["cc-claude-haiku-5-5"].variants.high).toEqual({ reasoningEffort: "high" });
   });
 
   it("keeps variants the user already customized", async () => {
     const custom = { low: { reasoningEffort: "low" } };
     fsMock.store = JSON.stringify({
-      provider: { "9router": { npm: "@ai-sdk/openai-compatible", options: {}, models: { "cc/claude-haiku-5-5": { name: "x", variants: custom } } } },
+      provider: { "9router": { npm: "@ai-sdk/openai-compatible", options: {}, models: { "cc-claude-haiku-5-5": { id: "cc/claude-haiku-5-5", name: "x", variants: custom } } } },
     });
     await post({ baseUrl: "http://localhost:20128", models: ["cc/claude-haiku-5-5"] });
-    expect(written()["cc/claude-haiku-5-5"].variants).toEqual(custom);
+    expect(written()["cc-claude-haiku-5-5"].variants).toEqual(custom);
   });
 });

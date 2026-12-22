@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const net = vi.hoisted(() => ({ fetch: null }));
+vi.mock("undici", async (original) => ({ ...(await original()), fetch: (...args) => net.fetch(...args) }));
+
 describe("xai/oauth service", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
     vi.stubGlobal("fetch", vi.fn());
+    net.fetch = globalThis.fetch;
   });
 
   it("validates discovered endpoints are https x.ai URLs", async () => {
@@ -113,6 +117,7 @@ describe("xai/oauth service", () => {
     );
 
     expect(fetchMock.mock.calls[1][0]).toBe("https://auth.x.ai/oauth2/token-from-discovery");
+    expect(fetchMock.mock.calls[1][1].headers["User-Agent"]).toBe("grok-cli/9router");
     expect(fetchMock.mock.calls[1][1].body.get("grant_type")).toBe("authorization_code");
     expect(fetchMock.mock.calls[1][1].body.get("code")).toBe("auth-code");
     expect(fetchMock.mock.calls[1][1].body.get("code_verifier")).toBe("verifier-1");

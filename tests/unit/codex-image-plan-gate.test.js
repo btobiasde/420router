@@ -13,6 +13,7 @@ vi.mock("../../src/sse/services/auth.js", () => ({
   clearAccountError: vi.fn(),
   extractApiKey: () => "client-key",
   isValidApiKey: vi.fn(),
+  accessLimitResponse: async () => null,
 }));
 
 vi.mock("@/lib/localDb", () => ({

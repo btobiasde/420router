@@ -24,6 +24,16 @@ const creds = { apiKey: "k" };
 beforeEach(() => fetchMock.mockReset());
 
 describe("BaseExecutor.execute — retry by status (config-driven)", () => {
+  it("retries 500 `attempts` times then succeeds", async () => {
+    const ex = makeExec({ baseUrl: "https://x/api", retry: { 500: { attempts: 2, delayMs: 0 } } });
+    fetchMock
+      .mockResolvedValueOnce(res(500))
+      .mockResolvedValueOnce(res(200));
+    const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds });
+    expect(out.response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("retries 502 `attempts` times then succeeds", async () => {
     const ex = makeExec({ baseUrl: "https://x/api", retry: { 502: { attempts: 3, delayMs: 0 } } });
     fetchMock
@@ -88,9 +98,10 @@ describe("BaseExecutor.execute — computeRetryDelay hook veto", () => {
   it("only invokes computeRetryDelay when status has retry config", async () => {
     const ex = makeExec({ baseUrl: "https://x/api", retry: { 503: { attempts: 1, delayMs: 0 } } });
     ex.computeRetryDelay = vi.fn().mockResolvedValue(0);
-    fetchMock.mockResolvedValueOnce(res(500));
+    // 500 has a custom default retry entry; use a status without retry config.
+    fetchMock.mockResolvedValueOnce(res(501));
     const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds });
-    expect(out.response.status).toBe(500);
+    expect(out.response.status).toBe(501);
     expect(ex.computeRetryDelay).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

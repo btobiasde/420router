@@ -8,6 +8,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const net = vi.hoisted(() => ({ fetch: null }));
+vi.mock("undici", async (original) => ({ ...(await original()), fetch: (...args) => net.fetch(...args) }));
+
 const originalFetch = global.fetch;
 
 function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
@@ -18,6 +21,7 @@ function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
     text: () => Promise.resolve(JSON.stringify(payload)),
   });
   global.fetch = fn;
+  net.fetch = fn;
   return fn;
 }
 
