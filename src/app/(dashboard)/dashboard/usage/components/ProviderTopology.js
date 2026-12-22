@@ -1,5 +1,6 @@
 "use client";
 
+import BrandMark from "@/shared/components/BrandMark";
 import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import {
@@ -12,18 +13,19 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
+import { CLIENT_TOOL_TO_PROVIDER } from "open-sse/utils/clientDetector.js";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
+import EmptyState from "@/shared/components/EmptyState";
+import { cn } from "@/shared/utils/cn";
 
 // Force-stop FE animation if a provider stays active longer than this
 const FE_ACTIVE_TIMEOUT_MS = 60000;
 const FE_ACTIVE_TICK_MS = 1000;
 
-// Kame + electric particles along active edges
 const KAME_PARTICLE_COUNT = 6;
-const SPARK_COUNT = 5;
 
 function getProviderConfig(providerId) {
-  return AI_PROVIDERS[providerId] || { color: "#6b7280", name: providerId };
+  return AI_PROVIDERS[providerId] || { color: "var(--color-muted)", name: providerId };
 }
 
 function getProviderImageUrl(providerId) {
@@ -36,12 +38,11 @@ function ProviderNode({ data }) {
   const [imgError, setImgError] = useState(false);
   return (
     <div
-      className="flex items-center gap-2.5 px-4 py-2.5 rounded-lg border-2 transition-all duration-300 bg-bg"
-      style={{
-        borderColor: active ? color : "var(--color-border)",
-        boxShadow: active ? `0 0 16px ${color}40` : "none",
-        minWidth: "150px",
-      }}
+      className={cn(
+        "flex items-center gap-2.5 px-4 py-2.5 border transition-[background-color,border-color,color,opacity] duration-150 ease-terminal bg-surface",
+        active ? "border-highlight" : "border-w-10"
+      )}
+      style={{ minWidth: "150px" }}
     >
       <Handle type="target" position={Position.Top} id="top" className="!bg-transparent !border-0 !w-0 !h-0" />
       <Handle type="target" position={Position.Bottom} id="bottom" className="!bg-transparent !border-0 !w-0 !h-0" />
@@ -49,15 +50,12 @@ function ProviderNode({ data }) {
       <Handle type="target" position={Position.Right} id="right" className="!bg-transparent !border-0 !w-0 !h-0" />
 
       {/* Provider icon */}
-      <div
-        className="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
-        style={{ backgroundColor: `${color}15` }}
-      >
+      <div className="flex size-8 shrink-0 items-center justify-center bg-w-5">
         {imageUrl && !imgError ? (
           <img
             src={imageUrl}
             alt={label}
-            className="w-6 h-6 rounded-sm object-contain"
+            className="size-6 object-contain"
             loading="lazy"
             decoding="async"
             onError={() => {
@@ -67,25 +65,17 @@ function ProviderNode({ data }) {
             }}
           />
         ) : (
-          <span className="text-sm font-bold" style={{ color }}>{textIcon}</span>
+          <span className="font-mono text-[11px] text-w-70">{textIcon}</span>
         )}
       </div>
 
       {/* Provider name */}
-      <span
-        className="text-base font-medium truncate"
-        style={{ color: active ? color : "var(--color-text)" }}
-      >
+      <span className={cn("truncate text-[13px] font-medium", active ? "text-foreground" : "text-w-90")}>
         {label}
       </span>
 
       {/* Active indicator */}
-      {active && (
-        <span className="relative flex h-2 w-2 shrink-0">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: color }} />
-          <span className="relative inline-flex rounded-full h-2 w-2" style={{ backgroundColor: color }} />
-        </span>
-      )}
+      {active && <span className="size-1.5 shrink-0 bg-highlight" />}
     </div>
   );
 }
@@ -94,34 +84,25 @@ ProviderNode.propTypes = {
   data: PropTypes.object.isRequired,
 };
 
-// Center 9Router node — pulse/glow on card only (no expanding rings)
+// Center 9Router node - pulse/glow on card only (no expanding rings)
 function RouterNode({ data }) {
   const powering = (data.activeCount || 0) > 0;
   return (
     <div
-      className={`relative z-[1] flex items-center justify-center px-5 py-3 rounded-xl border-2 min-w-[130px] ${
-        powering
-          ? "topology-router-core border-yellow-300 bg-gradient-to-br from-primary/30 via-yellow-400/20 to-cyan-400/25"
-          : "border-primary bg-primary/5 shadow-md"
-      }`}
+      className={cn(
+        "relative z-[1] flex min-w-[130px] items-center justify-center border px-5 py-3",
+        powering ? "border-highlight bg-surface-2" : "border-w-16 bg-surface"
+      )}
     >
       <Handle type="source" position={Position.Top} id="top" className="!bg-transparent !border-0 !w-0 !h-0" />
       <Handle type="source" position={Position.Bottom} id="bottom" className="!bg-transparent !border-0 !w-0 !h-0" />
       <Handle type="source" position={Position.Left} id="left" className="!bg-transparent !border-0 !w-0 !h-0" />
       <Handle type="source" position={Position.Right} id="right" className="!bg-transparent !border-0 !w-0 !h-0" />
 
-      <img
-        src="/favicon.svg"
-        alt="9Router"
-        className={`w-6 h-6 mr-2 ${powering ? "topology-router-icon" : ""}`}
-        loading="lazy"
-        decoding="async"
-      />
-      <span className={`text-sm font-bold ${powering ? "topology-router-label text-yellow-300" : "text-primary"}`}>
-        9Router
-      </span>
+      <BrandMark className="mr-2 size-5 text-foreground" />
+      <span className="text-sm font-medium text-foreground">420router</span>
       {data.activeCount > 0 && (
-        <span className="ml-2 px-1.5 py-0.5 rounded-full bg-yellow-400 text-black text-xs font-bold topology-router-badge">
+        <span className="ml-2 bg-highlight-soft px-1.5 font-mono text-[11px] text-highlight">
           {data.activeCount}
         </span>
       )}
@@ -155,7 +136,6 @@ function TopologyEdge({
   });
   const active = !!data?.active;
   const stroke = style.stroke || "var(--color-border)";
-  const filterId = `topo-electric-${id}`;
 
   if (!active) {
     return <BaseEdge id={id} path={edgePath} style={{ ...style, stroke }} />;
@@ -163,80 +143,30 @@ function TopologyEdge({
 
   return (
     <g className="topology-edge-electric">
-      <defs>
-        <filter id={filterId} x="-40%" y="-40%" width="180%" height="180%">
-          <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="2" result="noise">
-            <animate attributeName="baseFrequency" values="0.8;1.4;0.8" dur="0.25s" repeatCount="indefinite" />
-          </feTurbulence>
-          <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.5" xChannelSelector="R" yChannelSelector="G" />
-        </filter>
-      </defs>
-      {/* Outer electric halo */}
       <path
         d={edgePath}
         fill="none"
-        stroke="#22d3ee"
-        strokeWidth={10}
-        strokeOpacity={0.35}
+        stroke="var(--color-highlight)"
+        strokeWidth={6}
+        strokeOpacity={0.2}
         strokeLinecap="round"
-        filter={`url(#${filterId})`}
-        className="topology-edge-halo"
       />
-      {/* Mid plasma */}
-      <path
-        d={edgePath}
-        fill="none"
-        stroke="#4ade80"
-        strokeWidth={5}
-        strokeOpacity={0.85}
-        strokeLinecap="round"
-        filter={`url(#${filterId})`}
-        className="topology-edge-plasma"
-      />
-      {/* Hot white core */}
       <BaseEdge
         id={id}
         path={edgePath}
-        style={{ stroke: "#f8fafc", strokeWidth: 2.2, opacity: 1 }}
-        className="topology-edge-kame"
+        style={{ stroke: "var(--color-highlight)", strokeWidth: 2, opacity: 1 }}
       />
-      {/* Energy orbs */}
       {Array.from({ length: KAME_PARTICLE_COUNT }, (_, i) => (
         <circle
           key={`${id}-p-${i}`}
-          r={i % 2 === 0 ? 4 : 2.5}
-          fill={i % 3 === 0 ? "#fde047" : i % 3 === 1 ? "#67e8f9" : "#fff"}
-          opacity={0.95}
-          style={{ filter: "drop-shadow(0 0 4px #22d3ee)" }}
+          r={2.5}
+          fill="var(--color-highlight)"
         >
           <animateMotion
-            dur={`${0.4 + i * 0.08}s`}
+            dur={`${0.6 + i * 0.12}s`}
             repeatCount="indefinite"
             path={edgePath}
-            begin={`${i * 0.09}s`}
-          />
-        </circle>
-      ))}
-      {/* Electric sparks (short-lived blink along path) */}
-      {Array.from({ length: SPARK_COUNT }, (_, i) => (
-        <circle
-          key={`${id}-s-${i}`}
-          r={1.8}
-          fill="#e0f2fe"
-          opacity={0}
-        >
-          <animate
-            attributeName="opacity"
-            values="0;1;0;0;1;0"
-            dur={`${0.35 + (i % 3) * 0.1}s`}
-            begin={`${i * 0.07}s`}
-            repeatCount="indefinite"
-          />
-          <animateMotion
-            dur={`${0.28 + i * 0.05}s`}
-            repeatCount="indefinite"
-            path={edgePath}
-            begin={`${i * 0.11}s`}
+            begin={`${i * 0.15}s`}
           />
         </circle>
       ))}
@@ -292,10 +222,10 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
   });
 
   const edgeStyle = (active, last, error) => {
-    if (error) return { stroke: "#ef4444", strokeWidth: 2.5, opacity: 0.9 };
-    if (active) return { stroke: "#22d3ee", strokeWidth: 3.5, opacity: 1 };
-    if (last) return { stroke: "#f59e0b", strokeWidth: 2, opacity: 0.7 };
-    return { stroke: "var(--color-border)", strokeWidth: 1, opacity: 0.3 };
+    if (error) return { stroke: "var(--color-danger)", strokeWidth: 2, opacity: 0.9 };
+    if (active) return { stroke: "var(--color-highlight)", strokeWidth: 2, opacity: 1 };
+    if (last) return { stroke: "var(--color-warning)", strokeWidth: 1.5, opacity: 0.8 };
+    return { stroke: "var(--color-border)", strokeWidth: 1, opacity: 0.5 };
   };
 
   providers.forEach((p, i) => {
@@ -306,7 +236,7 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
     const nodeId = `provider-${p.provider}`;
     const data = {
       label: (config.name !== p.provider ? config.name : null) || p.nodeName || p.name || p.provider,
-      color: config.color || "#6b7280",
+      color: config.color || "var(--color-muted)",
       imageUrl: getProviderImageUrl(p.provider),
       textIcon: config.textIcon || (p.provider || "?").slice(0, 2).toUpperCase(),
       active,
@@ -357,14 +287,22 @@ function buildLayout(providers, activeSet, lastSet, errorSet) {
 export default function ProviderTopology({ providers = [], activeRequests = [], lastProvider = "", errorProvider = "" }) {
   // Serialize to stable string keys so useMemo only re-runs when values actually change
   const activeKey = useMemo(
-    () => activeRequests.map((r) => r.provider?.toLowerCase()).filter(Boolean).sort().join(","),
+    () => {
+      const ids = new Set();
+      for (const r of activeRequests) {
+        if (r.provider) ids.add(String(r.provider).toLowerCase());
+        const fromClient = CLIENT_TOOL_TO_PROVIDER[r.clientTool];
+        if (fromClient) ids.add(fromClient.toLowerCase());
+      }
+      return [...ids].sort().join(",");
+    },
     [activeRequests]
   );
   const lastKey = lastProvider?.toLowerCase() || "";
   const errorKey = errorProvider?.toLowerCase() || "";
 
   const rawActiveSet = useMemo(() => new Set(activeKey ? activeKey.split(",") : []), [activeKey]);
-  const lastSet = useMemo(() => new Set(lastKey ? [lastKey] : []), [lastKey]);
+  const lastSet = useMemo(() => new Set(lastKey.split(",").map((s) => s.trim()).filter(Boolean)), [lastKey]);
   const errorSet = useMemo(() => new Set(errorKey ? [errorKey] : []), [errorKey]);
 
   // Track firstSeen per active provider; drop provider if running too long (BE stuck)
@@ -403,7 +341,7 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
     [providers, activeSet, lastSet, errorSet]
   );
 
-  // Stable key — only remount when provider list changes
+  // Stable key - only remount when provider list changes
   const providersKey = useMemo(
     () => providers.map((p) => p.provider).sort().join(","),
     [providers]
@@ -437,10 +375,10 @@ export default function ProviderTopology({ providers = [], activeRequests = [], 
   }, [nodes.length]);
 
   return (
-    <div ref={containerRef} className="h-[320px] w-full min-w-0 rounded-lg border border-border bg-bg-subtle/30 sm:h-[480px]">
+    <div ref={containerRef} className="h-[320px] w-full min-w-0 border border-w-10 bg-surface sm:h-[480px]">
       {providers.length === 0 ? (
-        <div className="h-full flex items-center justify-center text-text-muted text-sm">
-          No providers connected
+        <div className="flex h-full items-center justify-center">
+          <EmptyState icon="hub" title="No providers" description="No providers connected." />
         </div>
       ) : (
         <ReactFlow

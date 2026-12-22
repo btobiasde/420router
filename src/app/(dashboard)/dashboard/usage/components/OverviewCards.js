@@ -1,35 +1,27 @@
 "use client";
 
 import PropTypes from "prop-types";
-import Card from "@/shared/components/Card";
+import StatTile from "@/shared/components/StatTile";
+import Crosshairs from "@/shared/components/Crosshairs";
+import { formatCompact, formatInt, formatUsd } from "@/shared/utils/format";
 
-const fmt = (n) => new Intl.NumberFormat().format(n || 0);
-const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
+function CompactValue({ value }) {
+  const text = formatCompact(value);
+  return <span title={formatInt(value)}>{text}</span>;
+}
+
+CompactValue.propTypes = { value: PropTypes.number };
 
 export default function OverviewCards({ stats }) {
+  const cost = `~${formatUsd(stats.totalCost)}`;
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-4">
-      <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
-        <span className="text-text-muted text-xs uppercase font-semibold sm:text-sm">Total Requests</span>
-        <span className="w-full truncate text-lg font-bold xl:text-xl" title={fmt(stats.totalRequests)}>{fmt(stats.totalRequests)}</span>
-      </Card>
-      <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
-        <span className="text-text-muted text-xs uppercase font-semibold sm:text-sm">Total Input Tokens</span>
-        <span className="w-full truncate text-lg font-bold text-primary xl:text-xl" title={fmt(stats.totalPromptTokens)}>{fmt(stats.totalPromptTokens)}</span>
-      </Card>
-      <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
-        <span className="text-text-muted text-xs uppercase font-semibold sm:text-sm">Cached Tokens</span>
-        <span className="w-full truncate text-lg font-bold text-info xl:text-xl" title={fmt(stats.totalCachedTokens)}>{fmt(stats.totalCachedTokens)}</span>
-      </Card>
-      <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
-        <span className="text-text-muted text-xs uppercase font-semibold sm:text-sm">Output Tokens</span>
-        <span className="w-full truncate text-lg font-bold text-success xl:text-xl" title={fmt(stats.totalCompletionTokens)}>{fmt(stats.totalCompletionTokens)}</span>
-      </Card>
-      <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
-        <span className="text-text-muted text-xs uppercase font-semibold sm:text-sm">Est. Cost</span>
-        <span className="w-full truncate text-lg font-bold text-warning xl:text-xl" title={`~${fmtCost(stats.totalCost)}`}>~{fmtCost(stats.totalCost)}</span>
-        <span className="text-[10px] text-text-muted">Estimated, not actual billing</span>
-      </Card>
+    <div className="relative grid min-w-0 grid-cols-1 gap-px border border-w-10 bg-w-10 sm:grid-cols-2 lg:grid-cols-5">
+      <Crosshairs />
+      <StatTile label="Total Requests" value={<CompactValue value={stats.totalRequests} />} subtitle="Across all keys" active className="min-w-0" />
+      <StatTile label="Input Tokens" value={<CompactValue value={stats.totalPromptTokens} />} subtitle="Prompt, cached included" className="min-w-0" />
+      <StatTile label="Cached Tokens" value={<CompactValue value={stats.totalCachedTokens} />} subtitle="Served from cache" className="min-w-0" />
+      <StatTile label="Output Tokens" value={<CompactValue value={stats.totalCompletionTokens} />} subtitle="Generated output" className="min-w-0" />
+      <StatTile label="Est. Cost" value={<span title={cost}>{cost}</span>} subtitle="Estimated, not actual billing" className="min-w-0" />
     </div>
   );
 }

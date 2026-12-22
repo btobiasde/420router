@@ -1,10 +1,15 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { RequestLogger, CardSkeleton, SegmentedControl } from "@/shared/components";
-import UsageStats from "@/shared/components/UsageStats";
-import RequestDetailsTab from "./components/RequestDetailsTab";
+import { CardSkeleton, PageHeader, SegmentedControl } from "@/shared/components/ui";
+import dynamic from "next/dynamic";
+
+const UsageStats = dynamic(() => import("@/shared/components/UsageStats"), { loading: () => <CardSkeleton /> });
+const SavingsView = dynamic(() => import("../insights/InsightsClient"), { loading: () => <CardSkeleton /> });
+const RequestDetailsTab = dynamic(() => import("./components/RequestDetailsTab"), { loading: () => <CardSkeleton /> });
+const ProviderInsightsTab = dynamic(() => import("./components/providers/ProviderInsightsTab"), { loading: () => <CardSkeleton /> });
+const ErrorsTab = dynamic(() => import("./components/ErrorsTab"), { loading: () => <CardSkeleton /> });
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -14,6 +19,17 @@ const PERIODS = [
   { value: "60d", label: "60D" },
   { value: "all", label: "All" },
 ];
+
+const TABS = [
+  { value: "overview", label: "Overview" },
+  { value: "providers", label: "Providers" },
+  { value: "savings", label: "Savings" },
+  { value: "keys", label: "API Keys" },
+  { value: "requests", label: "Requests" },
+  { value: "errors", label: "Errors" },
+];
+
+const TAB_VALUES = TABS.map((t) => t.value);
 
 export default function UsagePage() {
   return (
@@ -29,10 +45,17 @@ function UsageContent() {
 
   const [period, setPeriod] = useState("today");
 
-  const tabFromUrl = searchParams.get("tab");
-  const activeTab = tabFromUrl && ["overview", "logs", "details"].includes(tabFromUrl)
-    ? tabFromUrl
-    : "overview";
+  const rawTab = searchParams.get("tab");
+  const isLiveRedirect = rawTab === "live";
+
+  useEffect(() => {
+    if (isLiveRedirect) router.replace("/dashboard/live");
+  }, [isLiveRedirect, router]);
+
+  if (isLiveRedirect) return <CardSkeleton />;
+
+  const normalizedTab = rawTab === "details" ? "requests" : rawTab;
+  const activeTab = TAB_VALUES.includes(normalizedTab) ? normalizedTab : "overview";
 
   const handleTabChange = (value) => {
     if (value === activeTab) return;
@@ -42,36 +65,55 @@ function UsageContent() {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-      {/* Tabs + period selector on same row */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex min-w-0 flex-col gap-4">
+      <PageHeader
+        title="Usage"
+        description="Requests, tokens and estimated cost across providers, models and keys."
+        actions={
+          activeTab !== "requests" && activeTab !== "providers" && activeTab !== "errors" ? (
+            <SegmentedControl
+              options={PERIODS}
+              value={period}
+              onChange={setPeriod}
+              size="sm"
+            />
+          ) : null
+        }
+      >
         <SegmentedControl
-          options={[
-            { value: "overview", label: "Overview" },
-            { value: "details", label: "Details" },
-          ]}
+          options={TABS}
           value={activeTab}
           onChange={handleTabChange}
           className="w-full sm:w-auto"
         />
-        {activeTab === "overview" && (
-          <SegmentedControl
-            options={PERIODS}
-            value={period}
-            onChange={setPeriod}
-            size="sm"
-            className="w-full sm:w-auto"
-          />
-        )}
-      </div>
+      </PageHeader>
 
       {activeTab === "overview" && (
         <Suspense fallback={<CardSkeleton />}>
           <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector />
         </Suspense>
       )}
-      {activeTab === "logs" && <RequestLogger />}
-      {activeTab === "details" && <RequestDetailsTab />}
+      {activeTab === "providers" && (
+        <Suspense fallback={<CardSkeleton />}>
+          <ProviderInsightsTab />
+        </Suspense>
+      )}
+      {activeTab === "savings" && (
+        <Suspense fallback={<CardSkeleton />}>
+          <SavingsView period={period} />
+        </Suspense>
+      )}
+      {activeTab === "keys" && (
+        <Suspense fallback={<CardSkeleton />}>
+          <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector initialTableView="apiKey" keysOnly />
+        </Suspense>
+      )}
+      {activeTab === "requests" && <RequestDetailsTab />}
+      {activeTab === "errors" && (
+        <Suspense fallback={<CardSkeleton />}>
+          <ErrorsTab />
+        </Suspense>
+      )}
     </div>
   );
 }

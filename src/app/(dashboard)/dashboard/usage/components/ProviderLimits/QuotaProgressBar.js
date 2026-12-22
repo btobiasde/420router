@@ -3,54 +3,30 @@
 import { cn } from "@/shared/utils/cn";
 import { formatResetTime } from "./utils";
 
-// Calculate color based on remaining percentage
-const getColorClasses = (remainingPercentage) => {
-  if (remainingPercentage > 70) {
-    return {
-      text: "text-green-500",
-      bg: "bg-green-500",
-      bgLight: "bg-green-500/10",
-      emoji: "🟢"
-    };
-  }
-  
-  if (remainingPercentage >= 30) {
-    return {
-      text: "text-yellow-500",
-      bg: "bg-yellow-500",
-      bgLight: "bg-yellow-500/10",
-      emoji: "🟡"
-    };
-  }
-  
-  // 0-29% including 0% (out of quota) - show red
-  return {
-    text: "text-red-500",
-    bg: "bg-red-500",
-    bgLight: "bg-red-500/10",
-    emoji: "🔴"
-  };
+const getTone = (remainingPercentage) => {
+  if (remainingPercentage > 70) return { text: "text-highlight", bg: "bg-highlight" };
+  if (remainingPercentage >= 30) return { text: "text-warning", bg: "bg-warning" };
+  return { text: "text-danger", bg: "bg-danger" };
 };
 
-// Format reset time display
 const formatResetTimeDisplay = (resetTime) => {
   if (!resetTime) return null;
-  
+
   try {
     const resetDate = new Date(resetTime);
     const now = new Date();
     const isToday = resetDate.toDateString() === now.toDateString();
     const isTomorrow = resetDate.toDateString() === new Date(now.getTime() + 86400000).toDateString();
-    
+
     const timeStr = resetDate.toLocaleTimeString(undefined, {
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
     });
-    
+
     if (isToday) return `Today, ${timeStr}`;
     if (isTomorrow) return `Tomorrow, ${timeStr}`;
-    
+
     return resetDate.toLocaleString(undefined, {
       month: "short",
       day: "numeric",
@@ -72,58 +48,41 @@ export default function QuotaProgressBar({
   resetTime = null,
   recurring = true,
 }) {
-  const colors = getColorClasses(percentage);
+  const tone = getTone(percentage);
   const countdown = formatResetTime(resetTime);
   const resetDisplay = formatResetTimeDisplay(resetTime);
-
-  // recurring defaults true. One-shot packs (e.g. CodeBuddy CN bonus packs)
-  // set recurring:false: resetTime is a hard expiry, so word it as "expires".
   const resetWord = recurring ? "Reset" : "Expires";
-
-  // percentage is already remaining percentage (from ProviderLimitCard)
   const remaining = percentage;
-  
+
   return (
-    <div className="space-y-2">
-      {/* Label and percentage */}
-      <div className="flex items-center justify-between text-sm">
-        <span className="font-semibold text-text-primary">
-          {label}
-        </span>
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs">{colors.emoji}</span>
-          <span className={cn("font-medium", colors.text)}>
-            {remaining}%
-          </span>
-        </div>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between text-[13px]">
+        <span className="font-medium text-w-90">{label}</span>
+        <span className={cn("font-mono text-[12px]", tone.text)}>{remaining}%</span>
       </div>
 
-      {/* Progress bar */}
       {!unlimited && (
-        <div className={cn("h-2 rounded-full overflow-hidden", colors.bgLight)}>
+        <div className="h-1.5 overflow-hidden bg-w-10">
           <div
-            className={cn("h-full transition-all duration-300", colors.bg)}
+            className={cn("h-full transition-[background-color,border-color,color,opacity] duration-300", tone.bg)}
             style={{ width: `${Math.min(remaining, 100)}%` }}
           />
         </div>
       )}
 
-      {/* Usage details and countdown */}
-      <div className="flex items-center justify-between text-xs text-text-muted">
+      <div className="flex items-center justify-between font-mono text-[11px] text-muted">
         <span>
           {used.toLocaleString()} / {total.toLocaleString()} requests
         </span>
         {countdown !== "-" && (
-          <div className="flex items-center gap-1">
-            <span>•</span>
-            <span className="font-medium">{resetWord} in {countdown}</span>
-          </div>
+          <span>
+            {resetWord} in {countdown}
+          </span>
         )}
       </div>
 
-      {/* Reset time display */}
       {resetDisplay && (
-        <div className="text-xs text-text-muted/70">
+        <div className="font-mono text-[11px] text-faint">
           {resetWord} at {resetDisplay}
         </div>
       )}

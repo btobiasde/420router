@@ -1,7 +1,7 @@
-import { getMachineId } from "@/shared/utils/machine";
-import EndpointPageClient from "./endpoint/EndpointPageClient";
+"use client";
 
-export default async function DashboardPage() {
-  const machineId = await getMachineId();
-  return <EndpointPageClient machineId={machineId} />;
+import OverviewClient from "./overview/OverviewClient";
+
+export default function DashboardPage() {
+  return <OverviewClient />;
 }

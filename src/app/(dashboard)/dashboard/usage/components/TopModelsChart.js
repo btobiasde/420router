@@ -13,8 +13,14 @@ import {
   Cell,
 } from "recharts";
 import Card from "@/shared/components/Card";
+import EmptyState from "@/shared/components/EmptyState";
+import SegmentedControl from "@/shared/components/SegmentedControl";
+import { AXIS_TICK, GRID_STROKE, SERIES_COLORS, TOOLTIP_STYLE } from "./chartTheme";
 
-const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6"];
+const VIEW_MODES = [
+  { value: "tokens", label: "Tokens" },
+  { value: "requests", label: "Requests" },
+];
 
 const fmtTokens = (n) => {
   if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
@@ -44,67 +50,51 @@ export default function TopModelsChart({ byModel }) {
   const label = viewMode === "tokens" ? "Tokens" : "Requests";
 
   return (
-    <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold text-text-muted uppercase tracking-wide">Top Models</span>
-        <div className="grid grid-cols-2 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1">
-          <button
-            onClick={() => setViewMode("tokens")}
-            className={`px-2.5 py-0.5 rounded-md text-xs font-medium transition-colors ${viewMode === "tokens" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
-          >
-            Tokens
-          </button>
-          <button
-            onClick={() => setViewMode("requests")}
-            className={`px-2.5 py-0.5 rounded-md text-xs font-medium transition-colors ${viewMode === "requests" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
-          >
-            Requests
-          </button>
-        </div>
+    <Card
+      title="Top Models"
+      padding="none"
+      action={<SegmentedControl options={VIEW_MODES} value={viewMode} onChange={setViewMode} size="sm" />}
+    >
+      <div className="p-4">
+        {!chartData.length ? (
+          <EmptyState icon="bar_chart" title="No data" description="No model usage yet." />
+        ) : (
+          <ResponsiveContainer width="100%" height={200}>
+            <BarChart
+              data={chartData}
+              layout="vertical"
+              margin={{ top: 4, right: 40, left: 4, bottom: 4 }}
+            >
+              <CartesianGrid stroke={GRID_STROKE} horizontal={false} />
+              <XAxis
+                type="number"
+                tick={AXIS_TICK}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={fmt}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                tick={{ ...AXIS_TICK, fill: "var(--color-label)" }}
+                tickLine={false}
+                axisLine={false}
+                width={110}
+              />
+              <Tooltip
+                contentStyle={TOOLTIP_STYLE}
+                cursor={{ fill: GRID_STROKE }}
+                formatter={(value) => [fmt(value), label]}
+              />
+              <Bar dataKey={viewMode}>
+                {chartData.map((_, i) => (
+                  <Cell key={i} fill={SERIES_COLORS[i % SERIES_COLORS.length]} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
       </div>
-
-      {!chartData.length ? (
-        <div className="h-44 flex items-center justify-center text-text-muted text-sm">No model usage yet</div>
-      ) : (
-        <ResponsiveContainer width="100%" height={180}>
-          <BarChart
-            data={chartData}
-            layout="vertical"
-            margin={{ top: 4, right: 40, left: 4, bottom: 4 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.1} horizontal={false} />
-            <XAxis
-              type="number"
-              tick={{ fontSize: 10, fill: "currentColor", fillOpacity: 0.5 }}
-              tickLine={false}
-              axisLine={false}
-              tickFormatter={fmt}
-            />
-            <YAxis
-              type="category"
-              dataKey="name"
-              tick={{ fontSize: 10, fill: "currentColor", fillOpacity: 0.7 }}
-              tickLine={false}
-              axisLine={false}
-              width={90}
-            />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "var(--color-bg)",
-                border: "1px solid var(--color-border)",
-                borderRadius: "8px",
-                fontSize: "12px",
-              }}
-              formatter={(value) => [fmt(value), label]}
-            />
-            <Bar dataKey={viewMode} radius={[0, 4, 4, 0]}>
-              {chartData.map((_, i) => (
-                <Cell key={i} fill={COLORS[i % COLORS.length]} fillOpacity={0.85} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      )}
     </Card>
   );
 }

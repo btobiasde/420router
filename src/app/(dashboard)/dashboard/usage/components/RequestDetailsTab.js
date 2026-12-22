@@ -1,13 +1,25 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
 import Drawer from "@/shared/components/Drawer";
+import Input from "@/shared/components/Input";
+import Select from "@/shared/components/Select";
 import Pagination from "@/shared/components/Pagination";
+import EmptyState from "@/shared/components/EmptyState";
+import Badge from "@/shared/components/Badge";
+import { Skeleton } from "@/shared/components/Loading";
 import { cn } from "@/shared/utils/cn";
 import { AI_PROVIDERS, getProviderByAlias } from "@/shared/constants/providers";
+import { clientToolLabel, displayProviderForRequest } from "open-sse/utils/clientDetector.js";
 import { getInputTokens, getOutputTokens, getCachedTokens, getCacheCreationTokens } from "./tokenDisplay";
+import { fetchJson } from "@/shared/services/clientFetchCache";
+import { formatDateTime, formatInt, formatMs } from "@/shared/utils/format";
+
+const FILTER_DEBOUNCE_MS = 300;
+const EMPTY_FILTERS = { provider: "", model: "", clientIp: "", startDate: "", endDate: "" };
 
 let providerNameCache = null;
 let providerNodesCache = null;
@@ -17,9 +29,8 @@ async function fetchProviderNames() {
     return { providerNameCache, providerNodesCache };
   }
 
-  const nodesRes = await fetch("/api/provider-nodes");
-  const nodesData = await nodesRes.json();
-  const nodes = nodesData.nodes || [];
+  const nodesData = await fetchJson("/api/provider-nodes");
+  const nodes = nodesData?.nodes || [];
   providerNodesCache = {};
 
   for (const node of nodes) {
@@ -40,7 +51,7 @@ function getProviderName(providerId, cache) {
 
   const cached = cache[providerId];
 
-  if (typeof cached === 'string') {
+  if (typeof cached === "string") {
     return cached;
   }
 
@@ -52,30 +63,55 @@ function getProviderName(providerId, cache) {
   return providerConfig?.name || providerId;
 }
 
+function isRedacted(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) && value.redacted === true);
+}
+
+const PRE_CLASS = "max-h-[300px] max-w-full overflow-auto border border-w-10 bg-well p-3 font-mono text-[12px] text-w-90";
+
+function RedactedNotice() {
+  return (
+    <div className="flex items-center gap-2 border border-w-10 bg-well px-3 py-4 text-[13px] text-muted">
+      <span className="material-symbols-outlined text-[16px] text-icon">lock</span>
+      Request content is not stored.
+    </div>
+  );
+}
+
+function JsonBlock({ value }) {
+  if (isRedacted(value)) return <RedactedNotice />;
+  if (value === undefined || value === null) {
+    return <pre className={PRE_CLASS}>[No content]</pre>;
+  }
+  const text = typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+  return <pre className={PRE_CLASS}>{text || "[No content]"}</pre>;
+}
+
 function CollapsibleSection({ title, children, defaultOpen = false, icon = null }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  
+
   return (
-    <div className="border border-black/5 dark:border-white/5 rounded-lg overflow-hidden">
-      <button 
+    <div className="border border-w-10">
+      <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between p-3 bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors"
+        aria-expanded={isOpen}
+        className="flex h-11 w-full items-center justify-between border-b border-w-8 bg-w-5 px-4 text-left transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-10"
       >
-        <div className="flex items-center gap-2">
-          {icon && <span className="material-symbols-outlined text-[18px] text-text-muted">{icon}</span>}
-          <span className="font-semibold text-sm text-text-main">{title}</span>
-        </div>
+        <span className="flex items-center gap-2">
+          {icon && <span className="material-symbols-outlined text-[16px] text-icon">{icon}</span>}
+          <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">{title}</span>
+        </span>
         <span className={cn(
-          "material-symbols-outlined text-[20px] text-text-muted transition-transform duration-200",
-          isOpen ? "rotate-90" : ""
+          "material-symbols-outlined text-[18px] text-muted transition-transform duration-200",
+          isOpen && "rotate-90"
         )}>
           chevron_right
         </span>
       </button>
-      
+
       {isOpen && (
-        <div className="p-4 border-t border-black/5 dark:border-white/5">
+        <div className="p-4">
           {children}
         </div>
       )}
@@ -92,15 +128,15 @@ export default function RequestDetailsTab() {
     totalPages: 0
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [providers, setProviders] = useState([]);
   const [providerNameCache, setProviderNameCache] = useState(null);
-  const [filters, setFilters] = useState({
-    provider: "",
-    startDate: "",
-    endDate: ""
-  });
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState(EMPTY_FILTERS);
+  const [newestAt, setNewestAt] = useState(null);
+  const [newestLoaded, setNewestLoaded] = useState(false);
 
   const fetchProviders = useCallback(async () => {
     try {
@@ -110,39 +146,73 @@ export default function RequestDetailsTab() {
 
       const cache = await fetchProviderNames();
       setProviderNameCache(cache.providerNameCache);
-    } catch (error) {
-      console.error("Failed to fetch providers:", error);
+    } catch (err) {
+      console.error("Failed to fetch providers:", err);
     }
   }, []);
 
+  const fetchNewest = useCallback(async () => {
+    try {
+      const res = await fetch("/api/usage/request-details?page=1&pageSize=1");
+      const data = await res.json().catch(() => null);
+      const first = data?.details?.[0];
+      setNewestAt(first?.timestamp || null);
+    } catch {
+      setNewestAt(null);
+    } finally {
+      setNewestLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchProviders();
+    fetchNewest();
+  }, [fetchProviders, fetchNewest]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setAppliedFilters((prev) => {
+        const same = Object.keys(EMPTY_FILTERS).every((key) => prev[key] === filters[key]);
+        if (same) return prev;
+        setPagination((p) => ({ ...p, page: 1 }));
+        return filters;
+      });
+    }, FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [filters]);
+
   const fetchDetails = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const params = new URLSearchParams({
         page: pagination.page.toString(),
         pageSize: pagination.pageSize.toString()
       });
-      if (filters.provider) params.append("provider", filters.provider);
-      if (filters.startDate) params.append("startDate", filters.startDate);
-      if (filters.endDate) params.append("endDate", filters.endDate);
+      if (appliedFilters.provider) params.append("provider", appliedFilters.provider);
+      if (appliedFilters.model) params.append("model", appliedFilters.model);
+      if (appliedFilters.clientIp) params.append("clientIp", appliedFilters.clientIp);
+      if (appliedFilters.startDate) params.append("startDate", appliedFilters.startDate);
+      if (appliedFilters.endDate) params.append("endDate", appliedFilters.endDate);
 
       const res = await fetch(`/api/usage/request-details?${params}`);
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
       const data = await res.json();
 
       setDetails(data.details || []);
-      setPagination(prev => ({ ...prev, ...data.pagination }));
-    } catch (error) {
-      console.error("Failed to fetch request details:", error);
+      setPagination((prev) => ({ ...prev, ...data.pagination }));
+    } catch (err) {
+      console.error("Failed to fetch request details:", err);
+      setError("Could not load request details.");
+      setDetails([]);
     } finally {
       setLoading(false);
     }
-  }, [pagination.page, pagination.pageSize, filters]);
+  }, [pagination.page, pagination.pageSize, appliedFilters]);
 
   useEffect(() => {
-    fetchProviders();
-  }, [fetchProviders]);
-
-  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDetails();
   }, [fetchDetails]);
 
@@ -152,178 +222,203 @@ export default function RequestDetailsTab() {
   };
 
   const handlePageChange = (newPage) => {
-    setPagination(prev => ({ ...prev, page: newPage }));
+    setPagination((prev) => ({ ...prev, page: newPage }));
   };
 
   const handlePageSizeChange = (newPageSize) => {
-    setPagination(prev => ({ ...prev, pageSize: newPageSize, page: 1 }));
+    setPagination((prev) => ({ ...prev, pageSize: newPageSize, page: 1 }));
   };
 
   const handleClearFilters = () => {
-    setFilters({ provider: "", startDate: "", endDate: "" });
+    setFilters(EMPTY_FILTERS);
+    setAppliedFilters(EMPTY_FILTERS);
+    setPagination((prev) => ({ ...prev, page: 1 }));
   };
+
+  const hasFilters = Object.values(filters).some(Boolean);
+  const inputWrap = "min-w-0";
+  const selectOptions = providers.map((provider) => ({ value: provider.id, label: provider.name }));
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <Card padding="md">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="flex min-w-0 flex-col gap-2">
-            <label htmlFor="provider-filter" className="text-sm font-medium text-text-main">Provider</label>
-            <select
-              id="provider-filter"
-              value={filters.provider}
-              onChange={(e) => setFilters({ ...filters, provider: e.target.value })}
-              className={cn(
-                "h-9 px-3 rounded-lg border border-black/10 dark:border-white/10 bg-surface",
-                "text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20",
-                "w-full min-w-0 cursor-pointer"
-              )}
-              style={{ colorScheme: 'auto' }}
-            >
-              <option value="">All Providers</option>
-              {providers.map((provider) => (
-                <option key={provider.id} value={provider.id}>
-                  {provider.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          
-          <div className="flex min-w-0 flex-col gap-2">
-            <label htmlFor="start-date-filter" className="text-sm font-medium text-text-main">Start Date</label>
-            <input
-              id="start-date-filter"
-              type="datetime-local"
-              value={filters.startDate}
-              onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
-              className={cn(
-                "h-9 px-3 rounded-lg border border-black/10 dark:border-white/10 bg-surface",
-                "w-full min-w-0 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20"
-              )}
-            />
-          </div>
+      <Card>
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-6">
+          <Select
+            label="Provider"
+            options={selectOptions}
+            value={filters.provider}
+            onChange={(e) => setFilters({ ...filters, provider: e.target.value })}
+            placeholder="All Providers"
+            className={inputWrap}
+            selectClassName="bg-well"
+          />
 
-          <div className="flex min-w-0 flex-col gap-2">
-            <label htmlFor="end-date-filter" className="text-sm font-medium text-text-main">End Date</label>
-            <input
-              id="end-date-filter"
-              type="datetime-local"
-              value={filters.endDate}
-              onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
-              className={cn(
-                "h-9 px-3 rounded-lg border border-black/10 dark:border-white/10 bg-surface",
-                "w-full min-w-0 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20"
-              )}
-            />
-          </div>
-          
-          <div className="flex min-w-0 flex-col gap-2 sm:col-span-2 lg:col-span-1">
-            <span className="hidden text-sm font-medium text-text-main opacity-0 lg:block" aria-hidden="true">Clear</span>
-            <Button 
-              variant="ghost" 
-              onClick={handleClearFilters}
-              disabled={!filters.provider && !filters.startDate && !filters.endDate}
-              className="w-full"
-            >
-              Clear Filters
-            </Button>
-          </div>
+          <Input
+            id="model-filter"
+            label="Model"
+            value={filters.model}
+            onChange={(e) => setFilters({ ...filters, model: e.target.value })}
+            placeholder="e.g. claude-opus-5-5"
+            className={inputWrap}
+          />
+
+          <Input
+            id="client-ip-filter"
+            label="Client IP"
+            value={filters.clientIp}
+            onChange={(e) => setFilters({ ...filters, clientIp: e.target.value })}
+            placeholder="e.g. 203.0.113.10"
+            className={inputWrap}
+          />
+
+          <Input
+            id="start-date-filter"
+            label="Start Date"
+            type="datetime-local"
+            value={filters.startDate}
+            onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+            className={inputWrap}
+          />
+
+          <Input
+            id="end-date-filter"
+            label="End Date"
+            type="datetime-local"
+            value={filters.endDate}
+            onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+            className={inputWrap}
+          />
+
+          <Button
+            variant="secondary"
+            onClick={handleClearFilters}
+            disabled={!hasFilters}
+            icon="filter_alt_off"
+            className="w-full"
+          >
+            Clear
+          </Button>
         </div>
       </Card>
 
-      <Card padding="none">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[880px]">
-            <thead>
-              <tr className="border-b border-black/5 dark:border-white/5">
-                <th className="text-left p-4 text-sm font-semibold text-text-main">Timestamp</th>
-                <th className="text-left p-4 text-sm font-semibold text-text-main">Model</th>
-                <th className="text-left p-4 text-sm font-semibold text-text-main">Provider</th>
-                <th className="text-right p-4 text-sm font-semibold text-text-main">Input Tokens</th>
-                <th className="text-right p-4 text-sm font-semibold text-text-main">Cached</th>
-                <th className="text-right p-4 text-sm font-semibold text-text-main">Cache Creation</th>
-                <th className="text-right p-4 text-sm font-semibold text-text-main">Output Tokens</th>
-                <th className="text-left p-4 text-sm font-semibold text-text-main">Latency</th>
-                <th className="text-center p-4 text-sm font-semibold text-text-main">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan="7" className="p-8 text-center text-text-muted">
-                    <div className="flex items-center justify-center gap-2">
-                      <span className="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>
-                      Loading...
-                    </div>
-                  </td>
-                </tr>
-              ) : details.length === 0 ? (
-                <tr>
-                  <td colSpan="7" className="p-8 text-center text-text-muted">
-                    No request details found
-                  </td>
-                </tr>
-              ) : (
-                details.map((detail, index) => (
-                  <tr
-                    key={`${detail.id}-${index}`}
-                    className="border-b border-black/5 dark:border-white/5 last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
-                  >
-                    <td className="whitespace-nowrap p-4 text-sm text-text-main">
-                      {new Date(detail.timestamp).toLocaleString()}
-                    </td>
-                    <td className="max-w-[260px] truncate p-4 font-mono text-sm text-text-main">
-                      {detail.model}
-                    </td>
-                    <td className="max-w-[180px] truncate p-4 text-sm text-text-main">
-                       <span className="font-medium">
-                         {getProviderName(detail.provider, providerNameCache)}
-                       </span>
-                     </td>
-                    <td className="p-4 text-sm text-text-main text-right font-mono">
-                      {getInputTokens(detail.tokens).toLocaleString()}
-                    </td>
-                    <td className="p-4 text-sm text-text-main text-right font-mono">
-                      {getCachedTokens(detail.tokens) > 0 ? getCachedTokens(detail.tokens).toLocaleString() : "—"}
-                    </td>
-                    <td className="p-4 text-sm text-text-main text-right font-mono">
-                      {getCacheCreationTokens(detail.tokens) > 0 ? getCacheCreationTokens(detail.tokens).toLocaleString() : "—"}
-                    </td>
-                    <td className="p-4 text-sm text-text-main text-right font-mono">
-                      {getOutputTokens(detail.tokens).toLocaleString()}
-                    </td>
-                    <td className="p-4 text-sm text-text-muted">
-                      <div className="flex flex-col gap-0.5">
-                        <div>TTFT: <span className="font-mono">{detail.latency?.ttft || 0}ms</span></div>
-                        <div>Total: <span className="font-mono">{detail.latency?.total || 0}ms</span></div>
-                      </div>
-                    </td>
-                    <td className="p-4 text-center">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleViewDetail(detail)}
-                      >
-                        Detail
-                      </Button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+      {newestLoaded ? (
+        <div
+          className="flex flex-wrap items-start gap-3 border border-warning/30 bg-warning-soft px-3 py-2.5 text-[12px] text-warning"
+          role="status"
+        >
+          <span className="material-symbols-outlined shrink-0 text-[16px]" aria-hidden="true">warning</span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-w-90">
+              {newestAt
+                ? `Detailed request logging is off on the server (ENABLE_REQUEST_LOGS=false). The newest recorded request is from ${formatDateTime(newestAt)}.`
+                : "Detailed request logging is off on the server (ENABLE_REQUEST_LOGS=false). No detailed requests have been recorded."}
+            </span>
+            <span className="text-warning">
+              Requests after that date are not stored here.{" "}
+              <Link href="/dashboard/usage?tab=errors" className="underline underline-offset-2 hover:text-foreground">
+                Failed attempts are tracked in the Errors tab
+              </Link>
+              .
+            </span>
+          </div>
         </div>
+      ) : null}
 
-        {!loading && details.length > 0 && (
-          <div className="border-t border-black/5 dark:border-white/5">
+      <Card title="Request Details" padding="none" action={
+        <span className="font-mono text-[11px] text-muted">{pagination.totalItems} total</span>
+      }>
+        {error ? (
+          <div className="p-4">
+            <EmptyState icon="error" title="Load failed" description={error} actionLabel="Retry" onAction={fetchDetails} />
+          </div>
+        ) : loading && details.length === 0 ? (
+          <div className="flex flex-col gap-px bg-w-10">
+            {[0, 1, 2, 3, 4, 5].map((row) => (
+              <div key={row} className="flex h-10 items-center gap-4 bg-surface px-4">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-3 w-32" />
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="ml-auto h-3 w-28" />
+              </div>
+            ))}
+          </div>
+        ) : !loading && details.length === 0 ? (
+          <div className="p-4">
+            <EmptyState icon="receipt_long" title="No requests" description="No request details found for the current filters." />
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="ui-table min-w-[960px]">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Client</th>
+                    <th>Requested</th>
+                    <th>Routed</th>
+                    <th className="text-right">Input Tokens</th>
+                    <th className="text-right">Cached</th>
+                    <th className="text-right">Cache Creation</th>
+                    <th className="text-right">Output Tokens</th>
+                    <th>Latency</th>
+                    <th className="text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {details.map((detail, index) => (
+                    <tr key={`${detail.id}-${index}`}>
+                      <td className="whitespace-nowrap font-mono text-[12px] text-w-70">
+                        {new Date(detail.timestamp).toLocaleString()}
+                      </td>
+                      <td className="max-w-[160px] truncate">
+                        <div className="truncate">{clientToolLabel(detail.clientTool) || "-"}</div>
+                        {detail.clientIp ? <div className="truncate font-mono text-[11px] text-muted">{detail.clientIp}</div> : null}
+                      </td>
+                      <td className="max-w-[200px] truncate font-mono text-[12px] text-w-70" title={detail.requestedModel || detail.model}>
+                        {detail.requestedModel || detail.model}
+                      </td>
+                      <td className="max-w-[220px] truncate" title={`${displayProviderForRequest(detail) || detail.provider}/${detail.model}`}>
+                        <span className="font-medium">{getProviderName(displayProviderForRequest(detail) || detail.provider, providerNameCache)}</span>
+                        <span className="font-mono text-[12px] text-muted"> / {detail.model}</span>
+                      </td>
+                      <td className="text-right font-mono text-[12px]">
+                        {getInputTokens(detail.tokens).toLocaleString()}
+                      </td>
+                      <td className="text-right font-mono text-[12px] text-w-70">
+                        {getCachedTokens(detail.tokens) > 0 ? getCachedTokens(detail.tokens).toLocaleString() : "-"}
+                      </td>
+                      <td className="text-right font-mono text-[12px] text-w-70">
+                        {getCacheCreationTokens(detail.tokens) > 0 ? getCacheCreationTokens(detail.tokens).toLocaleString() : "-"}
+                      </td>
+                      <td className="text-right font-mono text-[12px]">
+                        {getOutputTokens(detail.tokens).toLocaleString()}
+                      </td>
+                      <td className="text-[12px] text-muted">
+                        <div className="flex flex-col gap-0.5">
+                          <div>TTFT: <span className="font-mono text-w-70">{detail.latency?.ttft || 0}ms</span></div>
+                          <div>Total: <span className="font-mono text-w-70">{detail.latency?.total || 0}ms</span></div>
+                        </div>
+                      </td>
+                      <td className="text-right">
+                        <Button variant="outline" size="sm" onClick={() => handleViewDetail(detail)}>
+                          Detail
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
             <Pagination
               currentPage={pagination.page}
               pageSize={pagination.pageSize}
               totalItems={pagination.totalItems}
               onPageChange={handlePageChange}
               onPageSizeChange={handlePageSizeChange}
+              className="border-t border-w-5 px-4"
             />
-          </div>
+          </>
         )}
       </Card>
 
@@ -334,156 +429,147 @@ export default function RequestDetailsTab() {
         width="lg"
       >
         {selectedDetail && (
-          <div className="space-y-6">
-            <div className="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2">
-              <div>
-                <span className="text-text-muted">ID:</span>{" "}
-                <span className="break-all font-mono text-text-main">{selectedDetail.id}</span>
+          <div className="flex flex-col gap-6">
+            <div className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-3 border border-w-10 bg-well p-4 text-[13px] sm:grid-cols-2">
+              <div className="min-w-0">
+                <div className="ui-kicker">ID</div>
+                <div className="break-all font-mono text-[12px] text-w-90">{selectedDetail.id}</div>
               </div>
               <div>
-                <span className="text-text-muted">Timestamp:</span>{" "}
-                <span className="text-text-main">{new Date(selectedDetail.timestamp).toLocaleString()}</span>
+                <div className="ui-kicker">Timestamp</div>
+                <div className="font-mono text-[12px] text-w-90">{new Date(selectedDetail.timestamp).toLocaleString()}</div>
               </div>
               <div>
-                 <span className="text-text-muted">Provider:</span>{" "}
-                 <span className="text-text-main font-medium">{getProviderName(selectedDetail.provider, providerNameCache)}</span>
-               </div>
-              <div>
-                <span className="text-text-muted">Model:</span>{" "}
-                <span className="text-text-main font-mono">{selectedDetail.model}</span>
+                <div className="ui-kicker">Client</div>
+                <div className="text-w-90">
+                  {clientToolLabel(selectedDetail.clientTool) || "-"}
+                  {selectedDetail.clientIp ? <span className="font-mono text-[12px] text-w-70"> ({selectedDetail.clientIp})</span> : null}
+                </div>
               </div>
               <div>
-                <span className="text-text-muted">Status:</span>{" "}
-                <span className={cn(
-                  "font-medium",
-                  selectedDetail.status === "success" ? "text-green-600" : "text-red-600"
-                )}>
+                <div className="ui-kicker">Requested</div>
+                <div className="font-mono text-[12px] text-w-90">{selectedDetail.requestedModel || selectedDetail.model}</div>
+              </div>
+              <div>
+                <div className="ui-kicker">Provider</div>
+                <div className="text-w-90">{getProviderName(displayProviderForRequest(selectedDetail) || selectedDetail.provider, providerNameCache)}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="ui-kicker">Routed</div>
+                <div className="truncate text-w-90">
+                  {getProviderName(selectedDetail.provider, providerNameCache)}
+                  <span className="font-mono text-[12px] text-w-70"> / {selectedDetail.model}</span>
+                </div>
+              </div>
+              <div>
+                <div className="ui-kicker">Status</div>
+                <Badge variant={selectedDetail.status === "success" ? "success" : "danger"} dot>
                   {selectedDetail.status}
-                </span>
+                </Badge>
               </div>
               <div>
-                <span className="text-text-muted">Latency:</span>{" "}
-                <span className="text-text-main font-mono">
+                <div className="ui-kicker">Latency</div>
+                <div className="font-mono text-[12px] text-w-90">
                   TTFT {selectedDetail.latency?.ttft || 0}ms / Total {selectedDetail.latency?.total || 0}ms
-                </span>
+                </div>
               </div>
               <div>
-                <span className="text-text-muted">Input Tokens:</span>{" "}
-                <span className="text-text-main font-mono">
-                  {getInputTokens(selectedDetail.tokens).toLocaleString()}
-                </span>
+                <div className="ui-kicker">Input Tokens</div>
+                <div className="font-mono text-[12px] text-w-90">{getInputTokens(selectedDetail.tokens).toLocaleString()}</div>
               </div>
               {getCachedTokens(selectedDetail.tokens) > 0 && (
                 <div>
-                  <span className="text-text-muted">Cached Tokens:</span>{" "}
-                  <span className="text-text-main font-mono">
-                    {getCachedTokens(selectedDetail.tokens).toLocaleString()}
-                  </span>
+                  <div className="ui-kicker">Cached Tokens</div>
+                  <div className="font-mono text-[12px] text-w-90">{getCachedTokens(selectedDetail.tokens).toLocaleString()}</div>
                 </div>
               )}
               {getCacheCreationTokens(selectedDetail.tokens) > 0 && (
                 <div>
-                  <span className="text-text-muted">Cache Creation:</span>{" "}
-                  <span className="text-text-main font-mono">
-                    {getCacheCreationTokens(selectedDetail.tokens).toLocaleString()}
-                  </span>
+                  <div className="ui-kicker">Cache Creation</div>
+                  <div className="font-mono text-[12px] text-w-90">{getCacheCreationTokens(selectedDetail.tokens).toLocaleString()}</div>
                 </div>
               )}
               <div>
-                <span className="text-text-muted">Output Tokens:</span>{" "}
-                <span className="text-text-main font-mono">
-                  {getOutputTokens(selectedDetail.tokens).toLocaleString()}
-                </span>
+                <div className="ui-kicker">Output Tokens</div>
+                <div className="font-mono text-[12px] text-w-90">{getOutputTokens(selectedDetail.tokens).toLocaleString()}</div>
               </div>
             </div>
 
             {selectedDetail.pxpipe && (
-              <div className="rounded-lg border border-black/5 dark:border-white/5 p-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="material-symbols-outlined text-[18px] text-text-muted">image</span>
-                  <span className="font-semibold text-sm text-text-main">PXPIPE</span>
-                  <span className={cn(
-                    "text-xs px-2 py-0.5 rounded",
-                    selectedDetail.pxpipe.applied
-                      ? "bg-green-500/15 text-green-600"
-                      : "bg-amber-500/15 text-amber-600"
-                  )}>
+              <div className="border border-w-10 p-4">
+                <div className="mb-3 flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[16px] text-icon">image</span>
+                  <span className="ui-kicker">PXPIPE</span>
+                  <Badge variant={selectedDetail.pxpipe.applied ? "success" : "warning"} dot>
                     {selectedDetail.pxpipe.applied ? "Activated" : "Skipped"}
-                  </span>
+                  </Badge>
                 </div>
                 {selectedDetail.pxpipe.applied ? (
-                  <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div>
-                      <span className="text-text-muted block text-xs">Original (est.)</span>
-                      <span className="font-mono">{(selectedDetail.pxpipe.tokensBeforeEst || 0).toLocaleString()} tokens</span>
+                      <div className="ui-kicker">Original (est.)</div>
+                      <div className="font-mono text-[12px] text-w-90">{(selectedDetail.pxpipe.tokensBeforeEst || 0).toLocaleString()} tokens</div>
                     </div>
                     <div>
-                      <span className="text-text-muted block text-xs">Compressed (est.)</span>
-                      <span className="font-mono">{(selectedDetail.pxpipe.tokensAfterEst || 0).toLocaleString()} tokens</span>
+                      <div className="ui-kicker">Compressed (est.)</div>
+                      <div className="font-mono text-[12px] text-w-90">{(selectedDetail.pxpipe.tokensAfterEst || 0).toLocaleString()} tokens</div>
                     </div>
                     <div>
-                      <span className="text-text-muted block text-xs">Saved</span>
-                      <span className="font-mono text-green-600">{selectedDetail.pxpipe.savedPct || 0}%</span>
+                      <div className="ui-kicker">Saved</div>
+                      <div className="font-mono text-[12px] text-highlight">{selectedDetail.pxpipe.savedPct || 0}%</div>
                     </div>
                     <div>
-                      <span className="text-text-muted block text-xs">Images</span>
-                      <span className="font-mono">{selectedDetail.pxpipe.imageCount || 0} ({selectedDetail.pxpipe.durationMs || 0}ms)</span>
+                      <div className="ui-kicker">Images</div>
+                      <div className="font-mono text-[12px] text-w-90">{selectedDetail.pxpipe.imageCount || 0} ({selectedDetail.pxpipe.durationMs || 0}ms)</div>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm text-text-muted">
-                    Reason: <span className="font-mono">{selectedDetail.pxpipe.reason}</span>
-                    {selectedDetail.pxpipe.detail ? ` — ${selectedDetail.pxpipe.detail}` : ""}
+                  <p className="text-[13px] text-muted">
+                    Reason: <span className="font-mono text-w-70">{selectedDetail.pxpipe.reason}</span>
+                    {selectedDetail.pxpipe.detail ? ` - ${selectedDetail.pxpipe.detail}` : ""}
                   </p>
                 )}
               </div>
             )}
 
-            <div className="space-y-4">
+            <div className="flex flex-col gap-4">
               <CollapsibleSection title="1. Client Request (Input)" defaultOpen={true} icon="input">
-                <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
-                  {JSON.stringify(selectedDetail.request, null, 2)}
-                </pre>
+                <JsonBlock value={selectedDetail.request} />
               </CollapsibleSection>
 
               {selectedDetail.providerRequest && (
                 <CollapsibleSection title="2. Provider Request (Translated)" icon="translate">
-                  <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
-                    {JSON.stringify(selectedDetail.providerRequest, null, 2)}
-                  </pre>
+                  <JsonBlock value={selectedDetail.providerRequest} />
                 </CollapsibleSection>
               )}
 
               {selectedDetail.providerResponse && (
                 <CollapsibleSection title="3. Provider Response (Raw)" icon="data_object">
-                  <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
-                    {typeof selectedDetail.providerResponse === 'object'
-                      ? JSON.stringify(selectedDetail.providerResponse, null, 2)
-                      : selectedDetail.providerResponse
-                    }
-                  </pre>
+                  <JsonBlock value={selectedDetail.providerResponse} />
                 </CollapsibleSection>
               )}
-              
+
               <CollapsibleSection title="4. Client Response (Final)" defaultOpen={true} icon="output">
-                {selectedDetail.response?.thinking && (
-                  <div className="mb-4">
-                    <h4 className="font-semibold text-text-main mb-2 flex items-center gap-2 text-xs uppercase tracking-wide opacity-70">
-                      <span className="material-symbols-outlined text-[16px]">psychology</span>
-                      Thinking Process
-                    </h4>
-                    <pre className="max-h-[200px] max-w-full overflow-auto rounded-lg border border-amber-200 bg-amber-50 p-3 font-mono text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100 sm:p-4">
-                      {selectedDetail.response.thinking}
-                    </pre>
-                  </div>
+                {isRedacted(selectedDetail.response) ? (
+                  <RedactedNotice />
+                ) : (
+                  <>
+                    {selectedDetail.response?.thinking && (
+                      <div className="mb-4">
+                        <div className="mb-2 flex items-center gap-2">
+                          <span className="material-symbols-outlined text-[16px] text-icon">psychology</span>
+                          <span className="ui-kicker">Thinking Process</span>
+                        </div>
+                        <pre className="max-h-[200px] max-w-full overflow-auto border border-warning/30 bg-warning-soft p-3 font-mono text-[12px] text-w-90">
+                          {selectedDetail.response.thinking}
+                        </pre>
+                      </div>
+                    )}
+
+                    <div className="ui-kicker mb-2">Content</div>
+                    <JsonBlock value={selectedDetail.response?.content} />
+                  </>
                 )}
-                
-                <h4 className="font-semibold text-text-main mb-2 text-xs uppercase tracking-wide opacity-70">
-                  Content
-                </h4>
-                <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
-                  {selectedDetail.response?.content || "[No content]"}
-                </pre>
               </CollapsibleSection>
             </div>
           </div>
