@@ -9,10 +9,13 @@
 - Models page with copyable ids, pinned models and new releases
 - Event log for limit resets and reset tokens of Claude and Codex accounts
 - Several Discord webhooks per alert
+- Agent limits per provider and per model
+- Guides for limits, resets and peak prices
 
 ### Fixed
 
 - Prices of Claude Opus 5.6 and Sonnet 5.6
+- Spend limits and model restrictions written with a router id such as `cc/claude-opus-5-6` now apply
 - Background services start with the server instead of with the first dashboard visit
 - Claude 5.6 requests with forced tool use or disabled thinking no longer fail
 
@@ -25,7 +28,6 @@ First public release of 420router, based on 9Router 0.5.119.
 - New dashboard with an overview page, live view, sessions and errors
 - Accounts, templates, monthly USD limits, share links and an audit log
 - Usage hours and usage caps per provider account
-- Agent limits per provider and per model
 - Speed probes and a page for all subscription limits
 - Login through Discord and Discord alerts for early limit resets
 - Usage rollups, so statistics stay fast with hundreds of thousands of requests
