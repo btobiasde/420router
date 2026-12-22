@@ -8,6 +8,7 @@ export async function POST() {
     await updateSettings({ password: null });
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Reset password error:", error);
+    return NextResponse.json({ error: "Failed to reset password" }, { status: 500 });
   }
 }

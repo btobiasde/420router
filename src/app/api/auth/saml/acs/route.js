@@ -46,6 +46,13 @@ export async function POST(request) {
       return NextResponse.redirect(new URL("/login?error=saml_not_configured", origin));
     }
 
+    // No saml_state cookie means this response answers no request we issued
+    // from this browser - reject instead of accepting an unsolicited login.
+    if (!storedRequestId) {
+      recordFail(ip);
+      return NextResponse.redirect(new URL("/login?error=saml_missing_state", origin));
+    }
+
     const profile = await validateSamlResponse(request, { SAMLResponse }, storedRequestId, settings);
 
     const samlEmail = pickSamlEmail(profile, settings) || null;
@@ -61,9 +68,8 @@ export async function POST(request) {
 
     return NextResponse.redirect(new URL("/dashboard", origin));
   } catch (error) {
+    console.error("SAML ACS error:", error);
     recordFail(ip);
-    return NextResponse.redirect(
-      new URL(`/login?error=${encodeURIComponent(error.message || "saml_acs_failed")}`, origin)
-    );
+    return NextResponse.redirect(new URL("/login?error=saml_acs_failed", origin));
   }
 }

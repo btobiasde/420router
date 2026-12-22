@@ -1,22 +1,13 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { getSettings } from "@/lib/localDb";
 import { fetchOidcDiscovery, getPublicOrigin, probeOidcClientSecret } from "@/lib/auth/oidc";
-import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
-
-async function canAccessTestRoute() {
-  const settings = await getSettings();
-  if (settings.requireLogin === false) return true;
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get("auth_token")?.value;
-  return await verifyDashboardAuthToken(token);
-}
+import { readSession, isAdminSession } from "@/lib/auth/currentUser";
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 export async function POST(request) {
   try {
-    if (!(await canAccessTestRoute())) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!isAdminSession(await readSession())) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const body = await request.json().catch(() => ({}));
@@ -38,7 +29,22 @@ export async function POST(request) {
       return NextResponse.json({ error: "Client ID is required" }, { status: 400 });
     }
 
+    try {
+      await assertPublicUrlResolved(issuerUrl);
+    } catch {
+      return NextResponse.json({ error: "Issuer URL must be a public http(s) URL" }, { status: 400 });
+    }
+    // Discovery returns arbitrary endpoints; each one is fetched server-side, so
+    // they are guarded individually as well.
     const discovery = await fetchOidcDiscovery(issuerUrl);
+    for (const endpoint of [discovery.token_endpoint, discovery.authorization_endpoint, discovery.jwks_uri]) {
+      if (!endpoint) continue;
+      try {
+        await assertPublicUrlResolved(endpoint);
+      } catch {
+        return NextResponse.json({ error: "Discovery returned a non-public endpoint URL" }, { status: 400 });
+      }
+    }
     const redirectUri = `${getPublicOrigin(request)}/api/auth/oidc/callback`;
     const secretProbe = await probeOidcClientSecret({
       tokenEndpoint: discovery.token_endpoint,

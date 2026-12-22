@@ -1,4 +1,4 @@
-import { SAML } from "@node-saml/node-saml";
+import { SAML, InMemoryCacheProvider } from "@node-saml/node-saml";
 import { getSettings } from "../db/repos/settingsRepo.js";
 
 /**
@@ -87,6 +87,21 @@ export function getSamlBaseUrl(request, settings) {
   return "http://localhost:20128";
 }
 
+// One cache per process, shared by every SAML instance: start and ACS run in
+// separate requests, so the request ID saved at start must be readable at ACS.
+// node-saml prunes expired entries itself and only stores IDs and assertion
+// hashes until their expiry (8h / NotOnOrAfter), so the map stays bounded.
+const SAML_STATE_TTL_MS = 8 * 60 * 60 * 1000;
+// The saml_state cookie must outlive the request ID it carries.
+export const SAML_STATE_MAX_AGE_S = Math.floor(SAML_STATE_TTL_MS / 1000);
+let sharedCacheProvider = null;
+function getSharedCacheProvider() {
+  if (!sharedCacheProvider) {
+    sharedCacheProvider = new InMemoryCacheProvider({ keyExpirationPeriodMs: SAML_STATE_TTL_MS });
+  }
+  return sharedCacheProvider;
+}
+
 export function createSamlInstance(settings, origin) {
   const cert = formatX509Certificate(settings?.samlCert || "") || DUMMY_FALLBACK_CERT;
   const callbackUrl = `${origin}/api/auth/saml/acs`;
@@ -98,8 +113,12 @@ export function createSamlInstance(settings, origin) {
     callbackUrl: callbackUrl,
     acceptedClockSkewMs: 60000,
     wantAssertionsSigned: true,
-    validateInResponseTo: "never",
-    requestIdExpirationMs: 28800000, // 8 hours
+    // The SAML response must answer a request this SP issued - never an
+    // unsolicited or replayed one.
+    validateInResponseTo: "always",
+    rejectReplayedAssertions: true,
+    cacheProvider: getSharedCacheProvider(),
+    requestIdExpirationMs: SAML_STATE_TTL_MS,
   });
 }
 
@@ -113,6 +132,8 @@ export async function buildSamlAuthorizeUrl(request, settings) {
   const origin = getSamlBaseUrl(request, settings);
   const samlInstance = createSamlInstance(settings, origin);
 
+  // Same call _requestToUrlAsync makes internally: the request ID is saved in
+  // the shared cache here, which is what validateInResponseTo checks at ACS.
   const xml = await samlInstance.generateAuthorizeRequestAsync(false, false);
   const match = xml.match(/ID="([^"]+)"/);
   const requestId = match ? match[1] : "";

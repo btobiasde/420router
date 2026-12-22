@@ -1,22 +1,13 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { getSettings } from "@/lib/localDb";
 import { formatX509Certificate } from "@/lib/auth/saml.js";
-import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
-
-async function canAccessTestRoute() {
-  const settings = await getSettings();
-  if (settings.requireLogin === false) return true;
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get("auth_token")?.value;
-  return await verifyDashboardAuthToken(token);
-}
+import { readSession, isAdminSession } from "@/lib/auth/currentUser";
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 export async function POST(request) {
   try {
-    if (!(await canAccessTestRoute())) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!isAdminSession(await readSession())) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const body = await request.json().catch(() => ({}));
@@ -38,6 +29,11 @@ export async function POST(request) {
       new URL(samlEntryPoint);
     } catch {
       return NextResponse.json({ error: "Single Sign-On Service URL must be a valid URL" }, { status: 400 });
+    }
+    try {
+      await assertPublicUrlResolved(samlEntryPoint);
+    } catch {
+      return NextResponse.json({ error: "Single Sign-On Service URL must be a public http(s) URL" }, { status: 400 });
     }
 
     if (!samlIssuer) {

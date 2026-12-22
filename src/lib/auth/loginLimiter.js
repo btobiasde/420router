@@ -6,8 +6,28 @@ const LOCK_STEPS_MS = [30_000, 120_000, 600_000, 1_800_000]; // 30s, 2m, 10m, 30
 const FAIL_WINDOW_MS = 60 * 60 * 1000; // 1h since last fail → auto reset
 
 const attempts = new Map(); // ip → { fails, lockUntil, lockLevel, lastFailAt }
+const MAX_TRACKED_IPS = 10_000;
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 
 function now() { return Date.now(); }
+
+// An entry is dead once its fail window expired and any lock has run out -
+// getEntry would drop it on the next lookup anyway.
+function isExpired(e, at) {
+  if (!e) return true;
+  if (e.lockUntil && at < e.lockUntil) return false;
+  return at - (e.lastFailAt || 0) > FAIL_WINDOW_MS;
+}
+
+export function pruneAttempts(at = now()) {
+  for (const [ip, e] of attempts) {
+    if (isExpired(e, at)) attempts.delete(ip);
+  }
+  return attempts.size;
+}
+
+const pruneTimer = setInterval(() => pruneAttempts(), PRUNE_INTERVAL_MS);
+if (typeof pruneTimer.unref === "function") pruneTimer.unref();
 
 function getEntry(ip) {
   const e = attempts.get(ip);
@@ -39,6 +59,7 @@ export function recordFail(ip) {
     e.fails = 0;
   }
   attempts.set(ip, e);
+  if (attempts.size > MAX_TRACKED_IPS) pruneAttempts();
   return { remainingBeforeLock: Math.max(0, MAX_FAILS_BEFORE_LOCK - e.fails) };
 }
 

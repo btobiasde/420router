@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSettings } from "@/lib/localDb";
-import { buildSamlAuthorizeUrl, getSamlBaseUrl, isSamlConfigured } from "@/lib/auth/saml.js";
+import { buildSamlAuthorizeUrl, getSamlBaseUrl, isSamlConfigured, SAML_STATE_MAX_AGE_S } from "@/lib/auth/saml.js";
 import { shouldUseSecureCookie } from "@/lib/auth/dashboardSession";
 
 export async function GET(request) {
@@ -20,7 +20,7 @@ export async function GET(request) {
       secure: shouldUseSecureCookie(request),
       sameSite: "lax",
       path: "/",
-      maxAge: 10 * 60,
+      maxAge: SAML_STATE_MAX_AGE_S,
     });
 
     return NextResponse.redirect(authorizeUrl);

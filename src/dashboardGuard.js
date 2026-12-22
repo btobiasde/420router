@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
+import { safeEqual } from "@/lib/auth/safeEqual.js";
 import { getSettings, validateApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
-import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
+import { verifyDashboardAuthToken, getDashboardAuthSession } from "@/lib/auth/dashboardSession";
 import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
+import { getUserById } from "@/lib/db/repos/usersRepo.js";
+import { accessDenialForSecret } from "@/lib/access/enforce.js";
+import { requestLimitDenial } from "@/lib/access/requestLimit.js";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -16,26 +20,30 @@ async function getCliToken() {
 async function hasValidCliToken(request) {
   const token = request.headers.get(CLI_TOKEN_HEADER);
   if (!token) return false;
-  return token === await getCliToken();
+  return safeEqual(token, await getCliToken());
 }
 
 // Public API paths — no auth required (LLM API has its own key auth inside handler).
 const PUBLIC_API_PATHS = [
   "/api/health",
+  // Own token check in the handler (DRAIN_TOKEN); nginx does not expose it.
+  "/api/drain",
   "/api/init",
-  "/api/locale",
   "/api/auth/login",
   "/api/auth/logout",
   "/api/auth/status",
   "/api/auth/oidc",
   "/api/auth/saml",
-  "/api/version",
-  "/api/settings/require-login",
+  "/api/auth/discord",
+  "/api/share",
 ];
 
 // Public top-level prefixes (LLM API endpoints with their own API key auth).
 // Keep root-level rewrites here too: middleware runs before Next.js rewrites.
-const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "/responses"];
+// Every `source` of a rewrite in next.config.mjs that targets an LLM endpoint
+// belongs here - a rewrite the middleware does not know about skips the API key,
+// account-lock and request-limit checks below entirely.
+const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "/responses", "/systemone"];
 
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [
@@ -60,6 +68,9 @@ const PROTECTED_API_PATHS = [
   "/api/combos",
   "/api/models",
   "/api/usage",
+  "/api/insights",
+  "/api/sessions",
+  "/api/probes",
   "/api/oauth",
   "/api/cloud",
   "/api/media-providers",
@@ -80,6 +91,9 @@ const LOCAL_ONLY_PATHS = [
   "/api/tunnel/tailscale-enable",
   "/api/tunnel/tailscale-disable",
   "/api/tunnel/tailscale-check",
+  "/api/tunnel/netbird-install",
+  "/api/tunnel/netbird-enable",
+  "/api/tunnel/netbird-disable",
   "/api/tunnel/enable",
   "/api/tunnel/disable",
   "/api/oauth/cursor/auto-import",
@@ -176,6 +190,33 @@ async function hasValidToken(request) {
   return await verifyDashboardAuthToken(token);
 }
 
+async function sessionRole(request) {
+  const token = request.cookies.get("auth_token")?.value;
+  if (!token) return null;
+  const session = await getDashboardAuthSession(token);
+  if (!session) return null;
+  if (!session.userId) {
+    return session.role === "user" ? "invalid" : "admin";
+  }
+  const user = await getUserById(session.userId);
+  if (!user || !user.isActive) return "invalid";
+  if (user.role !== "admin" && user.loginEnabled === false) return "invalid";
+  if ((Number(session.sv) || 0) !== (Number(user.sessionVersion) || 0)) return "invalid";
+  if (user.role === "admin" || user.role === "user") return user.role;
+  return session.role === "user" ? "user" : "admin";
+}
+
+function userApiAllowed(pathname) {
+  if (pathname === "/api/auth/logout" || pathname === "/api/auth/status" || pathname === "/api/auth/login") return true;
+  if (pathname === "/api/me" || pathname.startsWith("/api/me/")) return true;
+  if (pathname === "/api/keys" || pathname.startsWith("/api/keys/")) return true;
+  return false;
+}
+
+function userPageAllowed(pathname) {
+  return pathname === "/dashboard/account" || pathname.startsWith("/dashboard/account/");
+}
+
 // Read settings directly from DB to avoid self-fetch deadlock in proxy
 async function loadSettings() {
   try {
@@ -185,10 +226,19 @@ async function loadSettings() {
   }
 }
 
+// Login is mandatory unless the deployment explicitly opts out. A stored
+// requireLogin=false (e.g. written before the switch was removed, or by a
+// direct DB edit) counts as true without ALLOW_DISABLE_LOGIN, so a stale or
+// tampered value can never open the dashboard.
+export function loginRequired(settings) {
+  if (!settings || settings.requireLogin !== false) return true;
+  return process.env.ALLOW_DISABLE_LOGIN !== "true";
+}
+
 async function isAuthenticated(request) {
   if (await hasValidToken(request)) return true;
   const settings = await loadSettings();
-  if (settings && settings.requireLogin === false) return true;
+  if (settings && !loginRequired(settings)) return true;
   return false;
 }
 
@@ -211,30 +261,66 @@ export const __test__ = {
 export async function proxy(request) {
   const { pathname } = request.nextUrl;
 
+  // Public share pages and their API authenticate with the share secret, not a dashboard session.
+  if (pathname === "/share" || pathname.startsWith("/share/")) return NextResponse.next();
+
   // Local-only gate for spawn-capable / host-secret routes.
+  // Status GETs for MITM must remain reachable from the remote dashboard so
+  // Docker hosts can show "MITM will not work here" instead of a bare 403.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
-    if (!(await canAccessLocalOnlyRoute(request))) {
+    const role = await sessionRole(request);
+    if (role === "user" || role === "invalid") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    const mitmStatusGet = (request.method || "GET").toUpperCase() === "GET" && pathname === "/api/cli-tools/antigravity-mitm";
+    if (!mitmStatusGet && !(await canAccessLocalOnlyRoute(request))) {
       return NextResponse.json({ error: "Local only: CLI token required" }, { status: 403 });
     }
   }
 
   // Always protected - require valid JWT or local CLI token (machineId-based)
   if (ALWAYS_PROTECTED.some((p) => pathname.startsWith(p))) {
-    if (await hasValidCliToken(request) || await hasValidToken(request))
-      return NextResponse.next();
+    if (await hasValidCliToken(request)) return NextResponse.next();
+    const role = await sessionRole(request);
+    if (role === "user" || role === "invalid") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (role === "admin") return NextResponse.next();
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   if (isPublicLlmApi(pathname)) {
-    if (await canAccessPublicLlmApi(request)) return NextResponse.next();
-    return NextResponse.json({ error: "API key required for remote API access" }, { status: 401 });
+    if (!(await canAccessPublicLlmApi(request))) {
+      return NextResponse.json({ error: "API key required for remote API access" }, { status: 401 });
+    }
+    // Account lock and plan caps, once for every /v1 handler (video, TTS, ...),
+    // not opt-in per handler.
+    const apiKey = extractApiKey(request);
+    const denial = await accessDenialForSecret(apiKey);
+    if (denial) {
+      return NextResponse.json({ error: { message: denial.message } }, { status: denial.status === 403 ? 403 : 429 });
+    }
+    const limited = await requestLimitDenial(apiKey);
+    if (limited) {
+      return NextResponse.json(
+        { error: { message: limited.message } },
+        { status: 429, headers: { "Retry-After": String(limited.retryAfter) } }
+      );
+    }
+    return NextResponse.next();
   }
 
   // Deny-by-default for /api/* — public allow-list bypasses, everything else requires auth.
   if (pathname.startsWith("/api/")) {
     if (isPublicApi(pathname)) return NextResponse.next();
-    if (await hasValidCliToken(request) || await isAuthenticated(request))
-      return NextResponse.next();
+    if (await hasValidCliToken(request)) return NextResponse.next();
+    const role = await sessionRole(request);
+    if (role === "user") {
+      if (userApiAllowed(pathname)) return NextResponse.next();
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (role === "invalid") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (role === "admin" || await isAuthenticated(request)) return NextResponse.next();
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -246,7 +332,7 @@ export async function proxy(request) {
     try {
       const settings = await loadSettings();
       if (settings) {
-        requireLogin = settings.requireLogin !== false;
+        requireLogin = loginRequired(settings);
         tunnelDashboardAccess = settings.tunnelDashboardAccess === true;
 
         // Block tunnel/tailscale access if disabled (redirect to login)
@@ -254,13 +340,23 @@ export async function proxy(request) {
           const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
           const tunnelHost = settings.tunnelUrl ? new URL(settings.tunnelUrl).hostname.toLowerCase() : "";
           const tailscaleHost = settings.tailscaleUrl ? new URL(settings.tailscaleUrl).hostname.toLowerCase() : "";
-          if ((tunnelHost && host === tunnelHost) || (tailscaleHost && host === tailscaleHost)) {
+          const netbirdHost = settings.netbirdUrl ? new URL(settings.netbirdUrl).hostname.toLowerCase() : "";
+          if ((tunnelHost && host === tunnelHost) || (tailscaleHost && host === tailscaleHost) || (netbirdHost && host === netbirdHost)) {
             return NextResponse.redirect(new URL("/login", request.url));
           }
         }
       }
     } catch {
       // On error, keep defaults (require login, block tunnel)
+    }
+
+    const role = await sessionRole(request);
+    if (role === "invalid") return NextResponse.redirect(new URL("/login", request.url));
+    if (role === "user") {
+      if (!userPageAllowed(pathname)) {
+        return NextResponse.redirect(new URL("/dashboard/account", request.url));
+      }
+      return NextResponse.next();
     }
 
     // If login not required, allow through
@@ -279,8 +375,7 @@ export async function proxy(request) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  // Redirect / to /dashboard if logged in, or /dashboard if it's the root
-  if (pathname === "/") {
+  if (pathname === "/" || pathname === "/landing" || pathname.startsWith("/landing/")) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
