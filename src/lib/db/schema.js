@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 13;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -279,6 +279,43 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_re_ts_dims ON requestErrors(timestamp, status, provider, model, connectionId)",
     ],
   },
+  // Admin-managed probe tasks. revision is written to probes.promptVersion and
+  // bumps whenever old speeds stop being comparable.
+  // Limit resets and reset tokens (see repos/eventsRepo.js).
+  events: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      timestamp: "TEXT NOT NULL",
+      type: "TEXT NOT NULL",
+      provider: "TEXT NOT NULL",
+      connectionId: "TEXT NOT NULL",
+      accountName: "TEXT NOT NULL DEFAULT ''",
+      title: "TEXT NOT NULL",
+      detail: "TEXT",
+      dedupeKey: "TEXT NOT NULL UNIQUE",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_events_ts ON events(timestamp DESC)"],
+  },
+  probeTasks: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      name: "TEXT NOT NULL",
+      enabled: "INTEGER NOT NULL DEFAULT 1",
+      provider: "TEXT NOT NULL",
+      connectionId: "TEXT",
+      model: "TEXT",
+      prompt: "TEXT NOT NULL",
+      maxTokens: "INTEGER NOT NULL",
+      intervalSec: "INTEGER NOT NULL",
+      timeoutSec: "INTEGER NOT NULL",
+      revision: "INTEGER NOT NULL DEFAULT 1",
+      lastRunAt: "TEXT",
+      // Set while a run is active, so the other container of a deploy waits.
+      leaseUntil: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+  },
   probes: {
     columns: {
       id: "TEXT PRIMARY KEY",
@@ -296,8 +333,10 @@ export const TABLES = {
       tps: "REAL",
       status: "TEXT NOT NULL DEFAULT 'ok'",
       error: "TEXT",
+      taskId: "TEXT",
     },
     indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_probes_task_ts ON probes(taskId, timestamp DESC)",
       "CREATE INDEX IF NOT EXISTS idx_probes_ts ON probes(timestamp DESC)",
       "CREATE INDEX IF NOT EXISTS idx_probes_conn_ts ON probes(connectionId, timestamp DESC)",
     ],

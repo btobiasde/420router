@@ -8,7 +8,7 @@ import { readSession } from "@/lib/auth/currentUser";
 import { setUserPassword, verifyUserPassword } from "@/lib/db/repos/usersRepo.js";
 import { configureClaudeDiscordAlerts, sanitizeClaudeDiscordAlerts } from "@/shared/services/claudeDiscordAlerts.js";
 import { configureCodexDiscordAlerts, sanitizeCodexDiscordAlerts } from "@/shared/services/codexDiscordAlerts.js";
-import { isMaskedWebhook, maskWebhookUrl } from "@/shared/services/resetAlertModel.js";
+import { maskAlertSettings, restoreMaskedWebhooks } from "@/shared/services/resetAlertModel.js";
 import { normalizeDiscordAdminIds } from "@/lib/auth/discord";
 import { getAppVersion } from "@/lib/db/version.js";
 
@@ -21,6 +21,12 @@ const SETTINGS_RESPONSE_HEADERS = {
 
 // Secrets must never be mass-assigned from request body (CWE-915)
 const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
+
+function maskAlerts(settings) {
+  for (const key of ["claudeDiscordAlerts", "codexDiscordAlerts"]) {
+    if (settings[key] && typeof settings[key] === "object") settings[key] = maskAlertSettings(settings[key]);
+  }
+}
 
 export async function GET() {
   try {
@@ -37,11 +43,7 @@ export async function GET() {
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
 
-    for (const key of ["claudeDiscordAlerts", "codexDiscordAlerts"]) {
-      if (safeSettings[key] && typeof safeSettings[key] === "object") {
-        safeSettings[key] = { ...safeSettings[key], webhookUrl: maskWebhookUrl(safeSettings[key].webhookUrl) };
-      }
-    }
+    maskAlerts(safeSettings);
 
     return NextResponse.json({
       ...safeSettings,
@@ -80,10 +82,7 @@ export async function PATCH(request) {
     for (const key of alertKeys) {
       if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
       try {
-        const input = isMaskedWebhook(body[key]?.webhookUrl)
-          ? { ...body[key], webhookUrl: storedAlerts?.[key]?.webhookUrl || "" }
-          : body[key];
-        body[key] = alertSanitizers[key](input);
+        body[key] = alertSanitizers[key](restoreMaskedWebhooks(body[key], storedAlerts?.[key]));
       } catch (error) {
         return NextResponse.json({ error: error.message }, { status: error.status || 400 });
       }
@@ -191,6 +190,7 @@ export async function PATCH(request) {
       clientSecret: !!(process.env.DISCORD_CLIENT_SECRET || "").trim(),
       adminIds: !!(process.env.DISCORD_ADMIN_IDS || "").trim(),
     };
+    maskAlerts(safeSettings);
     return NextResponse.json(safeSettings, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error updating settings:", error);

@@ -11,12 +11,18 @@ export const RESET_MIN_DROP = 20;
 export const RESET_NEAR_ZERO = 5;
 // A 5h session window only counts as reset when it was still clearly running.
 export const SESSION_MIN_REMAINING_MS = 30 * 60 * 1000;
+// resetAt differs by fractions of a second between readings.
+export const RESET_JITTER_MS = 60 * 1000;
+export const MAX_WEBHOOKS = 10;
+export const LEGACY_WEBHOOK_ID = "default";
 export const RESET_ALERT_COLOR = 0x34e3a0;
 
 const MAX_CONTENT = 1500;
 const MAX_ROLES = 10;
 const WEBHOOK_RE = /^https:\/\/(?:discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/;
 const ROLE_RE = /^\d{17,20}$/;
+const WEBHOOK_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const MAX_WEBHOOK_NAME = 60;
 const MASK = "…";
 const BERLIN = new Intl.DateTimeFormat("de-DE", {
   timeZone: "Europe/Berlin",
@@ -67,6 +73,63 @@ export function resolveWebhookUrl(primary, fallback) {
   return typeof fallback === "string" ? fallback.trim() : "";
 }
 
+export function isValidWebhookUrl(value) {
+  return typeof value === "string" && WEBHOOK_RE.test(value.trim());
+}
+
+function webhookTarget(url) {
+  return url.replace("//discordapp.com/", "//discord.com/").replace(/\/$/, "");
+}
+
+// Settings written before several webhooks existed only carry webhookUrl.
+export function webhooksOf(settings) {
+  if (Array.isArray(settings?.webhooks)) return settings.webhooks.filter((hook) => hook?.url);
+  const url = typeof settings?.webhookUrl === "string" ? settings.webhookUrl.trim() : "";
+  return url ? [{ id: LEGACY_WEBHOOK_ID, name: "Webhook 1", url }] : [];
+}
+
+export function sanitizeWebhooks(list) {
+  if (list.length > MAX_WEBHOOKS) throw fail(`At most ${MAX_WEBHOOKS} webhooks are allowed`);
+  const ids = new Set();
+  const targets = new Set();
+  return list.map((hook, index) => {
+    const name = String(hook?.name || "").trim().slice(0, MAX_WEBHOOK_NAME) || `Webhook ${index + 1}`;
+    if (name.includes("/api/webhooks/")) throw fail("A webhook name must not contain a webhook URL");
+    const url = typeof hook?.url === "string" ? hook.url.trim() : "";
+    if (!WEBHOOK_RE.test(url)) throw fail(`${name}: Discord webhook URL must be https://discord.com/api/webhooks/…`);
+    if (targets.has(webhookTarget(url))) throw fail(`${name}: this webhook URL is already in the list`);
+    targets.add(webhookTarget(url));
+    let id = WEBHOOK_ID_RE.test(hook?.id || "") ? hook.id : `wh-${index + 1}`;
+    while (ids.has(id)) id = `${id.slice(0, 36)}-x`;
+    ids.add(id);
+    return { id, name, url };
+  });
+}
+
+export function maskAlertSettings(settings) {
+  return {
+    ...settings,
+    webhookUrl: maskWebhookUrl(settings?.webhookUrl),
+    webhooks: webhooksOf(settings).map((hook) => ({ ...hook, url: maskWebhookUrl(hook.url) })),
+  };
+}
+
+// A masked URL coming back from the client stands for the stored one with the same id.
+export function restoreMaskedWebhooks(input, stored) {
+  const saved = webhooksOf(stored);
+  if (!Array.isArray(input?.webhooks)) {
+    if (!isMaskedWebhook(input?.webhookUrl)) return input;
+    return { ...input, webhookUrl: stored?.webhookUrl || "", webhooks: saved };
+  }
+  const webhooks = input.webhooks.map((hook) => {
+    if (!isMaskedWebhook(hook?.url)) return hook;
+    const match = saved.find((entry) => entry.id === hook.id);
+    if (!match) throw fail("A saved webhook no longer exists. Enter its full URL again.");
+    return { ...hook, url: match.url };
+  });
+  return { ...input, webhooks };
+}
+
 function clampContent(value, fallback) {
   const text = typeof value === "string" ? value.replace(/\r\n/g, "\n").trim() : "";
   if (!text) return fallback;
@@ -76,16 +139,16 @@ function clampContent(value, fallback) {
 export function sanitizeDiscordAlertSettings(input, { defaultContent, requireWebhook = true } = {}) {
   const src = input && typeof input === "object" ? input : {};
   const enabled = src.enabled === true;
-  const webhookUrl = typeof src.webhookUrl === "string" ? src.webhookUrl.trim() : "";
-  if (webhookUrl && !WEBHOOK_RE.test(webhookUrl)) {
-    throw fail("Discord webhook URL must be https://discord.com/api/webhooks/…");
-  }
+  const webhooks = sanitizeWebhooks(webhooksOf(src));
+  // The first URL is kept under the old key so a rollback still sends.
+  const webhookUrl = webhooks[0]?.url || "";
   if (enabled && requireWebhook && !webhookUrl) {
     throw fail("Discord webhook URL is required when alerts are enabled");
   }
   return {
     enabled,
     webhookUrl,
+    webhooks,
     roleIds: parseRoleIds(src.roleIds).join(", "),
     content: clampContent(src.content, defaultContent),
   };
@@ -114,7 +177,7 @@ export function snapshotFromUsage(usage, { weeklyKey = "weekly", sessionKey = "s
   return snapshot;
 }
 
-function dropped(prevUsed, nextUsed) {
+export function dropped(prevUsed, nextUsed) {
   if (typeof prevUsed !== "number" || typeof nextUsed !== "number") return false;
   return nextUsed <= prevUsed - RESET_MIN_DROP || (prevUsed >= 15 && nextUsed <= RESET_NEAR_ZERO);
 }
@@ -135,7 +198,7 @@ export function isEarlySessionReset(previous, current, now) {
   const nextReset = Date.parse(current?.resetAt);
   if (!Number.isFinite(prevReset) || !Number.isFinite(nextReset)) return false;
   if (prevReset - now <= SESSION_MIN_REMAINING_MS) return false;
-  if (nextReset <= prevReset) return false;
+  if (nextReset <= prevReset + RESET_JITTER_MS) return false;
   const prevUsed = previous?.used;
   const nextUsed = current?.used;
   if (typeof prevUsed !== "number" || typeof nextUsed !== "number") return false;
@@ -155,15 +218,15 @@ export function detectResetEvents(previous, usage, now = Date.now(), {
     const before = previous[name];
     if (!before) continue;
     if (window.kind === "weekly" && isEarlyReset(before, window, now)) {
-      events.push(resetEvent({ provider, accountName, windowLabel: windowLabel(name, "weekly"), previous: before, current: window }));
+      events.push({ ...resetEvent({ provider, accountName, windowLabel: windowLabel(name, "weekly"), previous: before, current: window }), windowName: name });
     } else if (window.kind === "session" && isEarlySessionReset(before, window, now)) {
-      events.push(resetEvent({ provider, accountName, windowLabel: windowLabel(name, "session"), previous: before, current: window }));
+      events.push({ ...resetEvent({ provider, accountName, windowLabel: windowLabel(name, "session"), previous: before, current: window }), windowName: name });
     }
   }
   return events;
 }
 
-function windowLabel(name, kind) {
+export function windowLabel(name, kind) {
   const base = kind === "weekly" ? "Weekly" : "Session";
   const prefix = name.replace(new RegExp(`_?${kind}$`), "");
   if (!prefix) return base;

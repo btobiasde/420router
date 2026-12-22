@@ -27,6 +27,7 @@ export function defaultClaudeDiscordAlerts() {
   return {
     enabled: false,
     webhookUrl: "",
+    webhooks: [],
     roleIds: "",
     content: DEFAULT_CLAUDE_DISCORD_CONTENT,
   };
@@ -53,7 +54,7 @@ export function snapshotFromUsage(usage, now = Date.now()) {
   };
 }
 
-function activeGrant(grant, now) {
+export function activeGrant(grant, now) {
   if (!grant?.id || grant.paused) return false;
   if (!(Number(grant.resetsLeft) > 0)) return false;
   if (grant.endsAt && Date.parse(grant.endsAt) <= now) return false;
@@ -88,12 +89,14 @@ export function detectClaudeAlertEvents(previous, usage, now = Date.now(), accou
 
   for (const [id, nextLeft] of Object.entries(current.grants)) {
     const prevLeft = previous.grants?.[id];
-    if (prevLeft == null) events.push(tokenEvent(byId.get(id), nextLeft, name));
-    else if (nextLeft > prevLeft) events.push(tokenEvent(byId.get(id), nextLeft, name, prevLeft));
+    if (prevLeft == null) events.push({ ...tokenEvent(byId.get(id), nextLeft, name), grantId: id });
+    else if (nextLeft > prevLeft) events.push({ ...tokenEvent(byId.get(id), nextLeft, name, prevLeft), grantId: id });
   }
 
-  if (!grantWasConsumed(previous, current) && isEarlyWeeklyReset(previous, current, now)) {
-    events.push(weeklyEvent(previous, current, name));
+  // A reading without a grant block (response headers) says nothing about tokens.
+  const consumed = usage?.source !== "headers" && grantWasConsumed(previous, current);
+  if (!consumed && isEarlyWeeklyReset(previous, current, now)) {
+    events.push({ ...weeklyEvent(previous, current, name), windowName: "weekly" });
   }
   return events;
 }

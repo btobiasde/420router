@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/db";
-import { isMaskedWebhook, resolveWebhookUrl } from "@/shared/services/resetAlertModel";
 import { sanitizeCodexDiscordAlerts, sendCodexDiscordTest } from "@/shared/services/codexDiscordAlerts";
+import { testFailure, testReply, testTargets } from "../discordTest.js";
 
 export const dynamic = "force-dynamic";
 
@@ -9,23 +8,10 @@ export async function POST(request) {
   try {
     const body = await request.json().catch(() => ({}));
     const settings = await getSettings();
-    const config = sanitizeCodexDiscordAlerts({
-      enabled: true,
-      webhookUrl: isMaskedWebhook(body?.webhookUrl) ? "" : body?.webhookUrl,
-      roleIds: body?.roleIds,
-      content: body?.content,
-    });
-    const webhookUrl = resolveWebhookUrl(
-      config.webhookUrl || settings?.codexDiscordAlerts?.webhookUrl,
-      settings?.claudeDiscordAlerts?.webhookUrl,
-    );
-    await sendCodexDiscordTest(config, webhookUrl);
-    return NextResponse.json({ ok: true });
+    const { roleIds, content } = sanitizeCodexDiscordAlerts({ roleIds: body?.roleIds, content: body?.content });
+    const targets = testTargets(body, settings?.codexDiscordAlerts, settings?.claudeDiscordAlerts);
+    return testReply(await sendCodexDiscordTest({ roleIds, content }, targets));
   } catch (error) {
-    const status = Number(error?.status) || 502;
-    return NextResponse.json(
-      { ok: false, error: error?.message || "Discord test failed" },
-      { status: status >= 400 && status < 600 ? status : 502 },
-    );
+    return testFailure(error);
   }
 }

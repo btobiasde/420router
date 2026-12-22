@@ -21,6 +21,7 @@ export const CLIENT_TOOL_LABELS = {
   grok: "Grok",
   antigravity: "Antigravity",
   "deepseek-tui": "DeepSeek",
+  probe: "Probe",
 };
 
 export const CLIENT_TOOL_TO_PROVIDER = {

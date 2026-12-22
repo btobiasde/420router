@@ -1,30 +1,23 @@
-import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth/currentUser";
-import { runProbeOnce, getProbeRunnerState, summarizeHost } from "@/lib/probes/runner.js";
+import { getProbeRunnerState, summarizeHost } from "@/lib/probes/runner.js";
+import { runEnabledTasks, runTaskNow } from "@/lib/probes/service.js";
+import { probeRoute } from "@/lib/probes/http.js";
 
 export const dynamic = "force-dynamic";
 
-// POST /api/probes/run  { connectionId? }
-// Runs one probe round right now (the runner does the same every minute).
+// POST /api/probes/run  { taskId? }
+// Runs one task (also a paused one) or all enabled tasks and waits for them.
 export async function POST(request) {
-  if (!(await requireAdmin())) {
-    return NextResponse.json({ success: false, data: null, message: "Forbidden" }, { status: 403 });
-  }
-  try {
-    let body = {};
-    try { body = await request.json(); } catch { body = {}; }
-    const connectionId = typeof body?.connectionId === "string" && body.connectionId.trim() ? body.connectionId.trim() : null;
-    const rows = await runProbeOnce({ connectionId });
-    return NextResponse.json({ success: true, data: { rows, state: getProbeRunnerState() }, message: `${rows.length} probe(s) run` });
-  } catch (error) {
-    console.error(`[probes/run] ${error?.message || error}`);
-    return NextResponse.json({ success: false, data: null, message: "Probe run failed" }, { status: 500 });
-  }
+  return probeRoute("probes/run", "Probe run failed", async () => {
+    let body = null;
+    try { body = await request.json(); } catch { body = null; }
+    const taskId = typeof body?.taskId === "string" && body.taskId.trim() ? body.taskId.trim() : null;
+    const rows = taskId ? await runTaskNow(taskId) : await runEnabledTasks();
+    return { data: { rows, state: getProbeRunnerState() }, message: `${rows.length} probe(s) run` };
+  });
 }
 
 export async function GET() {
-  if (!(await requireAdmin())) {
-    return NextResponse.json({ success: false, data: null, message: "Forbidden" }, { status: 403 });
-  }
-  return NextResponse.json({ success: true, data: { state: getProbeRunnerState(), host: summarizeHost() }, message: "ok" });
+  return probeRoute("probes/run", "Failed to load the runner state", async () => (
+    { data: { state: getProbeRunnerState(), host: summarizeHost() } }
+  ));
 }

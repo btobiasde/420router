@@ -25,7 +25,7 @@ export async function register() {
     const { recordingSince } = await import("@/lib/db/repos/requestErrorsRepo.js");
     recordingSince(await getAdapter());
 
-    // OpenScale speed probes: one fixed prompt per minute and account.
+    // Speed probes: runs the probe tasks managed in the panel.
     const { startProbeRunner } = await import("@/lib/probes/runner.js");
     startProbeRunner();
 

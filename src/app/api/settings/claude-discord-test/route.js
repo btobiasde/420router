@@ -1,24 +1,17 @@
-import { NextResponse } from "next/server";
+import { getSettings } from "@/lib/db";
 import { sanitizeClaudeDiscordAlerts, sendClaudeDiscordTest } from "@/shared/services/claudeDiscordAlerts.js";
+import { testFailure, testReply, testTargets } from "../discordTest.js";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const settings = sanitizeClaudeDiscordAlerts({
-      enabled: true,
-      webhookUrl: body?.webhookUrl,
-      roleIds: body?.roleIds,
-      content: body?.content,
-    });
-    await sendClaudeDiscordTest(settings);
-    return NextResponse.json({ ok: true });
+    const settings = await getSettings();
+    const { roleIds, content } = sanitizeClaudeDiscordAlerts({ roleIds: body?.roleIds, content: body?.content });
+    const targets = testTargets(body, settings?.claudeDiscordAlerts);
+    return testReply(await sendClaudeDiscordTest({ roleIds, content }, targets));
   } catch (error) {
-    const status = Number(error?.status) || 502;
-    return NextResponse.json(
-      { ok: false, error: error?.message || "Discord test failed" },
-      { status: status >= 400 && status < 600 ? status : 502 },
-    );
+    return testFailure(error);
   }
 }

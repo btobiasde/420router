@@ -1,38 +1,41 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  getProviderConnections: vi.fn(),
   fetch: vi.fn(),
   getAdapter: vi.fn(),
-  inserted: [],
   recent: vi.fn(() => []),
-}));
-
-vi.mock("@/lib/db/repos/connectionsRepo.js", () => ({
-  getProviderConnections: mocks.getProviderConnections,
+  tasks: [],
 }));
 
 vi.mock("../../src/lib/probes/store.js", () => ({
   ensureProbeStore: async () => ({
-    insert(row) { mocks.inserted.push(row); },
+    insert() {},
     prune() {},
     recent: (query) => mocks.recent(query),
   }),
 }));
-
+vi.mock("../../src/lib/probes/tasks.js", () => ({
+  ensureTaskStore: async () => ({ list: () => mocks.tasks }),
+}));
+vi.mock("@/lib/overview/names.js", () => ({
+  loadDisplayNames: async () => ({ connections: [], provider: (id) => id, account: () => null }),
+}));
+vi.mock("@/sse/services/agentSlots.js", () => ({ acquireAgentSlot: async () => ({ release() {} }) }));
 vi.mock("@/lib/db/driver.js", () => ({ getAdapter: mocks.getAdapter }));
 
-import {
-  PROBE_PROMPT,
-  PROBE_PROMPT_VERSION,
-  PROBE_PROVIDER,
-  isOpenScaleConnection,
-  probeOne,
-  probeTargets,
-  runProbeOnce,
-} from "../../src/lib/probes/runner.js";
+import { probeOne as probeTask } from "../../src/lib/probes/runner.js";
+import { probeTargets } from "../../src/lib/probes/targets.js";
+import { PROBE_DEFAULTS } from "../../src/lib/probes/constants.js";
 import { getProbes } from "../../src/lib/probes/index.js";
 import { aggregateProbes, buildSeries, summarize } from "../../src/lib/probes/aggregate.js";
+
+const PROBE_PROMPT = PROBE_DEFAULTS.prompt;
+const PROBE_PROMPT_VERSION = 2;
+const TASK = {
+  id: "t1", name: "OpenScale", enabled: true, provider: "openai-compatible-chat-x", connectionId: null, model: null,
+  ...PROBE_DEFAULTS, revision: PROBE_PROMPT_VERSION,
+};
+const probeOne = (connection) => probeTask(TASK, connection);
 
 const T0 = Date.parse("2026-12-22T10:00:00.000Z");
 const MIN = 60 * 1000;
@@ -41,7 +44,7 @@ const DAY_MIN = 24 * 60;
 function openscale(id, over = {}) {
   return {
     id,
-    provider: "openscale-node-uuid",
+    provider: "openai-compatible-chat-x",
     name: id,
     isActive: true,
     apiKey: `sk-${id}`,
@@ -88,60 +91,23 @@ function errorResponse(status, text) {
   return { ok: false, status, body: null, text: async () => text };
 }
 
-function resetRunnerState() {
-  const g = globalThis.__probeRunner;
-  if (g) Object.assign(g, { running: null, lastRunAt: null, lastError: null, pruneAt: 0, started: false });
-  mocks.inserted.length = 0;
-}
-
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
   vi.clearAllMocks();
-  resetRunnerState();
   vi.stubGlobal("fetch", mocks.fetch);
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  resetRunnerState();
 });
 
 describe("probe targets", () => {
-  it("only probes OpenScale connections", () => {
-    const list = [
-      openscale("a"),
-      openscale("b", { provider: PROBE_PROVIDER, providerSpecificData: { baseUrl: "https://node.example/v1" } }),
-      { id: "subq", provider: "subq-uuid", name: "subq.ai", isActive: true, apiKey: "sk-x", providerSpecificData: { baseUrl: "https://subq.ai/v1" } },
-      { id: "claude", provider: "claude", name: "claude", isActive: true, apiKey: "sk-y", providerSpecificData: { baseUrl: "https://api.anthropic.com" } },
-      openscale("off", { isActive: false }),
-      openscale("nokey", { apiKey: "" }),
-    ];
-    expect(probeTargets(list).map((c) => c.id)).toEqual(["a", "b"]);
-    expect(isOpenScaleConnection(list[2])).toBe(false);
-    expect(isOpenScaleConnection(null)).toBe(false);
-  });
-
-  it("runProbeOnce returns [] for a non-OpenScale connection and probes only OpenScale targets", async () => {
-    mocks.getProviderConnections.mockResolvedValue([
-      openscale("a"),
-      { id: "subq", provider: "subq-uuid", name: "subq.ai", isActive: true, apiKey: "sk-x", providerSpecificData: { baseUrl: "https://subq.ai/v1" } },
-    ]);
-    mocks.fetch.mockResolvedValue(okResponse([
-      { chunk: contentChunk("Hello") },
-      { afterMs: 1200, chunk: usageChunk(100) },
-      { chunk: "data: [DONE]\n" },
-    ]));
-    const none = await runProbeOnce({ connectionId: "subq" });
-    expect(none).toEqual([]);
-    expect(mocks.fetch).not.toHaveBeenCalled();
-
-    const rows = await runProbeOnce();
-    expect(rows.map((r) => r.connectionId)).toEqual(["a"]);
-    expect(mocks.fetch).toHaveBeenCalledTimes(1);
-    expect(mocks.inserted).toHaveLength(1);
-    expect(mocks.inserted[0].promptVersion).toBe(PROBE_PROMPT_VERSION);
+  it("takes the active accounts of the task's provider, or only the pinned one", () => {
+    const list = [openscale("a"), openscale("b"), openscale("off", { isActive: false }), openscale("other", { provider: "claude" })];
+    expect(probeTargets(TASK, list).map((c) => c.id)).toEqual(["a", "b"]);
+    expect(probeTargets({ ...TASK, connectionId: "b" }, list).map((c) => c.id)).toEqual(["b"]);
   });
 });
 
@@ -409,6 +375,7 @@ describe("getProbes window", () => {
 
   function probe(id, at, over = {}) {
     return {
+      taskId: "t1", promptVersion: PROBE_PROMPT_VERSION,
       id, timestamp: new Date(at).toISOString(), connectionId: "a", accountName: "openscale", model: "m",
       ok: true, tps: 30, ttftMs: 900, totalMs: 10900, outputTokens: 300, status: "ok", ...over,
     };
@@ -419,6 +386,7 @@ describe("getProbes window", () => {
     globalThis.__probeWindow.rows = [];
     globalThis.__probeWindow.loading = null;
     table = [];
+    mocks.tasks = [TASK];
     mocks.recent.mockImplementation(({ sinceIso, untilIso }) => table
       .filter((r) => r.timestamp >= sinceIso && (!untilIso || r.timestamp < untilIso))
       .sort((a, b) => a.timestamp.localeCompare(b.timestamp)));

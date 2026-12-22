@@ -22,7 +22,7 @@ const { evaluateSchedule, ownerReserve, validateUsageSchedule, weekSegments, des
 const { getScheduleState, saveWeeklyReading, weeklyFromQuotas } = await import("../../src/lib/accountSchedule/state.js");
 const { pollReserveUsage } = await import("../../src/lib/accountSchedule/poller.js");
 const { getProviderCredentials } = await import("../../src/sse/services/auth.js");
-const { probeTargets } = await import("../../src/lib/probes/runner.js");
+const { probeTargets } = await import("../../src/lib/probes/targets.js");
 const { offHoursResponse } = await import("../../open-sse/utils/error.js");
 const route = await import("../../src/app/api/providers/[id]/schedule/route.js");
 
@@ -182,7 +182,8 @@ describe("account selection", () => {
 
   it("sends no speed probe to an account outside its hours", () => {
     const base = { provider: "openai-compatible-chat-x", apiKey: "k", isActive: true, providerSpecificData: { baseUrl: "https://api.openscale.so/v1" } };
-    expect(probeTargets([{ ...base, id: "a" }, { ...base, id: "b", usageSchedule: NEVER }]).map((c) => c.id)).toEqual(["a"]);
+    const task = { provider: base.provider, connectionId: null };
+    expect(probeTargets(task, [{ ...base, id: "a" }, { ...base, id: "b", usageSchedule: NEVER }]).map((c) => c.id)).toEqual(["a"]);
   });
 
   it("answers 429 without inviting the client to wait for days", async () => {

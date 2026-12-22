@@ -68,7 +68,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false }) {
   const { provider, model } = modelInfo;
   const originalModel = requestedModel || clientRawRequest?.body?.model || body?.model;
   const requestStartTime = Date.now();
@@ -199,7 +199,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // Native passthrough: CLI tool and provider are the same ecosystem
   // Skip all translation/normalization — only model and Bearer are swapped
-  const clientTool = detectClientTool(clientRawRequest?.headers || {}, clientRawRequest?.body || body, originalModel);
+  // `probe` is set by the in-process probe runner only, never from a request.
+  const clientTool = probe ? "probe" : detectClientTool(clientRawRequest?.headers || {}, clientRawRequest?.body || body, originalModel);
   // cc/ model prefix infers clientTool=claude for OpenAI chat clients.
   // Passthrough would forward that body to Anthropic, which rejects role:system in messages[0].
   const passthrough = isNativePassthrough(clientTool, provider)
@@ -429,7 +430,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     slotHeld = false;
     clearTimeout(slotLeakTimer);
     if (clientAbortListener) clientSignal?.removeEventListener?.("abort", clientAbortListener);
-    trackPendingRequest(model, provider, connectionId, false, error, clientTool);
+    trackPendingRequest(model, provider, connectionId, false, error && !probe, clientTool);
     onSlotReleased?.();
   }
   appendRequestLog({ model, provider, connectionId, status: "PENDING" }).catch(() => { });
@@ -454,7 +455,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // At most one failure per attempt, whichever error path sees it first.
   let failureRecorded = false;
   const recordFailure = (status, message) => {
-    if (failureRecorded || clientSignal?.aborted) return;
+    // A failing probe must not show up as an account problem.
+    if (probe || failureRecorded || clientSignal?.aborted) return;
     failureRecorded = true;
     recordRequestError({ provider, model, requestedModel: originalModel, connectionId, apiKey, clientTool, status, message, durationMs: Date.now() - requestStartTime });
   };

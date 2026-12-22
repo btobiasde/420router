@@ -18,6 +18,7 @@ export const NAV_GROUPS = [
       { href: "/dashboard/providers", label: "Providers", icon: "dns", keywords: ["connections", "accounts", "models"] },
       { href: "/dashboard/media-providers", label: "Media", icon: "perm_media", keywords: ["embedding", "image", "video", "tts", "stt", "web search", "web fetch", "music"] },
       { href: "/dashboard/combos", label: "Combos", icon: "layers", keywords: ["fallback", "models", "routing"] },
+      { href: "/dashboard/models", label: "Models", icon: "deployed_code", keywords: ["model id", "copy", "new releases", "pinned", "catalog", "context", "price"] },
     ],
   },
   {
@@ -29,6 +30,7 @@ export const NAV_GROUPS = [
       { href: "/dashboard/usage", label: "Usage", icon: "bar_chart", keywords: ["tokens", "cost", "spend", "requests"] },
       { href: "/dashboard/sessions", label: "Sessions", icon: "forum", keywords: ["conversations", "chats", "messages"] },
       { href: "/dashboard/probes", label: "Probes", icon: "speed", keywords: ["speed", "latency", "benchmark", "tok/s"] },
+      { href: "/dashboard/events", label: "Events", icon: "history", keywords: ["reset", "weekly", "tokens", "claude", "codex"] },
       { href: "/dashboard/limits", label: "Limits", icon: "data_usage", keywords: ["quota", "plan", "agent slots"] },
     ],
   },

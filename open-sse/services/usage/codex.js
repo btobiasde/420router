@@ -41,12 +41,14 @@ function getCodexRateLimitBody(snapshot) {
 
 function formatCodexWindow(window) {
   const used = Math.max(0, Math.min(100, toFiniteNumber(window?.used_percent ?? window?.percent_used, 0)));
+  const windowSeconds = toFiniteNumber(window?.limit_window_seconds, 0) || toFiniteNumber(window?.window_minutes, 0) * 60;
   return {
     used,
     total: 100,
     remaining: Math.max(0, 100 - used),
     resetAt: parseResetTime(window?.reset_at ?? window?.resets_at ?? window?.resetAt ?? null),
     unlimited: false,
+    ...(windowSeconds > 0 ? { windowSeconds } : {}),
   };
 }
 
@@ -134,7 +136,10 @@ export async function getCodexUsage(accessToken, proxyOptions = null, options = 
       limitReached: getCodexRateLimitBody(normalRateLimit)?.limit_reached || false,
       reviewLimitReached: getCodexRateLimitBody(reviewRateLimit)?.limit_reached || false,
       sparkLimitReached: getCodexRateLimitBody(sparkRateLimit)?.limit_reached || false,
-      resetCredits: { availableCount: availableResetCredits },
+      resetCredits: {
+        availableCount: availableResetCredits,
+        ...(data.rate_limit_reset_credits ? {} : { unknown: true }),
+      },
       quotas,
     };
     notifyFreshCodexUsage(options?.observe, usage);

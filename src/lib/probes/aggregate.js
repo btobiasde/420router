@@ -6,7 +6,7 @@ const BUCKET_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
 const RECENT_LIMIT = 60;
-// A round runs every minute. Each chart point is the median of its bucket:
+// Each chart point is the median of its bucket:
 // 5 minutes in the day view, 15 minutes in the week view.
 const DAY_STEP = 5 * BUCKET_MS;
 const WEEK_STEP = 15 * BUCKET_MS;
@@ -101,7 +101,9 @@ function accountSummary(entry, { nowMs, daySince, weekSince }) {
   return {
     connectionId: entry.connectionId,
     accountName: entry.accountName,
-    model: entry.model,
+    taskId: entry.taskId,
+    taskName: entry.taskName,
+    model: last?.model ?? null,
     day: summarize(day),
     week: summarize(week),
     series: {
@@ -115,26 +117,30 @@ function accountSummary(entry, { nowMs, daySince, weekSince }) {
   };
 }
 
-export function aggregateProbes(rows, { nowMs = Date.now() } = {}) {
+export function aggregateProbes(rows, { nowMs = Date.now(), taskNames = new Map() } = {}) {
   const list = rows || [];
   const daySince = nowMs - DAY_MS;
   const weekSince = nowMs - WEEK_MS;
 
+  const nameOf = (r) => taskNames.get(r.taskId) ?? null;
   const byAccount = new Map();
   for (const r of list) {
-    if (!byAccount.has(r.connectionId)) {
-      byAccount.set(r.connectionId, { connectionId: r.connectionId, accountName: r.accountName, model: r.model, rows: [] });
+    const key = `${r.taskId ?? ""}|${r.connectionId}`;
+    if (!byAccount.has(key)) {
+      byAccount.set(key, { connectionId: r.connectionId, accountName: r.accountName, taskId: r.taskId ?? null, taskName: nameOf(r), rows: [] });
     }
-    byAccount.get(r.connectionId).rows.push(r);
+    byAccount.get(key).rows.push(r);
   }
   const accounts = [...byAccount.values()]
     .map((entry) => accountSummary(entry, { nowMs, daySince, weekSince }))
-    .sort((a, b) => String(a.accountName || "").localeCompare(String(b.accountName || "")) || String(a.connectionId).localeCompare(String(b.connectionId)));
+    .sort((a, b) => String(a.taskName || "").localeCompare(String(b.taskName || ""))
+      || String(a.accountName || "").localeCompare(String(b.accountName || ""))
+      || String(a.connectionId).localeCompare(String(b.connectionId)));
 
   return {
     generatedAt: new Date(nowMs).toISOString(),
     accounts,
-    recent: list.slice(-RECENT_LIMIT).reverse(),
+    recent: list.slice(-RECENT_LIMIT).reverse().map((r) => ({ ...r, taskId: r.taskId ?? null, taskName: nameOf(r) })),
   };
 }
 

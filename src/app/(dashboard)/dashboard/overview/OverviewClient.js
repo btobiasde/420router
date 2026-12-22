@@ -28,6 +28,8 @@ import {
   formatUsd,
 } from "@/shared/utils/format";
 import OverviewChart from "./OverviewChart";
+import NewModelsCard from "./NewModelsCard";
+import RecentEventsCard from "./RecentEventsCard";
 
 const LIVE_POLL_MS = 10 * 1000;
 const OVERVIEW_POLL_MS = 30 * 1000;
@@ -658,6 +660,10 @@ export default function OverviewClient() {
         <TopList title="Top models" rows={overview?.topModels} loading={sectionLoading} nameKey="model" emptyText="No model usage in the last 24 hours." />
         <TopList title="Top keys" rows={overview?.topKeys} loading={sectionLoading} nameKey="name" emptyText="No key usage in the last 24 hours." />
       </div>
+
+      <NewModelsCard />
+
+      <RecentEventsCard />
 
       <AccountsSection accounts={accounts} loading={sectionLoading} onOpenProviders={() => router.push("/dashboard/providers")} />
 

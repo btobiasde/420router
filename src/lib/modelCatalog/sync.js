@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CATALOG_FILE, CATALOG_RAW_FILE, CATALOG_VERSION, invalidateCatalog, installCatalogSource } from "open-sse/providers/catalogOverride.js";
+import { RELEASES_FILE, buildReleases, readReleases } from "./releases.js";
 
 const CATALOG_URL = "https://models.dev/api.json";
 const FETCH_TIMEOUT_MS = 60000;
@@ -189,8 +190,8 @@ export async function syncModelCatalog() {
   try {
     const headers = { accept: "application/json" };
     // A file written by an older schema has to be rebuilt even when upstream is
-    // unchanged, so only ask upstream for a 304 when the file is current.
-    if (state.etag && state.fileVersion === CATALOG_VERSION) headers["if-none-match"] = state.etag;
+    // unchanged, so only ask upstream for a 304 when both files are current.
+    if (state.etag && state.fileVersion === CATALOG_VERSION && readReleases()) headers["if-none-match"] = state.etag;
     const response = await fetch(CATALOG_URL, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 
     let result;
@@ -209,6 +210,8 @@ export async function syncModelCatalog() {
 
       writeAtomic(CATALOG_FILE, serialized);
       writeAtomic(CATALOG_RAW_FILE, JSON.stringify(slim(catalog)));
+      const providerIds = [...new Set(entries.map((entry) => entry.provider))];
+      writeAtomic(RELEASES_FILE, JSON.stringify(buildReleases(catalog, providerIds, PROVIDER_ALIASES)));
 
       state.etag = etag;
       state.fileVersion = CATALOG_VERSION;

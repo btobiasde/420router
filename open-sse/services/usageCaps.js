@@ -35,6 +35,16 @@ export function recordClaudeUtilization(connectionId, headers, nowMs = Date.now(
     session: parsed.session || previous?.session || null,
     updatedAt: nowMs,
   });
+  notifyHeaderReading(connectionId, parsed);
+}
+
+// The event log listens here; it must never affect the request.
+function notifyHeaderReading(connectionId, windows) {
+  try {
+    globalThis.__claudeHeaderObserver?.(connectionId, windows);
+  } catch (error) {
+    console.warn(`[UsageCaps] header observer failed: ${error.message}`);
+  }
 }
 
 export function getLiveClaudeUtilization(connectionId) {

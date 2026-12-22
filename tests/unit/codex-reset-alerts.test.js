@@ -147,6 +147,7 @@ describe("Codex webhook settings", () => {
     })).toEqual({
       enabled: true,
       webhookUrl: "https://discordapp.com/api/webhooks/99/token/",
+      webhooks: [{ id: "default", name: "Webhook 1", url: "https://discordapp.com/api/webhooks/99/token/" }],
       roleIds: `${ROLE}, 223456789012345678`,
       content: DEFAULT_CODEX_DISCORD_CONTENT,
     });
@@ -154,5 +155,12 @@ describe("Codex webhook settings", () => {
 
   it("requires a webhook for the test send", async () => {
     await expect(sendCodexDiscordTest({ content: "hi" }, "")).rejects.toThrow(/webhook/i);
+  });
+});
+
+describe("Codex session jitter", () => {
+  it("needs more than jitter to call a session reset", () => {
+    const previous = baseline(usage({ sessionUsed: 40, sessionResetAt: "2026-12-20T16:00:00.000Z" }));
+    expect(detectResetEvents(previous, usage({ sessionUsed: 0, sessionResetAt: "2026-12-20T16:00:00.248Z" }), NOW, CODEX)).toEqual([]);
   });
 });

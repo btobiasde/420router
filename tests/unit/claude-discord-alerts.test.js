@@ -184,6 +184,7 @@ describe("sanitizeClaudeDiscordAlerts", () => {
     })).toEqual({
       enabled: true,
       webhookUrl: WEBHOOK,
+      webhooks: [{ id: "default", name: "Webhook 1", url: WEBHOOK }],
       roleIds: `${ROLE}, 223456789012345678`,
       content: "Hallo",
     });
@@ -199,5 +200,16 @@ describe("sanitizeClaudeDiscordAlerts", () => {
     expect(() => sanitizeClaudeDiscordAlerts({ enabled: true, webhookUrl: "https://evil.example/api/webhooks/1/abc" })).toThrow(/discord\.com/);
     expect(() => sanitizeClaudeDiscordAlerts({ enabled: true, webhookUrl: "" })).toThrow(/required/);
     expect(() => sanitizeClaudeDiscordAlerts({ enabled: false, webhookUrl: WEBHOOK, roleIds: "admins" })).toThrow(/role/i);
+  });
+});
+
+describe("events carry what the event log needs", () => {
+  it("names the grant and ignores grants in a header reading", () => {
+    const resetAt = "2026-11-27T12:00:00.000Z";
+    const [event] = detectClaudeAlertEvents(baseline(40, resetAt), weeklyUsage(40, resetAt, [{ id: "g1", resetsLeft: 1 }]), NOW, "Ada");
+    expect(event.grantId).toBe("g1");
+    const headers = { ...weeklyUsage(0, "2026-12-02T12:00:00.000Z"), resetCredits: undefined, source: "headers" };
+    const early = detectClaudeAlertEvents(baseline(80, "2026-11-25T12:00:00.000Z", { g1: 1 }), headers, NOW, "Ada");
+    expect(early.map((item) => item.windowName)).toEqual(["weekly"]);
   });
 });

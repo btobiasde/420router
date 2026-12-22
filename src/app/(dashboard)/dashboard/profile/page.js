@@ -12,6 +12,7 @@ import { DEFAULT_CLAUDE_DISCORD_CONTENT } from "@/shared/services/claudeDiscordA
 import { DEFAULT_CODEX_DISCORD_CONTENT } from "@/shared/services/resetAlertModel";
 import { DiscordIdChips, RoleIdEditor, SettingsSkeleton } from "./settingsSections";
 import SettingsNav, { SETTINGS_SECTIONS } from "./SettingsNav";
+import WebhookList, { webhookListError } from "./WebhookList";
 
 const DISCORD_ID_PATTERN = /^\d{17,20}$/;
 
@@ -91,23 +92,21 @@ function SettingsPage() {
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
   const [discordForm, setDiscordForm] = useState({
     enabled: false,
-    webhookUrl: "",
+    webhooks: [],
     roleIds: "",
     content: DEFAULT_CLAUDE_DISCORD_CONTENT,
   });
   const [discordStatus, setDiscordStatus] = useState({ type: "", message: "" });
   const [discordLoading, setDiscordLoading] = useState(false);
-  const [discordTestLoading, setDiscordTestLoading] = useState(false);
   const [discordRoleDraft, setDiscordRoleDraft] = useState("");
   const [codexForm, setCodexForm] = useState({
     enabled: false,
-    webhookUrl: "",
+    webhooks: [],
     roleIds: "",
     content: DEFAULT_CODEX_DISCORD_CONTENT,
   });
   const [codexStatus, setCodexStatus] = useState({ type: "", message: "" });
   const [codexLoading, setCodexLoading] = useState(false);
-  const [codexTestLoading, setCodexTestLoading] = useState(false);
   const [codexRoleDraft, setCodexRoleDraft] = useState("");
   const [discordLogin, setDiscordLogin] = useState({
     available: false,
@@ -297,14 +296,14 @@ function SettingsPage() {
         const alerts = data?.claudeDiscordAlerts || {};
         setDiscordForm({
           enabled: alerts.enabled === true,
-          webhookUrl: alerts.webhookUrl || "",
+          webhooks: alerts.webhooks || [],
           roleIds: alerts.roleIds || "",
           content: alerts.content || DEFAULT_CLAUDE_DISCORD_CONTENT,
         });
         const codexAlerts = data?.codexDiscordAlerts || {};
         setCodexForm({
           enabled: codexAlerts.enabled === true,
-          webhookUrl: codexAlerts.webhookUrl || "",
+          webhooks: codexAlerts.webhooks || [],
           roleIds: codexAlerts.roleIds || "",
           content: codexAlerts.content || DEFAULT_CODEX_DISCORD_CONTENT,
         });
@@ -827,6 +826,11 @@ function SettingsPage() {
   };
 
   const saveDiscordAlerts = async () => {
+    const invalid = webhookListError(discordForm.webhooks);
+    if (invalid) {
+      setDiscordStatus({ type: "error", message: invalid });
+      return;
+    }
     setDiscordLoading(true);
     setDiscordStatus({ type: "", message: "" });
     try {
@@ -841,7 +845,7 @@ function SettingsPage() {
         const alerts = data.claudeDiscordAlerts || discordForm;
         setDiscordForm({
           enabled: alerts.enabled === true,
-          webhookUrl: alerts.webhookUrl || "",
+          webhooks: alerts.webhooks || [],
           roleIds: alerts.roleIds || "",
           content: alerts.content || DEFAULT_CLAUDE_DISCORD_CONTENT,
         });
@@ -853,28 +857,6 @@ function SettingsPage() {
       setDiscordStatus({ type: "error", message: "An error occurred" });
     } finally {
       setDiscordLoading(false);
-    }
-  };
-
-  const testDiscordAlerts = async () => {
-    setDiscordTestLoading(true);
-    setDiscordStatus({ type: "", message: "" });
-    try {
-      const res = await fetch("/api/settings/claude-discord-test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(discordForm),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setDiscordStatus({ type: "success", message: "Test message sent" });
-      } else {
-        setDiscordStatus({ type: "error", message: data.error || "Discord test failed" });
-      }
-    } catch {
-      setDiscordStatus({ type: "error", message: "An error occurred" });
-    } finally {
-      setDiscordTestLoading(false);
     }
   };
 
@@ -900,6 +882,11 @@ function SettingsPage() {
   };
 
   const saveCodexAlerts = async () => {
+    const invalid = webhookListError(codexForm.webhooks);
+    if (invalid) {
+      setCodexStatus({ type: "error", message: invalid });
+      return;
+    }
     setCodexLoading(true);
     setCodexStatus({ type: "", message: "" });
     try {
@@ -914,7 +901,7 @@ function SettingsPage() {
         const alerts = data.codexDiscordAlerts || codexForm;
         setCodexForm({
           enabled: alerts.enabled === true,
-          webhookUrl: alerts.webhookUrl || "",
+          webhooks: alerts.webhooks || [],
           roleIds: alerts.roleIds || "",
           content: alerts.content || DEFAULT_CODEX_DISCORD_CONTENT,
         });
@@ -926,28 +913,6 @@ function SettingsPage() {
       setCodexStatus({ type: "error", message: "An error occurred" });
     } finally {
       setCodexLoading(false);
-    }
-  };
-
-  const testCodexAlerts = async () => {
-    setCodexTestLoading(true);
-    setCodexStatus({ type: "", message: "" });
-    try {
-      const res = await fetch("/api/settings/codex-discord-test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(codexForm),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setCodexStatus({ type: "success", message: "Test message sent" });
-      } else {
-        setCodexStatus({ type: "error", message: data.error || "Discord test failed" });
-      }
-    } catch {
-      setCodexStatus({ type: "error", message: "An error occurred" });
-    } finally {
-      setCodexTestLoading(false);
     }
   };
 
@@ -2011,23 +1976,25 @@ function SettingsPage() {
             <div className="flex-1 min-w-0">
               <p className="font-medium text-sm sm:text-base">Notify on Claude resets</p>
               <p className="text-xs sm:text-sm text-w-70">
-                One webhook for every Claude account. Sends when the weekly limit resets early, or when Claude grants a reset token. Uses the usage reads the router already makes.
+                For every Claude account. Sends when the weekly limit resets early, or when Claude grants a reset token. All resets are also listed under Events.
               </p>
             </div>
             <Toggle
+              aria-label="Claude Discord alerts"
               checked={discordForm.enabled}
               onChange={(enabled) => setDiscordForm((prev) => ({ ...prev, enabled }))}
               disabled={loading}
             />
           </div>
           <div className="flex flex-col gap-3">
-            <Input
-              label="Webhook URL"
-              type="url"
-              value={discordForm.webhookUrl}
-              onChange={(e) => setDiscordForm((prev) => ({ ...prev, webhookUrl: e.target.value }))}
-              placeholder="https://discord.com/api/webhooks/…"
+            <WebhookList
+              webhooks={discordForm.webhooks}
+              onChange={(webhooks) => setDiscordForm((prev) => ({ ...prev, webhooks }))}
+              testEndpoint="/api/settings/claude-discord-test"
+              message={discordForm.content}
+              roleIds={discordForm.roleIds}
               disabled={loading}
+              emptyText="No webhook yet. Add one to receive Claude alerts."
             />
             <div className="flex flex-col gap-1">
               <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Ping roles</span>
@@ -2056,9 +2023,6 @@ function SettingsPage() {
               <Button type="button" variant="primary" loading={discordLoading} onClick={saveDiscordAlerts} disabled={loading}>
                 Save
               </Button>
-              <Button type="button" variant="outline" loading={discordTestLoading} onClick={testDiscordAlerts} disabled={loading}>
-                Send test
-              </Button>
             </div>
             {discordStatus.message && (
               <p className={`text-xs sm:text-sm ${discordStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
@@ -2079,23 +2043,25 @@ function SettingsPage() {
             <div className="flex-1 min-w-0">
               <p className="font-medium text-sm sm:text-base">Notify on Codex resets</p>
               <p className="text-xs sm:text-sm text-w-70">
-                Sends when the Codex weekly limit resets early, or when the 5h window is cut short. Uses the usage reads the router already makes and a 10 minute background check.
+                Sends when the Codex weekly limit resets early, or when the 5h window is cut short. Checked every 10 minutes. An empty webhook list uses the Claude webhooks.
               </p>
             </div>
             <Toggle
+              aria-label="Codex Discord alerts"
               checked={codexForm.enabled}
               onChange={(enabled) => setCodexForm((prev) => ({ ...prev, enabled }))}
               disabled={loading}
             />
           </div>
           <div className="flex flex-col gap-3">
-            <Input
-              label="Webhook URL"
-              type="url"
-              value={codexForm.webhookUrl}
-              onChange={(e) => setCodexForm((prev) => ({ ...prev, webhookUrl: e.target.value }))}
-              placeholder="Leave empty to use the Claude webhook"
+            <WebhookList
+              webhooks={codexForm.webhooks}
+              onChange={(webhooks) => setCodexForm((prev) => ({ ...prev, webhooks }))}
+              testEndpoint="/api/settings/codex-discord-test"
+              message={codexForm.content}
+              roleIds={codexForm.roleIds}
               disabled={loading}
+              emptyText="No own webhook. Codex alerts use the Claude webhooks."
             />
             <div className="flex flex-col gap-1">
               <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Ping roles</span>
@@ -2123,9 +2089,6 @@ function SettingsPage() {
             <div className="flex flex-col sm:flex-row gap-2">
               <Button type="button" variant="primary" loading={codexLoading} onClick={saveCodexAlerts} disabled={loading}>
                 Save
-              </Button>
-              <Button type="button" variant="outline" loading={codexTestLoading} onClick={testCodexAlerts} disabled={loading}>
-                Send test
               </Button>
             </div>
             {codexStatus.message && (

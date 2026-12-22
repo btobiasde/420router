@@ -54,7 +54,7 @@ export function accountState({ active, offHours = false, requests, failed, reque
   return requests + failed === 0 ? "idle" : "ok";
 }
 
-export function buildAttention({ accounts, probes, disk }) {
+export function buildAttention({ accounts, disk }) {
   const items = [];
   const byProvider = Map.groupBy(accounts.filter((a) => a.active), (a) => a.provider);
   for (const [provider, list] of byProvider) {
@@ -70,10 +70,6 @@ export function buildAttention({ accounts, probes, disk }) {
       detail: `${bad.length > 1 ? `${bad.length} of ${list.length} accounts affected. ` : ""}Last error: ${bad[0].lastErrorLabel || "unknown"}.`,
       href: `/dashboard/providers/${encodeURIComponent(provider)}`,
     });
-  }
-  for (const p of probes) {
-    if (p.status !== "error") continue;
-    items.push({ id: `probe:${p.connectionId}`, severity: "warning", title: `Speed probe failed for ${p.name}`, detail: "The latest probe got no usable answer.", href: "/dashboard/probes" });
   }
   if (disk && disk.usedRatio >= DISK_WARN_RATIO) {
     items.push({ id: "disk", severity: "warning", title: "Server disk is almost full", detail: `${Math.round(disk.usedRatio * 100)}% used, ${Math.round(disk.freeBytes / 1e9)} GB free.`, href: "/dashboard/live" });
@@ -189,7 +185,7 @@ export function buildOverview(db, names, { disk = null, nowMs = Date.now() } = {
     topModels: top(models, (model) => ({ model })),
     topKeys: top(keys, (hash) => ({ name: names.key(hash) })),
     accounts,
-    attention: buildAttention({ accounts, probes, disk }),
+    attention: buildAttention({ accounts, disk }),
     probes,
   };
 }
