@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Peak and off-peak prices by time of day, with Chinese public holidays
+- Probe tasks for any chat provider, managed in the dashboard
+- Models page with copyable ids, pinned models and new releases
+- Event log for limit resets and reset tokens of Claude and Codex accounts
+- Several Discord webhooks per alert
+
+### Fixed
+
+- Prices of Claude Opus 5.6 and Sonnet 5.6
+- Claude 5.6 requests with forced tool use or disabled thinking no longer fail
+
 ## 1.1.0
 
 First public release of 420router, based on 9Router 0.5.119.

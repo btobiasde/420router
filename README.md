@@ -106,8 +106,11 @@ docker run -d --name 420router -p 20128:20128 \
 - **Overview** with cost, cache hit rate, error rate and everything that needs attention
 - **Live view and sessions**: running requests, tokens per second, history per coding session
 - **Errors**: every failed upstream attempt, even if a fallback answered the request
-- **Speed probes** that measure real tokens per second per account
-- **Limits** of all subscriptions in one place, with Discord alerts for early resets
+- **Models page**: copy the exact id of every model, and see new releases and whether the router can use them yet
+- **Events**: regular and early limit resets and reset tokens of Claude and Codex accounts
+- **Probe tasks** you manage in the dashboard, measuring real tokens per second for any chat provider
+- **Limits** of all subscriptions in one place, with Discord alerts for early resets to one or several webhooks
+- **Peak and off-peak prices**: requests are billed with the rate valid at their time, built in for DeepSeek, OpenCode Go and others, editable for every model
 
 ### Access control
 
