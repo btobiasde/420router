@@ -259,7 +259,10 @@ async function fetchQoderCatalogRaw(credentials, signal, proxyOptions = null, re
     const key = entry.key;
     if (!key) continue;
 
-    // enable:false 的模型仍可在 IDE 使用，保留其配置并展示上游名称。
+    // Cache the config for every key. The executor reads the cached entry
+    // to enforce a 403-with-pricing pre-flight check on enable:false models —
+    // upstream returns code:112 + a pricing URL when a free-plan account
+    // tries one of those keys, so refusing locally gives a clearer error.
     rawConfigs.set(key, entry);
 
     const display = entry.display_name || key;

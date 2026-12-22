@@ -1,6 +1,17 @@
 import { FORMATS } from "../translator/formats.js";
 import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK, COMMANDCODE_BLOCK, RESPONSES_ITEM } from "../translator/schema/index.js";
-import { HEADROOM_TOOL_OUTPUT_MAX_DEPTH } from "./constants.js";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  HEADROOM_TOOL_OUTPUT_MAX_DEPTH,
+  HEADROOM_REPLAY_TTL_MS,
+  HEADROOM_REPLAY_MAX_CHARS,
+  HEADROOM_REPLAY_FILE,
+  HEADROOM_REPLAY_FILE_VERSION,
+  HEADROOM_REPLAY_SAVE_INTERVAL_MS,
+} from "./constants.js";
+import { conversationKeyFor } from "../utils/prefixProbe.js";
 import {
   openaiResponsesToOpenAIRequest,
   openaiToOpenAIResponsesRequest,
@@ -8,11 +19,27 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 3000;
 
+// Payloads above this size almost never compress within the router's timeout:
+// measured 2026-11-21 over ~800 calls, 69-75% of payloads above 300 KB took
+// longer than 3 s (median 10-16 s), so the router waited the full timeout and
+// then sent the original anyway. Below 256 KB most calls finish in time.
+// Skipping them saves that wait without losing savings that would have landed.
+export const DEFAULT_MAX_PAYLOAD_BYTES = 256 * 1024;
+
 function normalizeTimeout(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
     : DEFAULT_TIMEOUT_MS;
 }
+
+function normalizeMaxPayload(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : DEFAULT_MAX_PAYLOAD_BYTES;
+}
+
+export const SKIP_PAYLOAD_TOO_LARGE = "payload too large";
+export const SKIP_NO_FRESH_OUTPUT = "no new tool output since the last reply";
 
 function jsonBytes(value) {
   try {
@@ -368,18 +395,294 @@ function applyProjectedHeadroomMessages(projection, compressedMessages, diagnost
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Cache-safe compression for Anthropic prompt caching.
+//
+// Anthropic caches a byte-exact prefix, and the client resends its ORIGINAL
+// history every turn. Compressing a block once is therefore not enough: the
+// next turn brings it back raw, the prefix no longer matches what was cached,
+// and everything from that block on is written to the cache again (1.25x
+// instead of 0.1x). Measured 2026-11-21: requests Headroom had rewritten
+// dropped from ~99% to ~60% cache read, which cost more than it saved.
+//
+// So:
+//   - every text leaf Headroom changed is remembered (replay) and put back
+//     byte-identically on every later turn, whether or not Headroom is
+//     reachable or fast enough on that turn;
+//   - Headroom only works on what is new since the last assistant reply (the
+//     fresh tool results); everything before it was already sent and is
+//     passed as frozen_message_count, and its output there is ignored.
+// The system prompt is never changed: it is shared by every conversation of
+// the same client and cached across them.
+//
+// The replay store lives in memory and is saved to DATA_DIR (on exit and every
+// few minutes), then loaded again at startup. Without that, the first turn of
+// every conversation after a router restart sent raw history instead of the
+// replayed text, and every conversation rewrote its whole prompt cache once.
+
+const replay = (globalThis.__headroomReplay ??= { map: new Map(), size: 0, dirty: false });
+
+function hashText(text) {
+  return createHash("sha256").update(text).digest("hex").slice(0, 24);
+}
+
+function trimReplay() {
+  for (const [k, v] of replay.map) {
+    if (replay.size <= HEADROOM_REPLAY_MAX_CHARS) break;
+    replay.map.delete(k);
+    replay.size -= v.text.length;
+  }
+}
+
+function replayGet(key) {
+  const hit = replay.map.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > HEADROOM_REPLAY_TTL_MS) {
+    replay.map.delete(key);
+    replay.size -= hit.text.length;
+    replay.dirty = true;
+    return null;
+  }
+  // A hit only slides the entry: not worth a periodic write on its own, the
+  // exit save still records it.
+  replay.map.delete(key);
+  hit.at = Date.now();
+  replay.map.set(key, hit);
+  return hit.text;
+}
+
+function replaySet(key, text) {
+  const old = replay.map.get(key);
+  if (old) {
+    replay.map.delete(key);
+    replay.size -= old.text.length;
+  }
+  replay.map.set(key, { text, at: Date.now() });
+  replay.size += text.length;
+  replay.dirty = true;
+  trimReplay();
+}
+
+export function resetHeadroomReplay() {
+  replay.map.clear();
+  replay.size = 0;
+  replay.dirty = false;
+}
+
+function serializeReplay() {
+  return JSON.stringify({ v: HEADROOM_REPLAY_FILE_VERSION, savedAt: Date.now(), entries: [...replay.map.entries()] });
+}
+
+// Writes the store (oldest entry first, so the LRU order survives) via a
+// temp file and rename, so a crash mid-write never leaves a broken file.
+export function saveHeadroomReplay(file) {
+  if (!file) return false;
+  try {
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, serializeReplay());
+    fs.renameSync(tmp, file);
+    replay.dirty = false;
+    return true;
+  } catch (error) {
+    console.warn(`[HEADROOM] replay store not saved: ${error.message}`);
+    return false;
+  }
+}
+
+async function saveHeadroomReplayAsync(file) {
+  if (!file || !replay.dirty) return;
+  replay.dirty = false;
+  try {
+    const tmp = `${file}.tmp`;
+    await fs.promises.writeFile(tmp, serializeReplay());
+    await fs.promises.rename(tmp, file);
+  } catch (error) {
+    replay.dirty = true;
+    console.warn(`[HEADROOM] replay store not saved: ${error.message}`);
+  }
+}
+
+// Merges a saved store into memory. Expired or malformed entries are skipped,
+// entries already in memory win. Returns the number of entries loaded.
+export function loadHeadroomReplay(file) {
+  if (!file) return 0;
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") console.warn(`[HEADROOM] replay store not loaded: ${error.message}`);
+    return 0;
+  }
+  if (data?.v !== HEADROOM_REPLAY_FILE_VERSION || !Array.isArray(data.entries)) return 0;
+  const now = Date.now();
+  let loaded = 0;
+  for (const item of data.entries) {
+    if (!Array.isArray(item)) continue;
+    const [key, entry] = item;
+    if (typeof key !== "string" || typeof entry?.text !== "string" || !Number.isFinite(entry?.at)) continue;
+    if (now - entry.at > HEADROOM_REPLAY_TTL_MS || replay.map.has(key)) continue;
+    replay.map.set(key, { text: entry.text, at: entry.at });
+    replay.size += entry.text.length;
+    loaded++;
+  }
+  trimReplay();
+  return loaded;
+}
+
+function replayFile() {
+  if (process.env.VITEST || !process.env.DATA_DIR) return null;
+  return path.join(process.env.DATA_DIR, HEADROOM_REPLAY_FILE);
+}
+
+// Once per process (Next may load this module in several chunks).
+function installReplayPersistence() {
+  const file = replayFile();
+  if (!file || globalThis.__headroomReplayPersistence) return;
+  globalThis.__headroomReplayPersistence = true;
+  const loaded = loadHeadroomReplay(file);
+  if (loaded) console.log(`[HEADROOM] replay store loaded: ${loaded} entries, ${replay.size} chars`);
+  // "exit" also fires for process.exit() inside the SIGTERM handlers.
+  process.on("exit", () => {
+    if (replay.map.size || replay.dirty) saveHeadroomReplay(file);
+  });
+  const timer = setInterval(() => { saveHeadroomReplayAsync(file); }, HEADROOM_REPLAY_SAVE_INTERVAL_MS);
+  if (typeof timer.unref === "function") timer.unref();
+}
+
+installReplayPersistence();
+
+export function headroomReplayStats() {
+  return { entries: replay.map.size, chars: replay.size };
+}
+
+async function compressClaudeCacheSafe(body, projection, { url, model, timeoutMs, compressUserMessages, maxPayloadBytes, diagnostics }) {
+  const { messages, targets } = projection;
+  // Keyed by conversation and content, not position: shifted history
+  // (compaction, cleared tool results) still replays. Scoped to the
+  // conversation because Headroom may shape output by context (dedup against
+  // sibling results, relevance to the current question).
+  const conversation = conversationKeyFor(body);
+  if (!conversation) {
+    setDiagnostic(diagnostics, "no conversation key, compression would not be replayable");
+    return null;
+  }
+  const keyFor = (rawText) => `${conversation}:${hashText(rawText)}`;
+
+  let lastAssistant = -1;
+  let leadingSystem = 0;
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].role === ROLE.ASSISTANT) lastAssistant = i;
+    if (i === leadingSystem && messages[i].role === ROLE.SYSTEM) leadingSystem++;
+  }
+  const frozenCount = Math.max(lastAssistant + 1, leadingSystem);
+
+  const rawTexts = messages.map((m) => m.content);
+  const replayed = new Set();
+  for (let i = leadingSystem; i < messages.length; i++) {
+    if (!targets[i] || typeof rawTexts[i] !== "string") continue;
+    const text = replayGet(keyFor(rawTexts[i]));
+    if (text === null) continue;
+    targets[i].object[targets[i].key] = text;
+    messages[i] = { ...messages[i], content: text };
+    replayed.add(i);
+  }
+  if (diagnostics) {
+    diagnostics.cacheSafe = true;
+    diagnostics.replayed = replayed.size;
+  }
+
+  const fresh = [];
+  for (let i = frozenCount; i < messages.length; i++) {
+    if (!targets[i] || replayed.has(i)) continue;
+    if (messages[i].role === ROLE.TOOL || (compressUserMessages && messages[i].role === ROLE.USER)) fresh.push(i);
+  }
+  if (!fresh.length) {
+    setDiagnostic(diagnostics, SKIP_NO_FRESH_OUTPUT);
+    if (diagnostics && replayed.size) diagnostics.after = captureSizeSnapshot(body);
+    return null;
+  }
+
+  // Only the new turn goes to the proxy, led by the assistant turn that made
+  // the tool calls (frozen, so tool names resolve). Older history would only
+  // cost serialisation and proxy time: it may not change anyway.
+  let sendFrom = leadingSystem;
+  if (lastAssistant >= 0) {
+    sendFrom = lastAssistant;
+    while (sendFrom > 0 && messages[sendFrom - 1].role === ROLE.ASSISTANT) sendFrom--;
+  }
+  const tail = messages.slice(sendFrom);
+  const frozenInTail = Math.max(0, frozenCount - sendFrom);
+
+  const data = await callCompress(url, tail, model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes, frozenInTail);
+  if (!data) {
+    if (diagnostics && replayed.size) diagnostics.after = captureSizeSnapshot(body);
+    return null;
+  }
+  const out = data.messages;
+  if (out.length !== tail.length) {
+    setDiagnostic(diagnostics, "proxy response did not match Claude message count");
+    return null;
+  }
+  const updates = [];
+  for (const i of fresh) {
+    const actual = out[i - sendFrom];
+    if (!actual || actual.role !== messages[i].role || actual.tool_call_id !== messages[i].tool_call_id) {
+      setDiagnostic(diagnostics, "proxy response did not preserve Claude message order");
+      return null;
+    }
+    const text = textFromHeadroomMessage(actual);
+    if (text === null) {
+      setDiagnostic(diagnostics, "proxy response missing Claude text content");
+      return null;
+    }
+    if (text.length < rawTexts[i].length) updates.push({ i, text });
+  }
+  let charsSaved = 0;
+  for (const { i, text } of updates) {
+    targets[i].object[targets[i].key] = text;
+    charsSaved += rawTexts[i].length - text.length;
+    replaySet(keyFor(rawTexts[i]), text);
+  }
+  if (diagnostics) {
+    diagnostics.cacheSafe = true;
+    diagnostics.charsSaved = charsSaved;
+    diagnostics.after = captureSizeSnapshot(body);
+  }
+  return data;
+}
+
 // POST messages to Headroom /v1/compress; returns compressed messages + stats or null.
-async function callCompress(url, messages, model, timeoutMs, compressUserMessages, diagnostics) {
+// With a frozen prefix only the messages after it cost Headroom real work, so
+// the size limit applies to those; without one it applies to the whole payload.
+async function callCompress(url, messages, model, timeoutMs, compressUserMessages, diagnostics, maxPayloadBytes = DEFAULT_MAX_PAYLOAD_BYTES, frozenCount = 0) {
   const endpoint = buildCompressEndpoint(url);
   diagnostics.endpoint = maskEndpoint(endpoint);
   const payload = { messages, model };
-  if (compressUserMessages) payload.config = { compress_user_messages: true };
+  const config = {};
+  if (compressUserMessages) config.compress_user_messages = true;
+  const frozen = Number.isInteger(frozenCount) && frozenCount > 0 ? frozenCount : 0;
+  if (frozen) config.frozen_message_count = frozen;
+  if (Object.keys(config).length) payload.config = config;
+  const serialized = JSON.stringify(payload);
+  const payloadBytes = new TextEncoder().encode(serialized).length;
+  diagnostics.payloadBytes = payloadBytes;
+  const workBytes = frozen ? jsonBytes(messages.slice(frozen)) : payloadBytes;
+  if (workBytes > maxPayloadBytes) {
+    setDiagnostic(diagnostics, `${SKIP_PAYLOAD_TOO_LARGE} (${workBytes}B > ${maxPayloadBytes}B)`);
+    return null;
+  }
+  // Headroom accepts a shared token (HEADROOM_PROXY_TOKEN on both sides) and
+  // then rejects every non-loopback caller without it. The token never leaves
+  // the server: it is read from the environment, not from settings.
+  const headers = { "Content-Type": "application/json" };
+  const proxyToken = process.env.HEADROOM_PROXY_TOKEN;
+  if (proxyToken) headers["x-headroom-proxy-token"] = proxyToken;
   let res;
   try {
     res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      headers,
+      body: serialized,
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
@@ -401,8 +704,9 @@ async function callCompress(url, messages, model, timeoutMs, compressUserMessage
 // Compress request body via Headroom proxy. Fail-open: returns null on any error.
 // /v1/compress only understands OpenAI shape, so Claude bodies are translated
 // to OpenAI, compressed, then translated back using 9Router's own translators.
-export async function compressWithHeadroom(body, { enabled, url, model, format, compressUserMessages, timeoutMs = DEFAULT_TIMEOUT_MS, diagnostics = null } = {}) {
+export async function compressWithHeadroom(body, { enabled, url, model, format, compressUserMessages, timeoutMs = DEFAULT_TIMEOUT_MS, maxPayloadBytes = DEFAULT_MAX_PAYLOAD_BYTES, cacheSafe = false, diagnostics = null } = {}) {
   timeoutMs = normalizeTimeout(timeoutMs);
+  maxPayloadBytes = normalizeMaxPayload(maxPayloadBytes);
   if (!enabled) {
     setDiagnostic(diagnostics, "disabled");
     return null;
@@ -425,7 +729,7 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
         setDiagnostic(diagnostics, "no eligible plain-text tool output");
         return null;
       }
-      const data = await callCompress(url, toolOutputs.messages, model, timeoutMs, compressUserMessages, diagnostics || {});
+      const data = await callCompress(url, toolOutputs.messages, model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes);
       if (!data || !applyToolOutputText(toolOutputs, data.messages, diagnostics)) return null;
       if (diagnostics) diagnostics.after = captureSizeSnapshot(body);
       return data;
@@ -439,7 +743,10 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
         setDiagnostic(diagnostics, "Claude request has no eligible text content");
         return null;
       }
-      const data = await callCompress(url, projection.messages, model, timeoutMs, compressUserMessages, diagnostics || {});
+      if (cacheSafe) {
+        return await compressClaudeCacheSafe(body, projection, { url, model, timeoutMs, compressUserMessages, maxPayloadBytes, diagnostics });
+      }
+      const data = await callCompress(url, projection.messages, model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes);
       if (!data) return null;
       if (!applyProjectedHeadroomMessages(projection, data.messages, diagnostics, "Claude")) return null;
       if (diagnostics) diagnostics.after = captureSizeSnapshot(body);
@@ -459,7 +766,7 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
         setDiagnostic(diagnostics, "openai-responses request did not translate to messages[]");
         return null;
       }
-      const data = await callCompress(url, oai.messages, model, timeoutMs, compressUserMessages, diagnostics || {});
+      const data = await callCompress(url, oai.messages, model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes);
       if (!data) return null;
       // input: undefined so the translator rebuilds input from the compressed
       // messages instead of returning the original input unchanged.
@@ -482,7 +789,7 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
         setDiagnostic(diagnostics, "Kiro request did not project to messages[]");
         return null;
       }
-      const data = await callCompress(url, projection.messages, model, timeoutMs, compressUserMessages, diagnostics || {});
+      const data = await callCompress(url, projection.messages, model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes);
       if (!data) return null;
       if (!applyProjectedHeadroomMessages(projection, data.messages, diagnostics, "Kiro")) return null;
       if (diagnostics) diagnostics.after = captureSizeSnapshot(body);
@@ -497,11 +804,17 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
         setDiagnostic(diagnostics, "CommandCode request did not project to messages[]");
         return null;
       }
-      const data = await callCompress(url, projection.messages, model, timeoutMs, compressUserMessages, diagnostics || {});
+      const data = await callCompress(url, projection.messages, model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes);
       if (!data) return null;
       if (!applyProjectedHeadroomMessages(projection, data.messages, diagnostics, "CommandCode")) return null;
       if (diagnostics) diagnostics.after = captureSizeSnapshot(body);
       return data;
+    }
+
+    // Codex / Responses `input` is not Chat Completions `messages`. Writing
+    // Headroom's messages[] back onto input drops the user prompt.
+    if (format === "openai-responses" || format === "openai-response" || format === "codex") {
+      return null;
     }
 
     // OpenAI shape: messages/input go straight to the proxy.
@@ -512,7 +825,7 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
       setDiagnostic(diagnostics, `unsupported ${format || "unknown"} request shape`);
       return null;
     }
-    const data = await callCompress(url, body[key], model, timeoutMs, compressUserMessages, diagnostics || {});
+    const data = await callCompress(url, body[key], model, timeoutMs, compressUserMessages, diagnostics || {}, maxPayloadBytes);
     if (!data) return null;
     body[key] = data.messages;
     if (diagnostics) diagnostics.after = captureSizeSnapshot(body);
@@ -544,6 +857,9 @@ export function formatHeadroomSizeLog(diagnostics) {
 
 export function isHeadroomPhantomSavings(stats, diagnostics, minShrinkRatio = 0.05) {
   if (!stats?.tokens_saved || stats.tokens_saved <= 0) return false;
+  // Cache-safe mode only touches the newest turn, so the whole body shrinks by
+  // a few percent at most. What counts there is whether the leaves shrank.
+  if (diagnostics?.cacheSafe) return !(diagnostics.charsSaved > 0);
   // Keep the body check for savings in Claude's top-level system prompt.
   return ["bodyBytes", "messageBytes"].every((key) => {
     const before = diagnostics?.before?.[key] || 0;

@@ -3,15 +3,19 @@
  */
 
 import { getGitHubUsage } from "./usage/github.js";
-import { getGeminiUsage, getAntigravityUsage } from "./usage/google.js";
+import { getGeminiUsage, getGeminiApiKeyUsage, getAntigravityUsage } from "./usage/google.js";
 import { getClaudeUsage, consumeClaudeResetGrant } from "./usage/claude.js";
 import { getCodexUsage, consumeCodexRateLimitResetCredit, getCodexRateLimitResetCredits } from "./usage/codex.js";
+import { getInFlightCount } from "@/lib/db/repos/usageRepo.js";
 
 export { consumeCodexRateLimitResetCredit, getCodexRateLimitResetCredits, consumeClaudeResetGrant };
 import { getKiroUsage } from "./usage/kiro.js";
 import { getMiniMaxUsage } from "./usage/minimax.js";
 import { getMiniMaxCodeUsage } from "./minimaxCodeUsage.js";
+import { getCodeBuddyUsage } from "./usage/codebuddy.js";
 import { getCodeBuddyCnUsage, getCodeBuddyIntlUsage } from "./usage/codebuddy-cn.js";
+import { getXaiUsage } from "./usage/xai.js";
+import { getKilocodeUsage } from "./usage/kilocode.js";
 import { getGrokCliUsage } from "./usage/grok-cli.js";
 import { getKimiUsage } from "./usage/kimi.js";
 import { getDeepseekUsage } from "./usage/deepseek.js";
@@ -42,9 +46,15 @@ import {
 const USAGE_HANDLERS = {
   github: (c) => getGitHubUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   "gemini-cli": (c) => getGeminiUsage(c.accessToken, c.providerDataWithProjectId, c.proxyOptions),
+  gemini: (c) => (c.accessToken ? getGeminiUsage(c.accessToken, c.providerDataWithProjectId, c.proxyOptions) : getGeminiApiKeyUsage(c.apiKey, c.proxyOptions)),
   antigravity: (c) => getAntigravityUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
-  claude: (c) => getClaudeUsage(c.accessToken, c.proxyOptions, { force: c.force }),
-  codex: (c) => getCodexUsage(c.accessToken, c.proxyOptions),
+  claude: (c) => getClaudeUsage(c.accessToken, c.proxyOptions, {
+    force: c.force,
+    observe: c.id ? { id: c.id, name: c.name || c.email || c.id } : null,
+  }),
+  codex: (c) => getCodexUsage(c.accessToken, c.proxyOptions, {
+    observe: c.id ? { id: c.id, name: c.name || c.email || c.id } : null,
+  }),
   kiro: (c) => getKiroUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   qoder: (c) => getQoderUsageFor(c),
   "qoder-cn": (c) => getQoderUsageFor(c),
@@ -61,6 +71,9 @@ const USAGE_HANDLERS = {
   "vercel-ai-gateway": (c) => getVercelAiGatewayUsage(c.apiKey, c.proxyOptions),
   "codebuddy-cn": (c) => getCodeBuddyCnUsage(c.accessToken, c.apiKey, c.providerSpecificData, c.proxyOptions),
   "codebuddy-intl": (c) => getCodeBuddyIntlUsage(c.accessToken, c.apiKey, c.providerSpecificData, c.proxyOptions),
+  codebuddy: (c) => getCodeBuddyUsage(c.accessToken, c.providerSpecificData, c.proxyOptions, c.apiKey),
+  xai: (c) => getXaiUsage(c.accessToken, c.apiKey, c.providerSpecificData, c.proxyOptions),
+  kilocode: (c) => getKilocodeUsage(c.accessToken, c.apiKey, c.providerSpecificData, c.proxyOptions),
   "grok-cli": (c) => getGrokCliUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   kimi: (c) => getKimiUsage(c.accessToken, c.apiKey, c.proxyOptions, c.providerSpecificData),
   "opencode-go": (c) => getOpenCodeGoUsage(c.apiKey, c.proxyOptions),
@@ -84,6 +97,29 @@ async function getQoderUsageFor(c) {
   return getQoderUsage(resolved?.accessToken || c.accessToken, c.proxyOptions, c.provider || "qoder");
 }
 
+
+// OpenAI-compatible nodes (e.g. OpenScale) can carry a per-account concurrency
+// cap in providerSpecificData.maxAgents (plan "agent slots"). The upstream has
+// no usage API for it, so the quota view shows the router's live in-flight
+// count against that cap.
+async function getOpenAICompatibleUsage(connection) {
+  const maxAgents = Number(connection.providerSpecificData?.maxAgents);
+  if (!Number.isFinite(maxAgents) || maxAgents <= 0) {
+    return { message: `Usage API not implemented for ${connection.provider}` };
+  }
+  return {
+    plan: connection.providerSpecificData?.nodeName || "OpenAI-compatible",
+    quotas: {
+      agents: {
+        name: "Agents",
+        used: getInFlightCount(connection.id),
+        total: Math.floor(maxAgents),
+        emptyMessage: "Live",
+      },
+    },
+  };
+}
+
 export async function getUsageForProvider(connection, proxyOptions = null, options = {}) {
   const { provider, accessToken, apiKey, providerSpecificData, projectId } = connection;
   const providerDataWithProjectId = {
@@ -91,9 +127,16 @@ export async function getUsageForProvider(connection, proxyOptions = null, optio
     ...(projectId ? { projectId } : {}),
   };
 
+  if (typeof provider === "string" && provider.startsWith("openai-compatible-")) {
+    return await getOpenAICompatibleUsage(connection);
+  }
+
   const handler = USAGE_HANDLERS[provider];
   if (!handler) return { message: `Usage API not implemented for ${provider}` };
   return await handler({
+    id: connection.id,
+    name: connection.name,
+    email: connection.email,
     provider,
     authType: connection.authType,
     accessToken,

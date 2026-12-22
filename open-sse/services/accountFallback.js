@@ -1,4 +1,77 @@
-import { ERROR_RULES, BACKOFF_CONFIG, TRANSIENT_COOLDOWN_MS } from "../config/errorConfig.js";
+import { ERROR_RULES, BACKOFF_CONFIG, TRANSIENT_COOLDOWN_MS, CAPABILITY_ERROR_TEXTS } from "../config/errorConfig.js";
+
+const NON_ACCOUNT_ERROR_TEXTS = [
+  "content_length_exceeds_threshold",
+  "input is too long",
+  "maximum context length",
+  "context length exceeds",
+  "exceeds the context window",
+  "prompt is too long",
+  "request too large",
+  "improperly formed request",
+  "assistant message prefill",
+  "must end with a user message",
+];
+
+/**
+ * Errors caused by the request payload itself should not rotate accounts.
+ * Retrying the same oversized payload with another credential only amplifies
+ * logs and temporarily locks healthy accounts.
+ */
+export function isNonAccountError(status, errorText) {
+  if (status === 413) return true;
+  const lowerError = errorText
+    ? (typeof errorText === "string" ? errorText : JSON.stringify(errorText)).toLowerCase()
+    : "";
+  // Our own header timer, not an upstream account failure.
+  if ((status === 502 || status === 504) && lowerError.includes("fetch connect timeout")) return true;
+  return status === 400 && NON_ACCOUNT_ERROR_TEXTS.some(text => lowerError.includes(text));
+}
+
+function errorTextLower(errorText) {
+  if (!errorText) return "";
+  return typeof errorText === "string" ? errorText.toLowerCase() : JSON.stringify(errorText).toLowerCase();
+}
+
+const CREDIT_EXHAUSTED_TEXTS = [
+  "credit balance is too low",
+  "insufficient credit",
+  "billing_error",
+];
+
+/**
+ * Console spend limit reached: 400 "You have reached your specified API usage
+ * limits. You will regain access on 2026-12-01 at 00:00 UTC." The key is
+ * fine, it is blocked until that date. Returns the reset time (ms) or null.
+ */
+export function spendLimitResetMs(status, errorText, nowMs = Date.now()) {
+  if (status !== 400 && status !== 429) return null;
+  const text = errorTextLower(errorText);
+  if (!text.includes("specified api usage limits")) return null;
+  const m = text.match(/regain access on (\d{4}-\d{2}-\d{2})(?: at (\d{2}):(\d{2}))?/);
+  const at = m ? Date.parse(`${m[1]}T${m[2] || "00"}:${m[3] || "00"}:00Z`) : NaN;
+  // Unparseable date: keep the key out for a day rather than retrying it per request.
+  return Number.isFinite(at) && at > nowMs ? at : nowMs + 24 * 60 * 60 * 1000;
+}
+
+/**
+ * Prepaid balance used up. Anthropic reports it as 400 invalid_request_error
+ * ("Your credit balance is too low ...") or 402 billing_error.
+ */
+export function isCreditExhausted(status, errorText) {
+  if (status !== 400 && status !== 402) return false;
+  const lower = errorTextLower(errorText);
+  return CREDIT_EXHAUSTED_TEXTS.some((text) => lower.includes(text));
+}
+
+/**
+ * Plan/account cannot run this model (e.g. ChatGPT account + gpt-5.6-sol).
+ * Rotate accounts and lock the model for hours — not a payload bug.
+ */
+export function isCapabilityError(errorText) {
+  const lower = errorTextLower(errorText);
+  return CAPABILITY_ERROR_TEXTS.some((text) => lower.includes(text));
+}
 
 /**
  * Calculate exponential backoff cooldown for rate limits (429)
@@ -147,6 +220,22 @@ export function isModelLockActive(connection, model) {
   const expiry = connection[key] || connection[MODEL_LOCK_ALL];
   if (!expiry) return false;
   return new Date(expiry).getTime() > Date.now();
+}
+
+/**
+ * When the lock that blocks `model` on this connection ends: the later of the
+ * model's own lock and the account-wide lock (both must be clear to serve).
+ * Returns an ISO string, or null when the model is not locked.
+ */
+export function getModelLockUntil(connection, model) {
+  if (!connection) return null;
+  const now = Date.now();
+  let until = 0;
+  for (const key of [getModelLockKey(model), MODEL_LOCK_ALL]) {
+    const t = connection[key] ? new Date(connection[key]).getTime() : 0;
+    if (t > now && t > until) until = t;
+  }
+  return until ? new Date(until).toISOString() : null;
 }
 
 /**

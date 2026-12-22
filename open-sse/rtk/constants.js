@@ -2,6 +2,15 @@
 export const RAW_CAP = 10 * 1024 * 1024;      // 10 MiB
 export const MIN_COMPRESS_SIZE = 500;          // bytes; skip tiny blobs
 export const HEADROOM_TOOL_OUTPUT_MAX_DEPTH = 8; // bound native tool-output traversal
+// Headroom replay: a compressed block is reused on every later turn so the
+// prompt-cache prefix stays byte-identical and the model keeps seeing the
+// same text. Entries slide on use; memory is bounded by the size cap (LRU).
+export const HEADROOM_REPLAY_TTL_MS = 6 * 60 * 60 * 1000;
+export const HEADROOM_REPLAY_MAX_CHARS = 32 * 1024 * 1024;
+// Replay store on disk (under DATA_DIR), so a restart keeps request bytes stable.
+export const HEADROOM_REPLAY_FILE = "headroom-replay.json";
+export const HEADROOM_REPLAY_FILE_VERSION = 1;
+export const HEADROOM_REPLAY_SAVE_INTERVAL_MS = 5 * 60 * 1000;
 export const DETECT_WINDOW = 1024;             // autodetect peeks first N chars
 export const GIT_DIFF_HUNK_MAX_LINES = 100;    // per-hunk line cap
 export const GIT_DIFF_CONTEXT_KEEP = 3;        // context lines around changes

@@ -21,6 +21,7 @@ import {
   refreshNousToken,
   classifyOAuthRefreshError,
 } from "./tokenRefresh/providers.js";
+import { refreshAutoclawToken } from "./tokenRefresh/autoclaw.js";
 
 // Re-export all provider refresh functions (preserves public API for all consumers)
 export {
@@ -149,6 +150,7 @@ const REFRESH_HANDLERS = {
   "grok-cli": (c, log) => refreshXaiToken(c.refreshToken, log),
   gcli: (c, log) => refreshXaiToken(c.refreshToken, log),
   "codebuddy-cn": (c, log) => refreshCodebuddyToken(c.refreshToken, log),
+  codebuddy: (c, log) => refreshCodebuddyToken(c.refreshToken, log, "codebuddy"),
   "codebuddy-intl": (c, log) => refreshCodebuddyIntlToken(c.refreshToken, log),
   trae: (c, log) => refreshTraeToken(c.refreshToken, c, log),
   cline: (c, log) => refreshClineToken(c.refreshToken, log),
@@ -165,7 +167,8 @@ const REFRESH_HANDLERS = {
   "minimax-code-global": (c, log) => refreshMiniMaxCodeToken("minimax-code-global", c.refreshToken, log),
   nous: (c, log) => refreshNousToken(c.refreshToken, log),
   vertex: vertexRefreshHandler,
-  "vertex-partner": vertexRefreshHandler
+  "vertex-partner": vertexRefreshHandler,
+  autoclaw: (c, log) => refreshAutoclawToken(c, log),
 };
 
 export async function getAccessToken(provider, credentials, log) {
@@ -263,6 +266,10 @@ export async function getAllAccessTokens(userInfo, log) {
   return results;
 }
 
+export function hasProviderRefreshHandler(provider) {
+  return Boolean(REFRESH_HANDLERS[provider]);
+}
+
 export async function refreshWithRetry(refreshFn, maxRetries = 3, log = null) {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     if (attempt > 0) {
@@ -273,6 +280,9 @@ export async function refreshWithRetry(refreshFn, maxRetries = 3, log = null) {
 
     try {
       const result = await refreshFn();
+      // A spent refresh token is gone for good: retrying with the same token
+      // only burns the remaining attempts on invalid_grant.
+      if (isUnrecoverableRefreshError(result)) return result;
       if (result) return result;
     } catch (error) {
       log?.warn?.("TOKEN_REFRESH", `Attempt ${attempt + 1}/${maxRetries} failed: ${error.message}`);

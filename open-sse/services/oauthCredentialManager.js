@@ -3,6 +3,7 @@ import {
   isUnrecoverableRefreshError,
   refreshTokenByProvider,
 } from "./tokenRefresh.js";
+import { dedupRefresh } from "./tokenRefresh/dedup.js";
 import { PROVIDER_OAUTH } from "../providers/index.js";
 
 // Single source: codex.oauth.maxRefreshAgeMs (8 days) — proactive refresh window
@@ -42,8 +43,33 @@ export function isCodexRefreshStale(credentials, nowMs = Date.now(), maxAgeMs = 
   return !lastRefreshMs || nowMs - lastRefreshMs >= maxAgeMs;
 }
 
+function decodeJwtExpMs(token) {
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length < 2) return null;
+  try {
+    let payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (payload.length % 4) payload += "=";
+    const decoded = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    const exp = Number(decoded?.exp);
+    if (!Number.isFinite(exp) || exp <= 0) return null;
+    return exp < 1e12 ? exp * 1000 : exp;
+  } catch {
+    return null;
+  }
+}
+
 export function shouldRefreshCredentials(provider, credentials, nowMs = Date.now()) {
   if (!credentials) return false;
+
+  // Imported Cursor sessions are JWTs and have no refresh token. A fake 24h
+  // expiresAt must not force a refresh while the JWT itself is still valid.
+  if (provider === "cursor") {
+    const jwtExpMs = decodeJwtExpMs(credentials.accessToken);
+    if (jwtExpMs !== null) {
+      return jwtExpMs - nowMs < getRefreshLeadMs(provider);
+    }
+  }
 
   const expiresAtMs = getCredentialExpiryMs(credentials);
   if (expiresAtMs !== null && expiresAtMs - nowMs < getRefreshLeadMs(provider)) {
@@ -146,11 +172,23 @@ export async function withCredentialRefreshLock(provider, credentials, refreshFn
   return pending;
 }
 
+// One deduplicated refresh per connection, shared by every caller in the
+// process: the request path (checkAndRefreshToken), the usage/quota path
+// (executor.refreshCredentials) and the 401 retry in chatCore. Anthropic and
+// OpenAI rotate refresh tokens on every use, so two concurrent refreshes with
+// the same token value would send the token twice - the second send is
+// invalid_grant and revokes the session. The connection lock serialises
+// different token values of one connection; dedupRefresh collapses identical
+// token values onto a single upstream call and reuses its fresh result for
+// 10 s, covering the window between the end of one refresh and a caller that
+// still holds the spent token.
 export async function refreshProviderCredentials(provider, credentials, log) {
   if (!credentials) return null;
 
   return withCredentialRefreshLock(provider, credentials, async () => {
-    const refreshed = await refreshTokenByProvider(provider, credentials, log);
+    const refreshed = credentials.refreshToken
+      ? await dedupRefresh(provider, credentials.refreshToken, () => refreshTokenByProvider(provider, credentials, log), log)
+      : await refreshTokenByProvider(provider, credentials, log);
     return mergeRefreshedCredentials(provider, credentials, refreshed);
   });
 }

@@ -77,7 +77,7 @@ startCacheCleanup();
 
 /**
  * Get the Project ID for a connection, with caching.
- * Returns null on failure (callers should fall back to random generation).
+ * Returns null on failure. Callers must omit project instead of inventing one.
  *
  * @param {string} connectionId - The connection identifier for cache keying
  * @param {string} accessToken  - Valid OAuth access token
@@ -174,20 +174,21 @@ async function fetchProjectId(accessToken, signal, provider) {
     const projectId = extractProjectId(data);
     if (projectId) return projectId;
 
-    // Determine the tier to use for onboarding
-    let tierID = "legacy-tier";
-    if (Array.isArray(data.allowedTiers)) {
-        for (const tier of data.allowedTiers) {
-            if (tier && typeof tier === "object" && tier.isDefault === true) {
-                if (tier.id && typeof tier.id === "string" && tier.id.trim()) {
-                    tierID = tier.id.trim();
-                    break;
-                }
-            }
-        }
-    }
+    // standard-tier requires a user-supplied GCP project. Onboarding it
+    // without one does not create the managed Google AI Pro project.
+    const tierID = managedOnboardTier(data);
+    if (!tierID) return null;
 
     return onboardUser(accessToken, tierID, signal, endpoints, provider);
+}
+
+function managedOnboardTier(data) {
+    const tiers = Array.isArray(data?.allowedTiers) ? data.allowedTiers : [];
+    const usable = tiers.filter((tier) =>
+        tier && typeof tier.id === "string" && tier.id.trim() && tier.userDefinedCloudaicompanionProject !== true
+    );
+    const chosen = usable.find((tier) => tier.isDefault) || usable[0];
+    return chosen ? chosen.id.trim() : "";
 }
 
 /**

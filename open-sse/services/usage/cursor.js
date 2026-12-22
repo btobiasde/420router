@@ -12,6 +12,16 @@ import { buildCursorHeaders } from "../../utils/cursorChecksum.js";
 
 const CURSOR_USAGE = U("cursor");
 
+// Short per-token cache so dashboard refreshes don't hammer api2.cursor.sh (429s).
+const CACHE_MS = 180000;
+const RATE_LIMIT_CACHE_MS = 60000;
+const cache = new Map();
+
+function cacheValue(key, value, ttl) {
+  cache.set(key, { until: Date.now() + ttl, value });
+  return value;
+}
+
 function centsToUsd(cents) {
   return Number((toFiniteNumber(cents, 0) / 100).toFixed(2));
 }
@@ -177,9 +187,13 @@ export async function getCursorUsage(accessToken, providerSpecificData = {}, pro
   }
 
   const token = accessToken.trim();
+  const cacheKey = token.slice(-24);
+  const hit = cache.get(cacheKey);
+  if (hit && Date.now() < hit.until) return hit.value;
+
   const machineId = providerSpecificData?.machineId || null;
-  const periodUrl = CURSOR_USAGE.url;
-  const planInfoUrl = CURSOR_USAGE.planInfoUrl;
+  const periodUrl = CURSOR_USAGE.url || CURSOR_USAGE.usageUrl;
+  const planInfoUrl = CURSOR_USAGE.planInfoUrl || CURSOR_USAGE.planUrl;
   const authUsageUrl = CURSOR_USAGE.authUsageUrl;
 
   if (!periodUrl) {
@@ -188,6 +202,16 @@ export async function getCursorUsage(accessToken, providerSpecificData = {}, pro
 
   try {
     const periodResponse = await postConnectJson(periodUrl, token, machineId, proxyOptions);
+
+    if (periodResponse.status === 429) {
+      return cacheValue(cacheKey, {
+        plan: "Cursor",
+        message: "Cursor rate-limited (429). Wait a minute, then refresh.",
+        quotas: {
+          "Included usage": { used: 100, total: 100, remainingPercentage: 0, resetAt: null },
+        },
+      }, RATE_LIMIT_CACHE_MS);
+    }
 
     if (periodResponse.status === 401 || periodResponse.status === 403) {
       return {
@@ -247,7 +271,7 @@ export async function getCursorUsage(accessToken, providerSpecificData = {}, pro
       }
     }
 
-    return { plan, quotas };
+    return cacheValue(cacheKey, { plan, quotas }, CACHE_MS);
   } catch (error) {
     return { message: `Cursor error: ${error.message}` };
   }

@@ -104,7 +104,7 @@ function getCodexSparkRateLimit(data) {
   }) || null;
 }
 
-export async function getCodexUsage(accessToken, proxyOptions = null) {
+export async function getCodexUsage(accessToken, proxyOptions = null, options = null) {
   try {
     const response = await proxyAwareFetch(CODEX_CONFIG.usageUrl, {
       method: "GET",
@@ -129,7 +129,7 @@ export async function getCodexUsage(accessToken, proxyOptions = null) {
     appendCodexQuotaWindows(quotas, "review", reviewRateLimit);
     appendCodexQuotaWindows(quotas, "spark", sparkRateLimit);
 
-    return {
+    const usage = {
       plan: data.plan_type || data.summary?.plan || "unknown",
       limitReached: getCodexRateLimitBody(normalRateLimit)?.limit_reached || false,
       reviewLimitReached: getCodexRateLimitBody(reviewRateLimit)?.limit_reached || false,
@@ -137,8 +137,21 @@ export async function getCodexUsage(accessToken, proxyOptions = null) {
       resetCredits: { availableCount: availableResetCredits },
       quotas,
     };
+    notifyFreshCodexUsage(options?.observe, usage);
+    return usage;
   } catch (error) {
     throw new Error(`Failed to fetch Codex usage: ${error.message}`);
+  }
+}
+
+// Fresh network reads only. Discord reset alerts listen here.
+function notifyFreshCodexUsage(observe, usage) {
+  const fn = globalThis.__codexUsageObserver;
+  if (!observe?.id || typeof fn !== "function") return;
+  try {
+    fn({ id: observe.id, name: observe.name || observe.id, usage });
+  } catch (error) {
+    console.warn(`[CodexDiscord] observe failed: ${error.message}`);
   }
 }
 

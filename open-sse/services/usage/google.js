@@ -2,7 +2,7 @@
  * Google usage handlers (Gemini CLI + Antigravity)
  */
 
-import { CLIENT_METADATA } from "../../config/appConstants.js";
+import { CLIENT_METADATA, GEMINI_CLI_LOAD_METADATA, geminiCLIUserAgent } from "../../config/appConstants.js";
 import { ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION, ANTIGRAVITY_OAUTH_CLIENT } from "../../providers/shared.js";
 import { U, parseResetTime, normalizeCloudCodeProjectId, fetchWithTimeout } from "./shared.js";
 import { fetchAntigravityWeeklyQuota } from "./antigravity-weekly.js";
@@ -101,8 +101,9 @@ async function getGeminiSubscriptionInfo(accessToken, proxyOptions = null) {
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
+          "User-Agent": geminiCLIUserAgent("usage"),
         },
-        body: JSON.stringify({ metadata: CLIENT_METADATA }),
+        body: JSON.stringify({ metadata: GEMINI_CLI_LOAD_METADATA }),
       },
       10000,
       proxyOptions
@@ -327,5 +328,41 @@ async function getAntigravitySubscriptionInfo(accessToken, proxyOptions = null) 
   } catch (error) {
     console.error("[Antigravity Subscription] Error:", error.message);
     return null;
+  }
+}
+
+
+export async function getGeminiApiKeyUsage(apiKey, proxyOptions = null) {
+  if (!apiKey) {
+    return { plan: "AI Studio", message: "No Gemini API key on this connection." };
+  }
+  try {
+    const response = await fetchWithTimeout(
+      "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+      {
+        method: "GET",
+        headers: { "x-goog-api-key": apiKey },
+      },
+      10000,
+      proxyOptions,
+    );
+    if (response.status === 429) {
+      return {
+        plan: "AI Studio",
+        message: "Gemini API key is rate-limited right now (free-tier RPM/RPD).",
+      };
+    }
+    if (!response.ok) {
+      return {
+        plan: "AI Studio",
+        message: `Gemini API key check failed (${response.status}). Re-add the key if this persists.`,
+      };
+    }
+    return {
+      plan: "AI Studio",
+      message: "Key is valid. Google does not expose live quota for AI Studio keys; free tier is RPM/RPD limited in AI Studio.",
+    };
+  } catch (error) {
+    return { plan: "AI Studio", message: `Gemini API key error: ${error.message}` };
   }
 }

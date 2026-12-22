@@ -20,7 +20,7 @@ import { CLAUDE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 import { CLAUDE_EVENT, CLAUDE_DELTA, RESPONSES_EVENT, RESPONSES_EVENT_PREFIX } from "../translator/schema/streamEvents.js";
 import { toOpenAIFinish } from "../translator/concerns/finishReason.js";
 import { FORMATS } from "../translator/formats.js";
-import { EMPTY_PEEK_DEADLINE_MS } from "../config/runtimeConfig.js";
+import { EMPTY_PEEK_DEADLINE_MS, EMPTY_PEEK_REASONING_DEADLINE_MS } from "../config/runtimeConfig.js";
 import { parseSSELine } from "../utils/streamHelpers.js";
 
 // OpenAI chat content test. A chunk counts as content only if it carries
@@ -51,6 +51,21 @@ export function deltaHasClientContent(delta) {
 // are content; reasoning / thinking is not (as reasoning_content is not). Finish reasons are
 // reported in the hub (OpenAI) vocabulary so isNoRetryFinish applies to every format.
 const nonEmptyString = (s) => typeof s === "string" && s.length > 0;
+
+// Reasoning / thinking output. Not content (see above), but proof the model is working,
+// which shortens the peek (EMPTY_PEEK_REASONING_DEADLINE_MS).
+function deltaHasReasoning(delta) {
+  if (!delta || typeof delta !== "object") return false;
+  if (nonEmptyString(delta.reasoning_content) || nonEmptyString(delta.reasoning)) return true;
+  return Array.isArray(delta.reasoning_details) && delta.reasoning_details.length > 0;
+}
+function eventHasReasoning(obj) {
+  if (obj.type === CLAUDE_EVENT.CONTENT_BLOCK_DELTA) {
+    const d = obj.delta || {};
+    return nonEmptyString(d.thinking);
+  }
+  return typeof obj.type === "string" && obj.type.startsWith(`${RESPONSES_EVENT_PREFIX}reasoning`) && nonEmptyString(obj.delta);
+}
 
 // Anthropic Messages event.
 function inspectClaudeEvent(obj) {
@@ -110,16 +125,19 @@ function inspectResponsesEvent(obj) {
 // whether it carries content and/or a finish reason. Non-data lines and "[DONE]" carry nothing.
 export function inspectSSELine(line) {
   const parsed = parseSSELine(line.trimStart());
-  if (!parsed || parsed.done) return { content: false, finishReason: null };
+  if (!parsed || parsed.done) return { content: false, finishReason: null, reasoning: false };
   if (typeof parsed.type === "string" && !Array.isArray(parsed.choices)) {
-    return parsed.type.startsWith(RESPONSES_EVENT_PREFIX) ? inspectResponsesEvent(parsed) : inspectClaudeEvent(parsed);
+    const info = parsed.type.startsWith(RESPONSES_EVENT_PREFIX) ? inspectResponsesEvent(parsed) : inspectClaudeEvent(parsed);
+    return { ...info, reasoning: eventHasReasoning(parsed) };
   }
-  let content = false, finishReason = null;
+  let content = false, finishReason = null, reasoning = false;
   for (const choice of parsed.choices || []) {
-    if (deltaHasClientContent(choice.delta || choice.message || {})) content = true;
+    const delta = choice.delta || choice.message || {};
+    if (deltaHasClientContent(delta)) content = true;
+    if (deltaHasReasoning(delta)) reasoning = true;
     if (choice.finish_reason) finishReason = choice.finish_reason;
   }
-  return { content, finishReason };
+  return { content, finishReason, reasoning };
 }
 
 // Scan the COMPLETE lines of a decoded SSE buffer and update the running decision.
@@ -131,6 +149,7 @@ export function scanSSEBuffer(text, state = { sawContent: false, finishReason: n
   for (const line of lines) {
     const info = inspectSSELine(line);
     if (info.content) state.sawContent = true;
+    if (info.reasoning) state.sawReasoning = true;
     if (info.finishReason) state.finishReason = info.finishReason;
   }
   return state;
@@ -149,19 +168,36 @@ export function isNoRetryFinish(finishReason) {
 // possibly-valid slow stream). Returns the decision, the buffered head bytes, the live reader,
 // and — if the deadline fired mid-read — the still-pending read() (`pendingRead`) so the caller
 // can resume from it WITHOUT abandoning the chunk it will deliver.
-export async function peekStreamForContent(body, { deadlineMs = EMPTY_PEEK_DEADLINE_MS } = {}) {
+export async function peekStreamForContent(body, { deadlineMs = EMPTY_PEEK_DEADLINE_MS, reasoningDeadlineMs = EMPTY_PEEK_REASONING_DEADLINE_MS } = {}) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const headChunks = [];
-  const state = { sawContent: false, finishReason: null };
+  const state = { sawContent: false, sawReasoning: false, finishReason: null };
   let textBuf = "";
+  const startedAt = Date.now();
 
   // Clamp: 0 / NaN / negative would otherwise disable the timeout and let a stalled-but-open
   // upstream hang the request forever in the hot path. There is no "disable" via this value.
   const validDeadline = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : EMPTY_PEEK_DEADLINE_MS;
+  const validReasoningDeadline = Number.isFinite(reasoningDeadlineMs) && reasoningDeadlineMs > 0
+    ? Math.min(reasoningDeadlineMs, validDeadline)
+    : validDeadline;
   let timer = null;
-  const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve("__deadline__"), validDeadline); });
-  const settle = (ret) => { if (timer) { clearTimeout(timer); timer = null; } return ret; };
+  let reasoningTimer = null;
+  let fireDeadline = null;
+  const deadline = new Promise((resolve) => {
+    fireDeadline = () => resolve("__deadline__");
+    timer = setTimeout(fireDeadline, validDeadline);
+  });
+  const armReasoningDeadline = () => {
+    if (reasoningTimer || !state.sawReasoning) return;
+    reasoningTimer = setTimeout(fireDeadline, Math.max(0, validReasoningDeadline - (Date.now() - startedAt)));
+  };
+  const settle = (ret) => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (reasoningTimer) { clearTimeout(reasoningTimer); reasoningTimer = null; }
+    return ret;
+  };
 
   let pendingRead = null;
   while (true) {
@@ -190,6 +226,7 @@ export async function peekStreamForContent(body, { deadlineMs = EMPTY_PEEK_DEADL
     textBuf += decoder.decode(value, { stream: true });
     scanSSEBuffer(textBuf, state);
     textBuf = state.pending; // only the not-yet-complete line carries over
+    armReasoningDeadline();
     if (state.sawContent) {
       return settle({ outcome: "content", timedOut: false, head: headChunks, reader, pendingRead: null, finishReason: state.finishReason });
     }

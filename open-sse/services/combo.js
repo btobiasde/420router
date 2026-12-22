@@ -549,6 +549,12 @@ export async function handleComboChat({
         continue;
       }
 
+      // Client closed the request (499): the next member has nobody to answer to.
+      if (result.status === 499) {
+        log.info("COMBO", `Client closed the request during ${modelStr}, not trying further models`);
+        return result;
+      }
+
       // If the model that failed was the session-sticky model, clear it so next turns re-evaluate
       if (comboStrategy === "smart" && sessionId && modelStr === activeStickyModel) {
         clearStickyComboSession(comboName, sessionId);
