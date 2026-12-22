@@ -31,7 +31,7 @@ const BROWSER_UA =
 // allowlist rots fast. (Edge-safe: plain strings only.)
 const APP_PREFIXES = [
   "/_next/", "/api/", "/dashboard", "/v1/", "/v1beta/",
-  "/login", "/landing", "/__mimo_login/", "/i18n/", "/icons/", "/providers/",
+  "/login", "/landing", "/__mimo_login/", "/icons/", "/providers/",
 ];
 const APP_FILES = new Set([
   "/favicon.svg", "/favicon.ico", "/file.svg", "/globe.svg", "/next.svg",
@@ -716,7 +716,7 @@ h1{font-size:1.1rem;margin:.2rem 0 .6rem}p{opacity:.8;font-size:.9rem;line-heigh
 }
 
 function donePage() {
-  return htmlPage("登录成功 ✅", ["账号会话已捕获，可以关闭此窗口。", "回到 9router 弹窗继续。"], true);
+  return htmlPage("登录成功 ✅", ["账号会话已捕获，可以关闭此窗口。", "回到 420router 弹窗继续。"], true);
 }
 
 function pendingPage() {

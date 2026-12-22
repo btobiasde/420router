@@ -48,8 +48,23 @@ function toLogLine(level, args) {
 // Strip ANSI escape codes so terminal colors don't bleed into UI
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
+const PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/gu;
+const EMOJI_COMPONENT_RE = /[︎️‍⃣]/g;
+const EMOJI_MODIFIER_RE = /[\u{1F3FB}-\u{1F3FF}]/gu;
+const KEYCAP_RE = /([0-9#*])️?⃣/g;
+const FLAG_RE = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+
+function stripEmoji(str) {
+  return str
+    .replace(KEYCAP_RE, "$1")
+    .replace(FLAG_RE, "")
+    .replace(PICTOGRAPHIC_RE, "")
+    .replace(EMOJI_MODIFIER_RE, "")
+    .replace(EMOJI_COMPONENT_RE, "");
+}
+
 function stripAnsi(str) {
-  return str.replace(ANSI_RE, "");
+  return stripEmoji(str.replace(ANSI_RE, ""));
 }
 
 function formatArg(arg) {

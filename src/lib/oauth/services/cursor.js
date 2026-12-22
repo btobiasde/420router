@@ -14,6 +14,22 @@ import { CURSOR_CONFIG } from "../constants/oauth.js";
  * - storage.serviceMachineId: Machine ID for checksum
  */
 
+function jwtExpiresInSeconds(accessToken) {
+  try {
+    const parts = String(accessToken || "").split(".");
+    if (parts.length !== 3) return null;
+    let payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (payload.length % 4) payload += "=";
+    const decoded = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    const exp = Number(decoded?.exp);
+    if (!Number.isFinite(exp)) return null;
+    const seconds = Math.floor(exp - Date.now() / 1000);
+    return seconds > 60 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
 export class CursorService {
   constructor() {
     this.config = CURSOR_CONFIG;
@@ -119,7 +135,7 @@ export class CursorService {
     return {
       accessToken,
       machineId,
-      expiresIn: 86400, // Cursor tokens typically last 24 hours
+      expiresIn: jwtExpiresInSeconds(accessToken) ?? 86400,
       authMethod: "imported",
     };
   }

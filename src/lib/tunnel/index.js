@@ -41,6 +41,32 @@ export {
 } from "./tailscale/tailscale.js";
 export { probeUrlAlive as probeTailscaleAlive } from "./tailscale/healthCheck.js";
 
+// NetBird service
+export {
+  enableNetbird,
+  disableNetbird,
+  getNetbirdTunnelStatus,
+  isNetbirdReconnecting,
+  getNetbirdService,
+} from "./netbird/manager.js";
+export {
+  isNetbirdInstalled,
+  isNetbirdConnectedStrict,
+  getNetbirdBin,
+  getNetbirdStatusStrict,
+  installNetbird,
+  connectNetbird,
+  disconnectNetbird,
+  startDaemon as startNetbirdDaemon,
+  parseNetbirdStatus,
+  parseSetupKey,
+  parseHostname,
+  parseManagementUrl,
+  NETBIRD_SOCKET,
+} from "./netbird/netbird.js";
+export { NETBIRD_DAEMON_ADDR, NETBIRD_DIR, DEFAULT_MANAGEMENT_URL, DEFAULT_HOSTNAME } from "./netbird/config.js";
+export { probeUrlAlive as probeNetbirdAlive } from "./netbird/healthCheck.js";
+
 // Shared
 export { loadState, generateShortId } from "./shared/state.js";
 export { checkInternet } from "./shared/internetCheck.js";

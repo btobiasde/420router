@@ -1,5 +1,14 @@
 import { ANTIGRAVITY_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
 
+function managedOnboardTier(data) {
+  const tiers = Array.isArray(data?.allowedTiers) ? data.allowedTiers : [];
+  const usable = tiers.filter((tier) =>
+    tier && typeof tier.id === "string" && tier.id.trim() && tier.userDefinedCloudaicompanionProject !== true
+  );
+  const chosen = usable.find((tier) => tier.isDefault) || usable[0];
+  return chosen ? chosen.id.trim() : "";
+}
+
 const antigravity = {
   config: ANTIGRAVITY_CONFIG,
   flowType: "authorization_code",
@@ -43,65 +52,62 @@ const antigravity = {
       "Authorization": `Bearer ${tokens.access_token}`,
       "Content-Type": "application/json",
       "User-Agent": ANTIGRAVITY_CONFIG.loadCodeAssistUserAgent,
-      "x-request-source": "local",
     };
     const metadata = getOAuthClientMetadata();
 
-    // Fetch user info
     const userInfoRes = await fetch(`${ANTIGRAVITY_CONFIG.userInfoUrl}?alt=json`, {
-      headers: {
-        Authorization: `Bearer ${tokens.access_token}`,
-        "x-request-source": "local",
-      },
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
     });
     const userInfo = userInfoRes.ok ? await userInfoRes.json() : {};
 
-    // Load Code Assist to get project ID and tier
     let projectId = "";
-    let tierId = "legacy-tier";
+    let tierId = "";
     try {
       const loadRes = await fetch(ANTIGRAVITY_CONFIG.loadCodeAssistEndpoint, {
         method: "POST",
         headers: loadHeaders,
         body: JSON.stringify({ metadata }),
       });
-      if (loadRes.ok) {
-        const data = await loadRes.json();
-        projectId = data.cloudaicompanionProject?.id || data.cloudaicompanionProject || "";
-        if (Array.isArray(data.allowedTiers)) {
-          for (const tier of data.allowedTiers) {
-            if (tier.isDefault && tier.id) {
-              tierId = tier.id.trim();
-              break;
-            }
-          }
+      const raw = await loadRes.text();
+      if (!loadRes.ok) {
+        if (loadRes.status === 403 && raw.includes("validation_url")) {
+          throw new Error(raw.slice(0, 800));
         }
+        console.log("Failed to load code assist:", loadRes.status);
+      } else {
+        const data = JSON.parse(raw);
+        const project = data.cloudaicompanionProject;
+        projectId = typeof project === "string" ? project.trim() : (typeof project?.id === "string" ? project.id.trim() : "");
+        tierId = managedOnboardTier(data);
       }
     } catch (e) {
+      if (String(e?.message || "").includes("validation_url")) throw e;
       console.log("Failed to load code assist:", e);
     }
 
-    // Fire-and-forget onboarding — does not block DB save
-    if (projectId) {
-      const doOnboard = async () => {
-        for (let i = 0; i < 10; i++) {
-          try {
-            const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
-              method: "POST",
-              headers: loadHeaders,
-              body: JSON.stringify({ tierId, metadata }),
-            });
-            if (onboardRes.ok) {
-              const result = await onboardRes.json();
-              if (result.done === true) break;
+    // A missing project has to be created before the connection is saved.
+    // Tiers that require a user GCP project are skipped.
+    if (!projectId && tierId) {
+      for (let i = 0; i < 5 && !projectId; i++) {
+        try {
+          const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
+            method: "POST",
+            headers: loadHeaders,
+            body: JSON.stringify({ tierId, metadata }),
+          });
+          if (onboardRes.ok) {
+            const result = await onboardRes.json();
+            if (result.done === true) {
+              const created = result.response?.cloudaicompanionProject;
+              projectId = typeof created === "string" ? created.trim() : (typeof created?.id === "string" ? created.id.trim() : "");
+              break;
             }
-          } catch (e) {
-            break;
           }
-          await new Promise(resolve => setTimeout(resolve, 5000));
+        } catch {
+          break;
         }
-      };
-      doOnboard().catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
     }
 
     return { userInfo, projectId };

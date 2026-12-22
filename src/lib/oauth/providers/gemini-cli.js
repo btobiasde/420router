@@ -1,4 +1,4 @@
-import { GEMINI_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
+import { GEMINI_CONFIG, getGeminiCliLoadMetadata } from "../constants/oauth.js";
 
 const geminiCli = {
   config: GEMINI_CONFIG,
@@ -57,8 +57,7 @@ const geminiCli = {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            metadata: getOAuthClientMetadata(),
-            mode: 1,
+            metadata: getGeminiCliLoadMetadata(),
           }),
         }
       );

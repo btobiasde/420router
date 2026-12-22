@@ -5,19 +5,6 @@ import { platform, arch } from "os";
 import { ANTIGRAVITY_OAUTH_CLIENT, GOOGLE_OAUTH_CLIENT } from "open-sse/providers/shared.js";
 import { PROVIDER_OAUTH, PROVIDERS as REGISTRY_PROVIDERS } from "open-sse/providers/index.js";
 
-/**
- * Get the platform enum value based on the current OS.
- * Matches Antigravity binary's ClientMetadata.Platform enum.
- */
-function getOAuthPlatformEnum() {
-  const os = platform();
-  const architecture = arch();
-  if (os === "darwin") return architecture === "arm64" ? 2 : 1;
-  if (os === "linux") return architecture === "arm64" ? 4 : 3;
-  if (os === "win32") return 5;
-  return 0;
-}
-
 // Claude OAuth Configuration (Authorization Code Flow with PKCE)
 export const CLAUDE_CONFIG = { ...PROVIDER_OAUTH["claude"] };
 
@@ -47,15 +34,49 @@ export const IFLOW_CONFIG = { ...PROVIDER_OAUTH["iflow"] };
 export const ANTIGRAVITY_CONFIG = {
   ...ANTIGRAVITY_OAUTH_CLIENT,
   ...PROVIDER_OAUTH["antigravity"],
-  loadCodeAssistClientMetadata: JSON.stringify({ ideType: 9, platform: getOAuthPlatformEnum(), pluginType: 2 }),
+  loadCodeAssistClientMetadata: JSON.stringify({
+    ideType: "ANTIGRAVITY",
+    platform: "PLATFORM_UNSPECIFIED",
+    pluginType: "GEMINI",
+  }),
 };
 
-/**
- * Get client metadata using numeric enum values for API calls.
- * @returns {{ ideType: number, platform: number, pluginType: number }}
- */
+// String metadata is what loadCodeAssist uses to return a Google AI Pro project.
+// Numeric ideType 9 returns only standard-tier and an empty project.
+export function getAntigravityLoadMetadata() {
+  return {
+    ideType: "ANTIGRAVITY",
+    platform: "PLATFORM_UNSPECIFIED",
+    pluginType: "GEMINI",
+  };
+}
+
+export function getGeminiCliLoadMetadata() {
+  return {
+    ideType: "IDE_UNSPECIFIED",
+    platform: "PLATFORM_UNSPECIFIED",
+    pluginType: "GEMINI",
+  };
+}
+
 export function getOAuthClientMetadata() {
-  return { ideType: 9, platform: getOAuthPlatformEnum(), pluginType: 2 };
+  return getAntigravityLoadMetadata();
+}
+
+export function antigravityLoadUserAgent() {
+  const osName = platform() === "win32" ? "windows" : platform();
+  const architecture = arch() === "x64" ? "amd64" : arch() === "ia32" ? "386" : arch();
+  return `antigravity/hub/2.9.1 ${osName}/${architecture}`;
+}
+
+export function managedAntigravityTier(data) {
+  const tiers = Array.isArray(data?.allowedTiers) ? data.allowedTiers : [];
+  const managed = tiers.find((tier) => tier?.id && tier.userDefinedCloudaicompanionProject !== true);
+  if (managed?.id) return String(managed.id).trim();
+  if (data?.paidTier?.id && data.paidTier.userDefinedCloudaicompanionProject !== true) {
+    return String(data.paidTier.id).trim();
+  }
+  return "";
 }
 
 // OpenAI OAuth Configuration (Authorization Code Flow with PKCE)
@@ -114,8 +135,11 @@ export const CLINEPASS_CONFIG = { ...PROVIDER_OAUTH["clinepass"] };
 // GitLab Duo OAuth Configuration (Authorization Code Flow with PKCE)
 export const GITLAB_CONFIG = { ...PROVIDER_OAUTH["gitlab"] };
 
+// CodeBuddy Global (codebuddy.ai, fork provider "codebuddy")
+export const CODEBUDDY_CONFIG = { ...PROVIDER_OAUTH["codebuddy"] };
+
 // CodeBuddy (Tencent) OAuth Configuration (Browser OAuth Polling Flow)
-export const CODEBUDDY_CONFIG = { ...PROVIDER_OAUTH["codebuddy-cn"] };
+export const CODEBUDDY_CN_CONFIG = { ...PROVIDER_OAUTH["codebuddy-cn"] };
 
 // CodeBuddy International — same shape as CN, .ai domain (mirror of codebuddy-cn).
 export const CODEBUDDY_INTL_CONFIG = { ...PROVIDER_OAUTH["codebuddy-intl"] };
@@ -257,7 +281,8 @@ export const PROVIDERS = {
   CLINE: "cline",
   CLINEPASS: "clinepass",
   GITLAB: "gitlab",
-  CODEBUDDY: "codebuddy-cn",
+  CODEBUDDY: "codebuddy",
+  CODEBUDDY_CN: "codebuddy-cn",
   CODEBUDDY_INTL: "codebuddy-intl",
   KIMCHI: "kimchi",
   GROK_CLI: "grok-cli",

@@ -1,11 +1,11 @@
-import { CODEBUDDY_CONFIG } from "../constants/oauth.js";
+import { CODEBUDDY_CN_CONFIG } from "../constants/oauth.js";
 
 // CodeBuddy (Tencent) - Browser OAuth Polling Flow
 // 1. POST stateUrl → get { state, authUrl }
 // 2. Open authUrl in browser
 // 3. Poll tokenUrl with state until success (code 0) or timeout
 const codebuddyCn = {
-  config: CODEBUDDY_CONFIG,
+  config: CODEBUDDY_CN_CONFIG,
   flowType: "device_code",
   requestDeviceCode: async (config) => {
     const response = await fetch(`${config.stateUrl}?platform=${config.platform}`, {

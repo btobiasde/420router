@@ -132,6 +132,7 @@ export class XaiService extends OAuthService {
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
+        "User-Agent": XAI_CONFIG.userAgent,
       },
       body: new URLSearchParams({
         grant_type: "authorization_code",
@@ -159,6 +160,7 @@ export class XaiService extends OAuthService {
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
+        "User-Agent": XAI_CONFIG.userAgent,
       },
       body: new URLSearchParams({
         grant_type: "refresh_token",
