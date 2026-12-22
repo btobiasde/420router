@@ -5,6 +5,7 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 export default {
   plugins: {
+    "./postcss-oxide-fix.cjs": {},
     "@tailwindcss/postcss": {
       base: projectRoot,
     },

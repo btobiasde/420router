@@ -20,7 +20,11 @@ ARG NPM_REGISTRY
 RUN apk add --no-cache python3 make g++ linux-headers
 
 COPY package.json ./
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+ENV PUPPETEER_SKIP_DOWNLOAD=1
+ENV NODE_OPTIONS=--max-old-space-size=1536
 RUN --mount=type=cache,target=/root/.npm \
+    npm pkg delete scripts.postinstall && \
     npm install \
       --registry="${NPM_REGISTRY}" \
       --fetch-retries=5 \
@@ -49,7 +53,7 @@ RUN --mount=type=cache,target=/root/.npm \
       --fetch-retry-mintimeout=10000 \
       --fetch-retry-maxtimeout=120000 \
       --fetch-timeout=300000 \
-      wreq-js playwright-core
+      wreq-js@3.3.0 playwright-core@1.66.1
 
 FROM ${NODE_IMAGE} AS runner
 ARG ALPINE_MIRROR
@@ -60,7 +64,7 @@ RUN if [ "$ALPINE_MIRROR" != "dl-cdn.alpinelinux.org" ]; then \
       sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories; \
     fi
 
-LABEL org.opencontainers.image.title="9router" \
+LABEL org.opencontainers.image.title="420router" \
       org.opencontainers.image.version="${APP_VERSION}"
 
 ENV NODE_ENV=production

@@ -9,6 +9,21 @@ const tracingRoot = process.env.NEXT_TRACING_ROOT_MODE === "workspace"
   : projectRoot;
 const proxyClientMaxBodySize = process.env.NINEROUTER_PROXY_CLIENT_MAX_BODY_SIZE || "128mb";
 
+const SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Referrer-Policy", value: "same-origin" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), payment=()" },
+  // Browsers ignore this over plain HTTP, so local installs are not affected.
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
+];
+// Icons in public/ have no content hash: reuse for a day, then revalidate in
+// the background instead of one conditional request per icon and page view.
+const PUBLIC_ASSET_CACHE = [
+  { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
@@ -28,7 +43,20 @@ const nextConfig = {
   // undici must stay external too: webpack's vendored copy drops the per-request
   // `dispatcher` connect options (ecdhCurve) — the built server then RSTs on
   // DPI-shaped networks while the dev server (real undici) passes.
-  serverExternalPackages: ["better-sqlite3", "sql.js", "node:sqlite", "bun:sqlite", "open", "@aws-sdk/credential-providers", "wreq-js", "undici"],
+  serverExternalPackages: [
+    "better-sqlite3",
+    "sql.js",
+    "node:sqlite",
+    "bun:sqlite",
+    "open",
+    "@aws-sdk/credential-providers",
+    "wreq-js",
+    "undici",
+    "camoufox-js",
+    "impit",
+    "playwright",
+    "playwright-core",
+  ],
   turbopack: {
     root: tracingRoot
   },
@@ -38,12 +66,12 @@ const nextConfig = {
     // alone doesn't pull it into the trace, so force-ship the real package.
     "*": ["./node_modules/undici/**/*"]
   },
-  outputFileTracingExcludes: {
-    "*": ["./gitbook/**/*"]
-  },
   images: {
     unoptimized: true
   },
+  compress: true,
+  poweredByHeader: false,
+  productionBrowserSourceMaps: false,
   env: {},
   experimental: {
     // #1529/#1572: LLM clients can send long context or base64 image payloads through /v1 rewrites.
@@ -51,7 +79,7 @@ const nextConfig = {
     // Cache fetch responses across HMR refreshes for faster dev reloads.
     serverComponentsHmrCache: true,
     // Tree-shake heavy barrel imports to cut compile + bundle size
-    optimizePackageImports: ["@xyflow/react", "@dnd-kit/core", "@dnd-kit/sortable", "material-symbols", "marked"],
+    optimizePackageImports: ["@xyflow/react", "@dnd-kit/core", "@dnd-kit/sortable", "marked"],
   },
   webpack: (config, { isServer }) => {
     // Ignore fs/path modules in browser bundle
@@ -66,9 +94,16 @@ const nextConfig = {
     config.watchOptions = {
       ...config.watchOptions,
       aggregateTimeout: 300,
-      ignored: /[\\/](node_modules|\.git|logs|\.next|\.next-cli-build|gitbook|cli|open-sse\.old|tests|docs)[\\/]/,
+      ignored: /[\\/](node_modules|\.git|logs|\.next|\.next-cli-build|cli|tests|docs)[\\/]/,
     };
     return config;
+  },
+  async headers() {
+    return [
+      { source: "/:path*", headers: SECURITY_HEADERS },
+      { source: "/providers/:path*", headers: PUBLIC_ASSET_CACHE },
+      { source: "/icons/:path*", headers: PUBLIC_ASSET_CACHE },
+    ];
   },
   async rewrites() {
     return [

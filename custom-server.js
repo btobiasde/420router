@@ -13,6 +13,13 @@ const origCreate = http.createServer.bind(http);
 const PEER_TOKEN = crypto.randomBytes(24).toString("hex");
 process.env.NINEROUTER_PEER_TOKEN = PEER_TOKEN;
 
+// The reverse proxy reuses idle upstream connections for 60 s (nginx default).
+// Node closes them after 5 s by default, so a request sent on a connection that
+// is just closing fails with a 502. Keep them open longer than the proxy does.
+// The standalone server.js reads this variable.
+const KEEP_ALIVE_TIMEOUT_MS = 75 * 1000;
+process.env.KEEP_ALIVE_TIMEOUT ||= String(KEEP_ALIVE_TIMEOUT_MS);
+
 let backgroundRefreshStarted = false;
 
 function startBackgroundTokenRefreshFromCustomServer() {
@@ -58,7 +65,10 @@ http.createServer = (...args) => {
     const xff = req.headers["x-forwarded-for"];
     const xRealIp = req.headers["x-real-ip"];
     const viaProxy = !!(xff || xRealIp);
-    const isLoopbackProxy = socketIp === "127.0.0.1" || socketIp === "::1" || socketIp === "::ffff:127.0.0.1";
+    const isLoopbackProxy = socketIp === "127.0.0.1" || socketIp === "::1" || socketIp === "::ffff:127.0.0.1"
+      // Docker port mapping: the host proxy arrives from the bridge gateway, not loopback.
+      // Only set when the published port is reachable by the proxy alone.
+      || process.env.TRUST_PROXY === "true";
     // Trust forwarding headers only when the TCP peer is a local reverse proxy.
     // Direct/public sockets remain keyed by the unspoofable peer address.
     const proxyIp = xRealIp || (xff ? String(xff).split(",")[0].trim() : "");

@@ -484,6 +484,8 @@ function isRestrictedEnvironment() {
 
 // Check if new version available, return latest version or null
 function checkForUpdate() {
+  // Private packages are not on npm: never offer a package of the same name.
+  if (pkg.private) return Promise.resolve(null);
   return new Promise((resolve) => {
     if (skipUpdate) {
       resolve(null);
