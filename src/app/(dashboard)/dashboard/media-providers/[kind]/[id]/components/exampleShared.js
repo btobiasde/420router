@@ -1,9 +1,14 @@
 "use client";
 
+export const FIELD_INPUT = "h-8 w-full min-w-0 border border-w-10 bg-well px-2.5 text-[13px] text-foreground placeholder:text-faint hover:border-w-16 focus:border-w-40 focus:outline-none";
+export const FIELD_INPUT_MONO = `${FIELD_INPUT} font-mono`;
+export const CODE_BLOCK = "overflow-x-auto whitespace-pre-wrap break-all border border-w-10 bg-well px-3 py-2.5 font-mono text-[12px] text-w-90";
+export const SECTION_LABEL = "font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label";
+
 export function Row({ label, children }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-      <span className="w-full text-xs font-medium text-text-muted sm:w-20 sm:shrink-0">{label}</span>
+      <span className="w-full font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label sm:w-28 sm:shrink-0">{label}</span>
       <div className="w-full min-w-0 flex-1">{children}</div>
     </div>
   );

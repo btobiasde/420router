@@ -3,11 +3,12 @@
 import { useParams, notFound, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, Button, Input, Toggle, ModelSelectModal } from "@/shared/components";
+import { Card, Button, Input, Toggle, ConfirmModal, EmptyState, CardSkeleton, PageHeader, Skeleton } from "@/shared/components/ui";
+import ModelSelectModal from "@/shared/components/ModelSelectModal";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS } from "@/shared/constants/providers";
+import { useNotificationStore } from "@/store/notificationStore";
 
-// Parse "providerId/model" or just "providerId" → { providerId, model }
 function parseModelEntry(entry) {
   if (typeof entry !== "string") return { providerId: "", model: "" };
   const idx = entry.indexOf("/");
@@ -20,8 +21,8 @@ const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 const KIND_LABELS = {
   webSearch: "Web Search",
   webFetch: "Web Fetch",
-  image: "Text to Image",
-  tts: "Text To Speech",
+  image: "Text to image",
+  tts: "Text to speech",
 };
 
 const EXAMPLE_PATHS = {
@@ -38,7 +39,6 @@ const EXAMPLE_BODIES = {
   tts: (n) => ({ model: n, input: "Hello, this is a test.", voice: "alloy" }),
 };
 
-// Map combo.kind → listing route to go back to
 function getListingHref(kind) {
   if (kind === "webSearch" || kind === "webFetch") return "/dashboard/media-providers/web";
   return `/dashboard/media-providers/${kind}`;
@@ -47,6 +47,7 @@ function getListingHref(kind) {
 export default function ComboDetailPage() {
   const { id } = useParams();
   const router = useRouter();
+  const notify = useNotificationStore();
   const [combo, setCombo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
@@ -61,6 +62,7 @@ export default function ComboDetailPage() {
   const [apiKey, setApiKey] = useState("");
   const [connections, setConnections] = useState([]);
   const [modelAliases, setModelAliases] = useState({});
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const fetchAll = async () => {
     try {
@@ -87,7 +89,9 @@ export default function ComboDetailPage() {
       setRoundRobin(s.comboStrategies?.[c.name]?.fallbackStrategy === "round-robin");
       const allLogs = logsRes.ok ? await logsRes.json() : [];
       setLogs(allLogs.filter((l) => typeof l === "string" && l.includes(c.name)).slice(0, 50));
-    } catch { /* noop */ }
+    } catch (error) {
+      console.error("Error loading combo:", error);
+    }
     setLoading(false);
   };
 
@@ -102,13 +106,22 @@ export default function ComboDetailPage() {
   };
 
   const saveCombo = async (patch) => {
-    const res = await fetch(`/api/combos/${id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (!res.ok) { const err = await res.json(); alert(err.error || "Failed to save"); return false; }
-    return true;
+    try {
+      const res = await fetch(`/api/combos/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify.error(err.error || "Failed to save");
+        return false;
+      }
+      return true;
+    } catch {
+      notify.error("Failed to save");
+      return false;
+    }
   };
 
   const handleSaveName = async () => {
@@ -151,30 +164,44 @@ export default function ComboDetailPage() {
 
   const handleToggleRoundRobin = async (enabled) => {
     setRoundRobin(enabled);
-    const settingsRes = await fetch("/api/settings", { cache: "no-store" });
-    const s = settingsRes.ok ? await settingsRes.json() : {};
-    const updated = { ...(s.comboStrategies || {}) };
-    if (enabled) updated[combo.name] = { fallbackStrategy: "round-robin" };
-    else delete updated[combo.name];
-    await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ comboStrategies: updated }),
-    });
+    try {
+      const settingsRes = await fetch("/api/settings", { cache: "no-store" });
+      const s = settingsRes.ok ? await settingsRes.json() : {};
+      const updated = { ...(s.comboStrategies || {}) };
+      if (enabled) updated[combo.name] = { fallbackStrategy: "round-robin" };
+      else delete updated[combo.name];
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comboStrategies: updated }),
+      });
+      if (!res.ok) {
+        setRoundRobin(!enabled);
+        notify.error("Failed to save round-robin setting");
+      }
+    } catch {
+      setRoundRobin(!enabled);
+      notify.error("Failed to save round-robin setting");
+    }
   };
 
   const handleDelete = async () => {
-    if (!confirm(`Delete combo "${combo.name}"?`)) return;
-    const res = await fetch(`/api/combos/${id}`, { method: "DELETE" });
-    if (res.ok) router.push(getListingHref(combo.kind));
+    setShowDeleteConfirm(false);
+    try {
+      const res = await fetch(`/api/combos/${id}`, { method: "DELETE" });
+      if (res.ok) router.push(getListingHref(combo.kind));
+      else notify.error("Failed to delete combo");
+    } catch {
+      notify.error("Failed to delete combo");
+    }
   };
 
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
     setTestError("");
-    if (testResult?.audioUrl) { try { URL.revokeObjectURL(testResult.audioUrl); } catch {} }
-    if (testResult?.imageUrl?.startsWith("blob:")) { try { URL.revokeObjectURL(testResult.imageUrl); } catch {} }
+    if (testResult?.audioUrl) { try { URL.revokeObjectURL(testResult.audioUrl); } catch { /* ignore */ } }
+    if (testResult?.imageUrl?.startsWith("blob:")) { try { URL.revokeObjectURL(testResult.imageUrl); } catch { /* ignore */ } }
     const start = Date.now();
     try {
       const path = EXAMPLE_PATHS[combo.kind];
@@ -190,19 +217,16 @@ export default function ComboDetailPage() {
         return;
       }
       const ctype = res.headers.get("content-type") || "";
-      // Binary image
       if (ctype.startsWith("image/")) {
         const blob = await res.blob();
         setTestResult({ imageUrl: URL.createObjectURL(blob), latencyMs });
         return;
       }
-      // Binary audio
       if (ctype.startsWith("audio/") || ctype === "application/octet-stream") {
         const blob = await res.blob();
         setTestResult({ audioUrl: URL.createObjectURL(blob), latencyMs });
         return;
       }
-      // JSON — could be image (data[0].b64_json/url) or generic
       const data = await res.json();
       const first = data?.data?.[0];
       const imageUrl = first?.b64_json
@@ -215,7 +239,6 @@ export default function ComboDetailPage() {
     setTesting(false);
   };
 
-  // Mask large b64_json strings to keep JSON view readable
   function maskB64(obj) {
     if (!obj || typeof obj !== "object") return obj;
     if (Array.isArray(obj)) return obj.map(maskB64);
@@ -228,7 +251,20 @@ export default function ComboDetailPage() {
     return out;
   }
 
-  if (loading) return <div className="text-text-muted text-sm">Loading...</div>;
+  if (loading) {
+    return (
+      <div className="flex min-w-0 flex-col gap-10">
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-8 w-56" />
+        </div>
+        <div className="flex flex-col gap-10">
+          <CardSkeleton />
+          <CardSkeleton />
+        </div>
+      </div>
+    );
+  }
   if (!combo) return notFound();
 
   const kindLabel = KIND_LABELS[combo.kind] || MEDIA_PROVIDER_KINDS.find((k) => k.id === combo.kind)?.label || "Combo";
@@ -240,87 +276,115 @@ export default function ComboDetailPage() {
   const backHref = getListingHref(combo.kind);
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3 min-w-0">
-          <Link href={backHref} className="text-text-muted hover:text-primary">
-            <span className="material-symbols-outlined">arrow_back</span>
-          </Link>
-          <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
-            <span className="material-symbols-outlined text-primary">layers</span>
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs text-text-muted">{kindLabel} Combo</p>
-            <code className="text-lg font-semibold font-mono">{combo.name}</code>
-          </div>
-        </div>
-        <Button variant="outline" icon="delete" onClick={handleDelete} className="text-red-500 border-red-200 hover:bg-red-50">
-          Delete
-        </Button>
+    <div className="flex min-w-0 flex-col gap-10">
+      <div className="flex flex-col gap-3">
+        <Link href={backHref} className="inline-flex w-fit items-center gap-1 text-[12px] text-muted transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:text-foreground" aria-label="Back">
+          <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+          Back
+        </Link>
+        <PageHeader
+          title={combo.name}
+          description={`${kindLabel} combo`}
+          actions={
+            <Button size="sm" variant="danger" icon="delete" onClick={() => setShowDeleteConfirm(true)}>
+              Delete
+            </Button>
+          }
+        />
       </div>
 
-      {/* Settings Card */}
-      <Card>
-        <h2 className="text-lg font-semibold mb-3">Settings</h2>
+      <Card title="SETTINGS">
         <div className="flex flex-col gap-4">
           <div>
-            <Input label="Combo Name" value={name} onChange={(e) => { setName(e.target.value); validateName(e.target.value); }} onBlur={handleSaveName} error={nameError} />
-            <p className="text-[10px] text-text-muted mt-0.5">Only letters, numbers, -, _ and .</p>
+            <Input
+              label="Combo Name"
+              value={name}
+              onChange={(e) => { setName(e.target.value); validateName(e.target.value); }}
+              onBlur={handleSaveName}
+              error={nameError}
+              hint="Only letters, numbers, -, _ and ."
+              inputClassName="font-mono"
+            />
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4 border-t border-w-8 pt-4">
             <div>
-              <p className="text-sm font-medium">Round Robin</p>
-              <p className="text-xs text-text-muted">Rotate providers across requests instead of strict fallback order.</p>
+              <p className="text-[13px] font-medium text-foreground">Round Robin</p>
+              <p className="text-[12px] text-muted">Rotate providers across requests instead of strict fallback order.</p>
             </div>
             <Toggle checked={roundRobin} onChange={handleToggleRoundRobin} />
           </div>
         </div>
       </Card>
 
-      {/* Providers Card */}
-      <Card>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
-          <div>
-            <h2 className="text-lg font-semibold">Providers</h2>
-            <p className="text-xs text-text-muted">Tried in order (top-down) or rotated when round-robin is on.</p>
-          </div>
+      <Card
+        title="PROVIDERS"
+        padding="none"
+        action={
           <Button size="sm" icon="add" onClick={() => setShowPicker(true)}>Add Provider</Button>
-        </div>
+        }
+      >
+        <p className="border-b border-w-8 px-4 py-2 text-[12px] text-muted">
+          Tried in order (top-down) or rotated when round-robin is on.
+        </p>
         {providers.length === 0 ? (
-          <div className="text-center py-6 border border-dashed border-border rounded-lg text-text-muted text-sm">
-            No providers yet.
+          <div className="p-4">
+            <EmptyState
+              icon="layers_clear"
+              title="No providers"
+              description="Add a provider to this combo to start routing through it."
+              actionLabel="Add Provider"
+              onAction={() => setShowPicker(true)}
+            />
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col">
             {providers.map((entry, idx) => {
               const { providerId, model } = parseModelEntry(entry);
               const p = AI_PROVIDERS[providerId];
               return (
-                <div key={`${entry}-${idx}`} className="flex items-center gap-3 p-2 rounded-lg bg-black/[0.02] dark:bg-white/[0.02]">
-                  <span className="text-xs text-text-muted w-5 text-center">{idx + 1}</span>
-                  <ProviderIcon
-                    src={`/providers/${providerId}.png`}
-                    alt={p?.name || providerId}
-                    size={24}
-                    className="object-contain rounded shrink-0"
-                    fallbackText={p?.textIcon || providerId.slice(0, 2).toUpperCase()}
-                    fallbackColor={p?.color}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium truncate">{p?.name || providerId}</div>
-                    {model && <code className="text-[10px] text-text-muted font-mono truncate block">{model}</code>}
+                <div key={`${entry}-${idx}`} className="flex items-center gap-3 border-b border-w-5 px-4 py-2.5 last:border-b-0 hover:bg-w-2">
+                  <span className="w-5 text-center font-mono text-[11px] text-muted">{idx + 1}</span>
+                  <div className="flex size-7 shrink-0 items-center justify-center border border-w-10 bg-surface-2">
+                    <ProviderIcon
+                      src={`/providers/${providerId}.png`}
+                      alt={p?.name || providerId}
+                      size={20}
+                      className="max-h-5 max-w-5 object-contain"
+                      fallbackText={p?.textIcon || providerId.slice(0, 2).toUpperCase()}
+                      fallbackColor={p?.color}
+                    />
                   </div>
-                  <div className="flex items-center gap-0.5">
-                    <button onClick={() => handleMove(idx, -1)} disabled={idx === 0} className={`p-1 rounded ${idx === 0 ? "text-text-muted/20" : "text-text-muted hover:text-primary hover:bg-black/5"}`} title="Move up">
-                      <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
-                    </button>
-                    <button onClick={() => handleMove(idx, 1)} disabled={idx === providers.length - 1} className={`p-1 rounded ${idx === providers.length - 1 ? "text-text-muted/20" : "text-text-muted hover:text-primary hover:bg-black/5"}`} title="Move down">
-                      <span className="material-symbols-outlined text-[16px]">arrow_downward</span>
-                    </button>
-                    <button onClick={() => handleRemoveProvider(idx)} className="p-1 rounded text-text-muted hover:text-red-500 hover:bg-red-500/10" title="Remove">
-                      <span className="material-symbols-outlined text-[16px]">close</span>
-                    </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-medium text-foreground">{p?.name || providerId}</div>
+                    {model && <code className="block truncate font-mono text-[11px] text-muted">{model}</code>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon="arrow_upward"
+                      onClick={() => handleMove(idx, -1)}
+                      disabled={idx === 0}
+                      title="Move up"
+                      aria-label="Move provider up"
+                    />
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon="arrow_downward"
+                      onClick={() => handleMove(idx, 1)}
+                      disabled={idx === providers.length - 1}
+                      title="Move down"
+                      aria-label="Move provider down"
+                    />
+                    <Button
+                      size="xs"
+                      variant="danger"
+                      icon="close"
+                      onClick={() => handleRemoveProvider(idx)}
+                      title="Remove"
+                      aria-label="Remove provider"
+                    />
                   </div>
                 </div>
               );
@@ -329,41 +393,42 @@ export default function ComboDetailPage() {
         )}
       </Card>
 
-      {/* Test Example Card */}
       {combo.kind && examplePath && (
-        <Card>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
-            <h2 className="text-lg font-semibold">Test Example</h2>
-            <Button size="sm" icon="play_arrow" onClick={handleTest} disabled={testing || providers.length === 0}>
+        <Card
+          title="TEST EXAMPLE"
+          padding="md"
+          action={
+            <Button size="sm" icon="play_arrow" loading={testing} onClick={handleTest} disabled={testing || providers.length === 0}>
               {testing ? "Running..." : "Run"}
             </Button>
-          </div>
-          <pre className="text-xs font-mono bg-black/[0.03] dark:bg-white/[0.03] p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all">
+          }
+        >
+          <pre className="overflow-x-auto whitespace-pre-wrap break-all border border-w-10 bg-well p-3 font-mono text-[12px] text-w-90">
             {curlExample}
           </pre>
           {testError && (
-            <p className="mt-3 text-xs text-red-500 break-words">{testError}</p>
+            <p className="mt-3 border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger break-words">{testError}</p>
           )}
           {testResult && (
             <div className="mt-3 flex flex-col gap-3">
               {testResult.latencyMs != null && (
-                <span className="text-[11px] text-text-muted">⚡ {testResult.latencyMs}ms</span>
+                <span className="font-mono text-[11px] text-muted">{testResult.latencyMs} ms</span>
               )}
               {testResult.imageUrl && (
                 <div>
-                  <div className="flex items-center justify-end mb-1.5">
-                    <a href={testResult.imageUrl} download="image.png" className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors">
+                  <div className="mb-1.5 flex items-center justify-end">
+                    <a href={testResult.imageUrl} download="image.png" className="inline-flex items-center gap-1 text-[12px] text-muted transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:text-foreground">
                       <span className="material-symbols-outlined text-[14px]">download</span>
                       Download
                     </a>
                   </div>
-                  <img src={testResult.imageUrl} alt="Generated" className="max-w-full rounded-lg border border-border" loading="lazy" decoding="async" />
+                  <img src={testResult.imageUrl} alt="Generated" className="max-w-full border border-w-10" loading="lazy" decoding="async" />
                 </div>
               )}
               {testResult.audioUrl && (
                 <div>
-                  <div className="flex items-center justify-end mb-1.5">
-                    <a href={testResult.audioUrl} download="speech.mp3" className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors">
+                  <div className="mb-1.5 flex items-center justify-end">
+                    <a href={testResult.audioUrl} download="speech.mp3" className="inline-flex items-center gap-1 text-[12px] text-muted transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:text-foreground">
                       <span className="material-symbols-outlined text-[14px]">download</span>
                       Download
                     </a>
@@ -372,7 +437,7 @@ export default function ComboDetailPage() {
                 </div>
               )}
               {testResult.json && (
-                <pre className="text-xs font-mono bg-black/[0.03] dark:bg-white/[0.03] p-3 rounded-lg overflow-auto max-h-[300px] whitespace-pre-wrap break-all">
+                <pre className="max-h-[300px] overflow-auto whitespace-pre-wrap break-all border border-w-10 bg-well p-3 font-mono text-[12px] text-w-90">
                   {testResult.json}
                 </pre>
               )}
@@ -381,13 +446,13 @@ export default function ComboDetailPage() {
         </Card>
       )}
 
-      {/* Usage Logs Card */}
-      <Card>
-        <h2 className="text-lg font-semibold mb-3">Usage Logs</h2>
+      <Card title="USAGE LOGS" padding="none">
         {logs.length === 0 ? (
-          <p className="text-xs text-text-muted italic">No usage yet.</p>
+          <div className="p-4">
+            <EmptyState icon="receipt_long" title="No usage yet" description="Requests through this combo will appear here." />
+          </div>
         ) : (
-          <pre className="text-[11px] font-mono bg-black/[0.03] dark:bg-white/[0.03] p-3 rounded-lg overflow-auto max-h-[400px] whitespace-pre-wrap">
+          <pre className="max-h-[400px] overflow-auto whitespace-pre-wrap border-0 p-3 font-mono text-[11px] text-w-70 custom-scrollbar">
             {logs.join("\n")}
           </pre>
         )}
@@ -407,6 +472,16 @@ export default function ComboDetailPage() {
           closeOnSelect={false}
         />
       )}
+
+      <ConfirmModal
+        isOpen={showDeleteConfirm}
+        onClose={() => setShowDeleteConfirm(false)}
+        onConfirm={handleDelete}
+        title="Delete Combo"
+        message={`Delete combo "${combo.name}"?`}
+        confirmText="Delete"
+        variant="danger"
+      />
     </div>
   );
 }

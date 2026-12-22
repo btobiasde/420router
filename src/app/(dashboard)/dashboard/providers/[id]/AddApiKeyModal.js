@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Badge, Input, Modal, Select } from "@/shared/components";
+import { Button, Badge, Input, Modal, Select, SegmentedControl } from "@/shared/components/ui";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { planBulkAdd } from "@/shared/utils/bulkAdd";
 
@@ -155,7 +155,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
       // Non-ollama providers require a name
       if (!formData.name) return;
     }
-    if (isCompatible && !formData.defaultModel.trim()) return;
+
+    const compatibleModel = isCompatible
+      ? (formData.defaultModel.trim() || (isAnthropic ? "claude-sonnet-4-5" : "gpt-4o-mini"))
+      : undefined;
 
     setSaving(true);
     try {
@@ -180,7 +183,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
       await onSave({
         name: formData.name || (isOllamaLocal ? "Ollama Local" : ""),
         apiKey: formData.apiKey,
-        defaultModel: isCompatible ? formData.defaultModel.trim() : undefined,
+        defaultModel: compatibleModel,
         priority: formData.priority,
         proxyPoolId: formData.proxyPoolId === NONE_PROXY_POOL_VALUE ? null : formData.proxyPoolId,
         testStatus: isValid ? "active" : "unknown",
@@ -251,31 +254,37 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         {/* Mode switcher. Hidden for AWS credentials: bulk lines carry only a key, so a
             Bedrock entry would be saved with no access key id or profile and never work. */}
         {!usesAwsCredentialForm && (
-          <div className="flex gap-2">
-            <Button size="sm" variant={mode === "single" ? "primary" : "ghost"} onClick={() => { setMode("single"); setBulkResult(null); }}>Single</Button>
-            <Button size="sm" variant={mode === "bulk" ? "primary" : "ghost"} onClick={() => { setMode("bulk"); setBulkResult(null); }}>Bulk Add</Button>
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={mode}
+            onChange={(value) => { setMode(value); setBulkResult(null); }}
+            options={[
+              { value: "single", label: "Single" },
+              { value: "bulk", label: "Bulk Add" },
+            ]}
+          />
         )}
 
         {mode === "bulk" && (
           <div className="flex flex-col gap-3">
-            <p className="text-xs text-text-muted">
+            <p className="text-[12px] text-muted">
               {isCloudflareAi
-                ? <>One key per line. Format: <code>name|apiKey|accountId</code> or just <code>apiKey</code> (auto-named by index).</>
+                ? <>One key per line. Format: <code className="font-mono text-w-70">name|apiKey|accountId</code> or just <code className="font-mono text-w-70">apiKey</code> (auto-named by index).</>
                 : provider === "qoder" || provider === "qoder-cn"
-                  ? <>One PAT per line. Format: <code>name|pt-...</code> or just <code>pt-...</code> (auto-named by index).</>
-                  : <>One key per line. Format: <code>name|apiKey</code> or just <code>apiKey</code> (auto-named by index).</>
+                  ? <>One PAT per line. Format: <code className="font-mono text-w-70">name|pt-...</code> or just <code className="font-mono text-w-70">pt-...</code> (auto-named by index).</>
+                  : <>One key per line. Format: <code className="font-mono text-w-70">name|apiKey</code> or just <code className="font-mono text-w-70">apiKey</code> (auto-named by index).</>
               }
             </p>
             <textarea
-              className="w-full rounded border border-accent/30 bg-sidebar p-2 text-sm font-mono resize-y min-h-[140px] focus:outline-none focus:ring-1 focus:ring-primary"
+              className="min-h-[140px] w-full resize-y border border-w-10 bg-well p-2.5 font-mono text-[12px] text-foreground placeholder:text-faint hover:border-w-16 focus:border-w-40 focus:outline-none"
               placeholder={bulkPlaceholder}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
             />
             {bulkResult && (
-              <div className={`text-sm font-medium ${bulkResult.failed > 0 ? "text-yellow-400" : "text-green-400"}`}>
-                ✓ {bulkResult.success} added{bulkResult.failed > 0 ? `, ✗ ${bulkResult.failed} failed` : ""}
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="highlight" size="sm" dot>{bulkResult.success} added</Badge>
+                {bulkResult.failed > 0 && <Badge variant="warning" size="sm" dot>{bulkResult.failed} failed</Badge>}
               </div>
             )}
             <div className="flex gap-2">
@@ -311,11 +320,11 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           </div>
         )}
         {provider === "commandcode" && (
-          <div className="flex items-center justify-between p-3 rounded bg-accent/10 border border-accent/20">
+          <div className="flex items-center justify-between gap-3 border border-w-10 bg-well p-3">
             <div>
-              <div className="text-xs font-medium text-text">Command Code CLI detected?</div>
-              <div className="text-xs text-text-muted">Import API key directly from ~/.commandcode/auth.json</div>
-              {cliDetectError && <div className="text-xs text-red-400 mt-1">{cliDetectError}</div>}
+              <div className="text-[12px] font-medium text-foreground">Command Code CLI detected?</div>
+              <div className="text-[12px] text-muted">Import API key directly from ~/.commandcode/auth.json</div>
+              {cliDetectError && <div className="mt-1 text-[12px] text-danger">{cliDetectError}</div>}
             </div>
             <Button
               size="sm"
@@ -345,17 +354,17 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           </div>
         )}
         {isXaiApiKey && (
-          <p className="text-xs text-text-muted">
+          <p className="text-[12px] text-muted">
             Use a direct xAI API key from console.x.ai. This is separate from Grok Build OAuth.
           </p>
         )}
         {isCookie && authHint && (
-          <p className="text-xs text-text-muted">
+          <p className="text-[12px] text-muted">
             {authHint}
             {website && (
               <>
                 {" "}
-                <a href={website} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                <a href={website} target="_blank" rel="noopener noreferrer" className="text-foreground underline hover:text-w-70">
                   Open {website.replace(/^https?:\/\//, "")}
                 </a>
               </>
@@ -375,47 +384,50 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             label="Default Model"
             value={formData.defaultModel}
             onChange={(e) => setFormData({ ...formData, defaultModel: e.target.value })}
-            placeholder={isAnthropic ? "claude-3-5-sonnet-latest" : "gpt-4o-mini"}
+            placeholder={isAnthropic ? "claude-sonnet-4-5" : "gpt-4o-mini"}
+            hint={isAnthropic
+              ? "Optional. Empty uses claude-sonnet-4-5."
+              : "Optional. Empty uses gpt-4o-mini."}
           />
         )}
         {isOllamaLocal && (
-          <p className="text-xs text-text-muted">
-            Leave blank to use <code>http://localhost:11434</code>. For remote Ollama, enter the full host URL (e.g. <code>http://192.168.1.10:11434</code>).
+          <p className="text-[12px] text-muted">
+            Leave blank to use <code className="font-mono text-w-70">http://localhost:11434</code>. For remote Ollama, enter the full host URL (e.g. <code className="font-mono text-w-70">http://192.168.1.10:11434</code>).
           </p>
         )}
         {validationResult && (
-          <Badge variant={validationResult === "success" ? "success" : "error"}>
+          <Badge variant={validationResult === "success" ? "highlight" : "danger"} dot>
             {validationResult === "success" ? "Valid" : "Invalid"}
           </Badge>
         )}
         {error && (
-          <p className="text-xs text-red-500 break-words">{error}</p>
+          <p className="text-[12px] text-danger break-words">{error}</p>
         )}
         {isCompatible && (
-          <p className="text-xs text-text-muted">
+          <p className="text-[12px] text-muted">
             Enter the model ID exactly as your compatible endpoint expects it. This model will be saved as the connection default.
           </p>
         )}
         {isCloudflareAi && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
-            <h3 className="font-semibold mb-3 text-sm">Cloudflare Workers AI</h3>
+          <div className="border border-w-10 bg-well p-3">
+            <h3 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Cloudflare Workers AI</h3>
             <Input
               label="Account ID"
               value={cloudflareData.accountId}
               onChange={(e) => setCloudflareData({ ...cloudflareData, accountId: e.target.value })}
               placeholder="abc123def456..."
             />
-            <p className="text-xs text-text-muted mt-2">
-              Find your Account ID in the right sidebar of <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" className="text-primary underline">dash.cloudflare.com</a>
+            <p className="mt-2 text-[12px] text-muted">
+              Find your Account ID in the right sidebar of <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" className="text-foreground underline hover:text-w-70">dash.cloudflare.com</a>
             </p>
           </div>
         )}
         {usesAwsCredentialForm && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
-            <h3 className="font-semibold mb-3 text-sm">AWS Bedrock Credentials</h3>
+          <div className="border border-w-10 bg-well p-3">
+            <h3 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">AWS Bedrock Credentials</h3>
             <div className="flex flex-col gap-3">
               <Input
-                label="AWS Profile (SSO — recommended)"
+                label="AWS Profile (SSO - recommended)"
                 value={bedrockData.profile}
                 onChange={(e) => setBedrockData({ ...bedrockData, profile: e.target.value })}
                 placeholder="my-sso-profile"
@@ -427,12 +439,12 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
                 placeholder="us-east-1"
               />
             </div>
-            <p className="text-xs text-text-muted mt-2">
-              Set a profile from <code>~/.aws/config</code> and leave the API key empty, then run
-              {" "}<code>aws sso login --profile {bedrockData.profile || "my-sso-profile"}</code>.
+            <p className="mt-2 text-[12px] text-muted">
+              Set a profile from <code className="font-mono text-w-70">~/.aws/config</code> and leave the API key empty, then run
+              {" "}<code className="font-mono text-w-70">aws sso login --profile {bedrockData.profile || "my-sso-profile"}</code>.
               Credentials refresh automatically.
             </p>
-            <div className="flex flex-col gap-3 mt-4">
+            <div className="mt-4 flex flex-col gap-3">
               <Input
                 label="Access Key ID (only for static keys)"
                 value={bedrockData.accessKeyId}
@@ -447,15 +459,15 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
                 placeholder="FwoGZXIvYXdz..."
               />
             </div>
-            <p className="text-xs text-text-muted mt-2">
+            <p className="mt-2 text-[12px] text-muted">
               For static keys instead: put the AWS <strong>secret</strong> access key in the API Key
               field above and the access key id here. A profile, if set, takes precedence.
             </p>
           </div>
         )}
         {isAzure && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
-            <h3 className="font-semibold mb-3 text-sm">Azure OpenAI Configuration</h3>
+          <div className="border border-w-10 bg-well p-3">
+            <h3 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Azure OpenAI Configuration</h3>
             <div className="flex flex-col gap-3">
               <Input
                 label="Azure Endpoint"
@@ -497,24 +509,15 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           value={formData.proxyPoolId}
           onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
           options={[
-            { value: NONE_PROXY_POOL_VALUE, label: "None" },
+            { value: NONE_PROXY_POOL_VALUE, label: "None (direct)" },
             ...(proxyPools || []).map((pool) => ({ value: pool.id, label: pool.name })),
           ]}
-          placeholder="None"
+          placeholder="None (direct)"
+          hint="Optional. Leave this on None and save the key. A proxy pool is not required."
         />
 
-        {(proxyPools || []).length === 0 && (
-          <p className="text-xs text-text-muted">
-            No active proxy pools available. Create one in Proxy Pools page first.
-          </p>
-        )}
-
-        <p className="text-xs text-text-muted">
-          Legacy manual proxy fields are still accepted by API for backward compatibility.
-        </p>
-
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isCompatible && !formData.defaultModel.trim()) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) || (isCloudflareAi && !cloudflareData.accountId)}>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) || (isCloudflareAi && !cloudflareData.accountId)}>
             {saving ? "Saving..." : "Save"}
           </Button>
           <Button onClick={onClose} variant="ghost" fullWidth>

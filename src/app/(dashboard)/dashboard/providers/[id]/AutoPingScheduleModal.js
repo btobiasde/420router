@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Input, Modal } from "@/shared/components";
-import { cn } from "@/shared/utils/cn";
+import { Button, Input, Modal, SegmentedControl } from "@/shared/components/ui";
 import {
   PING_SCHEDULE_DEFAULTS,
   getLocalTimezone,
@@ -45,7 +44,7 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
     ? getScheduleSlotLabels({ enabled: true, ...form, windowHours, slotsPerDay })
     : [];
 
-  // Last slot's window end — the moment coverage stops until the next anchor.
+  // Last slot's window end - the moment coverage stops until the next anchor.
   const coverageEnd = previewSlots.length && windowValid
     ? (() => {
       const { hour, minute } = parseAnchor(form.anchor);
@@ -87,43 +86,25 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
       }
     >
       <div className="flex flex-col gap-4">
-        <p className="text-sm text-text-muted">
-          Configure automated quota pings{connection?.name ? ` for ${connection.name}` : ""} — pick one mode.
+        <p className="text-[13px] text-muted">
+          Configure automated quota pings{connection?.name ? ` for ${connection.name}` : ""} - pick one mode.
         </p>
 
-        <div className="grid grid-cols-3 gap-1 rounded-[10px] bg-surface-2 p-1">
-          {MODE_OPTIONS.map((option) => {
-            const isSelected = form.mode === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => update({ mode: option.value })}
-                className={cn(
-                  "flex h-9 items-center justify-center gap-1.5 rounded-[8px] px-3 text-sm font-medium transition-all",
-                  isSelected
-                    ? "bg-surface text-text-main shadow-sm"
-                    : "text-text-muted hover:text-text-main"
-                )}
-              >
-                <span className="material-symbols-outlined text-[15px] leading-none">
-                  {option.icon}
-                </span>
-                <span>{option.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          value={form.mode}
+          onChange={(value) => update({ mode: value })}
+          options={MODE_OPTIONS.map((option) => ({ value: option.value, label: option.label, icon: option.icon }))}
+        />
 
         {form.mode === "reset" && (
-          <p className="text-xs text-text-muted">
+          <p className="text-[12px] text-muted">
             Pings right after the 5h quota window resets, so a new window starts immediately.
           </p>
         )}
 
         {form.mode === "schedule" && (
           <div className="flex flex-col gap-4">
-            <p className="text-xs text-text-muted">
+            <p className="text-[12px] text-muted">
               Pings at fixed local times so the 5h windows align with your workday.
             </p>
 
@@ -134,7 +115,6 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
                 value={form.anchor}
                 onChange={(e) => update({ anchor: e.target.value })}
                 error={anchorValid ? "" : "Use HH:MM"}
-                inputClassName="ring-1 ring-black/10 dark:ring-white/15"
               />
               <Input
                 label="Window (hours)"
@@ -144,8 +124,7 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
                 step="0.5"
                 value={form.windowHours}
                 onChange={(e) => update({ windowHours: e.target.value })}
-                error={windowValid ? "" : "0.5 – 24"}
-                inputClassName="ring-1 ring-black/10 dark:ring-white/15"
+                error={windowValid ? "" : "0.5 - 24"}
               />
               <Input
                 label="Pings per day"
@@ -155,20 +134,19 @@ export default function AutoPingScheduleModal({ isOpen, onClose, onSave, connect
                 step="1"
                 value={form.slotsPerDay}
                 onChange={(e) => update({ slotsPerDay: e.target.value })}
-                error={slotsValid ? "" : `1 – ${slotsMax}`}
+                error={slotsValid ? "" : `1 - ${slotsMax}`}
                 hint={slotsValid ? `Max ${slotsMax}` : ""}
-                inputClassName="ring-1 ring-black/10 dark:ring-white/15"
               />
             </div>
 
             {previewSlots.length > 0 && (
-              <div className="rounded-[10px] bg-surface-2 px-3 py-2.5">
-                <p className="text-xs font-medium uppercase tracking-wide text-text-muted">
+              <div className="border border-w-10 bg-well px-3 py-2.5">
+                <p className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">
                   Daily slots ({form.timezone})
                 </p>
-                <p className="mt-1 text-sm font-medium text-text-main">{previewSlots.join("  →  ")}</p>
-                <p className="mt-1 text-xs text-text-muted">
-                  Covers {previewSlots[0]} – {coverageEnd}, then pauses until {previewSlots[0]} next day.
+                <p className="mt-1 font-mono text-[13px] text-foreground">{previewSlots.join(" - ")}</p>
+                <p className="mt-1 text-[12px] text-muted">
+                  Covers {previewSlots[0]} - {coverageEnd}, then pauses until {previewSlots[0]} next day.
                 </p>
               </div>
             )}

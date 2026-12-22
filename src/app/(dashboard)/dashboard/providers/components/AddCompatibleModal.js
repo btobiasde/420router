@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import { Badge, Button, Input, Modal, Select } from "@/shared/components";
+import { Badge, Button, Input, Modal, Select } from "@/shared/components/ui";
 
 const VARIANT_CONFIG = {
   openai: {
@@ -84,7 +84,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
         setValidationResult(null);
       }
     } catch (error) {
-      console.log(`Error creating ${config.errorLabel} node:`, error);
+      console.error(`Error creating ${config.errorLabel} node:`, error);
     } finally {
       setSubmitting(false);
     }
@@ -118,17 +118,17 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
     if (valid) {
       return (
         <>
-          <Badge variant="success">Valid</Badge>
+          <Badge variant="highlight" dot>Valid</Badge>
           {method === "chat" && (
-            <span className="text-sm text-text-muted">(via inference test)</span>
+            <span className="text-[12px] text-muted">(via inference test)</span>
           )}
         </>
       );
     }
     return (
       <div className="flex flex-col gap-1">
-        <Badge variant="error">Invalid</Badge>
-        {error && <span className="text-sm text-red-500">{error}</span>}
+        <Badge variant="danger" dot>Invalid</Badge>
+        {error && <span className="text-[12px] text-danger">{error}</span>}
       </div>
     );
   };

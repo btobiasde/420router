@@ -1,6 +1,12 @@
 "use client";
 
-/** Reusable status alert */
+const TONES = {
+  success: "border-highlight-border bg-highlight-soft text-highlight",
+  warning: "border-warning/30 bg-warning-soft text-warning",
+  info: "border-w-10 bg-w-5 text-foreground",
+  error: "border-danger/30 bg-danger-soft text-danger",
+};
+
 export default function StatusAlert({ status, className = "" }) {
   const renderMessage = (msg) => {
     const parts = msg.split(/(https?:\/\/[^\s]+)/g);
@@ -10,13 +16,10 @@ export default function StatusAlert({ status, className = "" }) {
         : part
     );
   };
+  const tone = TONES[status.type] || TONES.error;
 
   return (
-    <div className={`p-2 rounded text-sm ${className} ${status.type === "success" ? "bg-green-500/10 text-green-600 dark:text-green-400" :
-        status.type === "warning" ? "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400" :
-        status.type === "info" ? "bg-blue-500/10 text-blue-600 dark:text-blue-400" :
-          "bg-red-500/10 text-red-600 dark:text-red-400"
-      }`}>
+    <div role="alert" className={`border px-3 py-2 text-[12px] ${tone} ${className}`}>
       {renderMessage(status.message)}
     </div>
   );

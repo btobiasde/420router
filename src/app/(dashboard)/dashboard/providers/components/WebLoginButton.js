@@ -2,11 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Modal } from "@/shared/components";
-import { translate } from "@/i18n/runtime";
+import { Button, Input, Modal } from "@/shared/components/ui";
 
-// Client mirror of open-sse/services/webLoginConfig.js keys — the server list
-// stays authoritative (POST rejects anything not configured there).
 export const WEB_LOGIN_PROVIDERS = new Set([
   "grok-web",
   "chatgpt-web",
@@ -37,18 +34,14 @@ const STAGES = [
   { key: "saving", label: "Saving connection", icon: "save" },
 ];
 
-/**
- * "Login via browser" for web-cookie providers: opens a HEADED Chrome window
- * on a SHARED browser profile (one Google login serves every provider via
- * "Continue with Google"), polls the capture session and auto-creates the
- * connection. No cookie ever reaches this component — only status.
- */
 export default function WebLoginButton({ providerId, onConnected, size = "sm" }) {
   const [open, setOpen] = useState(false);
-  const [phase, setPhase] = useState("idle"); // idle | opening | waiting | success | error
+  const [phase, setPhase] = useState("idle");
   const [message, setMessage] = useState("");
   const [profiles, setProfiles] = useState(["default"]);
   const [profile, setProfile] = useState("default");
+  const [addingProfile, setAddingProfile] = useState(false);
+  const [newProfileName, setNewProfileName] = useState("");
   const timerRef = useRef(null);
   const closeTimerRef = useRef(null);
 
@@ -91,6 +84,8 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
     if (busy) return;
     stopPolling();
     setOpen(false);
+    setAddingProfile(false);
+    setNewProfileName("");
     if (phase === "error") {
       setPhase("idle");
       setMessage("");
@@ -106,10 +101,8 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
         if (data.status === "success") {
           stopPolling();
           setPhase("success");
-          setMessage(data.email ? `${translate("Signed in as")} ${data.email}` : "Connection saved");
+          setMessage(data.email ? `${"Signed in as"} ${data.email}` : "Connection saved");
           if (typeof onConnected === "function") onConnected();
-          // Let the "signed in" line register, then close itself — the user has
-          // no action left to take in this dialog.
           closeTimerRef.current = setTimeout(() => {
             setOpen(false);
             setMessage("");
@@ -117,12 +110,12 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
         } else if (data.status === "error" || data.status === "timeout" || data.status === "cancelled") {
           stopPolling();
           setPhase("error");
-          setMessage(data.error || translate("Login failed"));
+          setMessage(data.error || "Login failed");
         } else {
           setPhase((prev) => (prev === "opening" ? "waiting" : prev));
         }
       } catch {
-        // transient network hiccup — keep polling
+        return;
       }
     }, 2000);
   }, [providerId, onConnected, stopPolling]);
@@ -139,15 +132,15 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
       const data = await res.json();
       if (!res.ok) {
         setPhase("error");
-        setMessage(data.error || translate("Failed to start login"));
+        setMessage(data.error || "Failed to start login");
         return;
       }
       setPhase("waiting");
-      setMessage(translate("A browser window has opened — log in there, this page updates itself."));
+      setMessage("A browser window has opened - log in there, this page updates itself.");
       poll();
     } catch (error) {
       setPhase("error");
-      setMessage(error?.message || translate("Failed to start login"));
+      setMessage(error?.message || "Failed to start login");
     }
   }, [providerId, profile, poll]);
 
@@ -158,14 +151,15 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
     setMessage("");
   }, [providerId, stopPolling]);
 
-  const handleNewProfile = useCallback(() => {
-    const name = window.prompt(translate("New browser profile name (e.g. work, personal):"), "");
-    if (!name) return;
-    const cleaned = name.trim().replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40);
-    if (!cleaned) return;
-    setProfiles((prev) => (prev.includes(cleaned) ? prev : [...prev, cleaned]));
-    pickProfile(cleaned);
-  }, [pickProfile]);
+  const confirmNewProfile = useCallback(() => {
+    const cleaned = newProfileName.trim().replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40);
+    if (cleaned) {
+      setProfiles((prev) => (prev.includes(cleaned) ? prev : [...prev, cleaned]));
+      pickProfile(cleaned);
+    }
+    setAddingProfile(false);
+    setNewProfileName("");
+  }, [newProfileName, pickProfile]);
 
   const activeStage = phase === "opening" ? 0 : phase === "waiting" ? 1 : phase === "success" ? 2 : -1;
 
@@ -180,34 +174,53 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
           setMessage("");
           setOpen(true);
         }}
-        title={translate("Open a browser window, log in by hand — the cookie is captured automatically")}
+        title={"Open a browser window, log in by hand - the cookie is captured automatically"}
       >
-        {phase === "success" ? translate("Connected") : translate("Login via Browser")}
+        {phase === "success" ? "Connected" : "Login via Browser"}
       </Button>
 
-      <Modal isOpen={open} onClose={handleClose} title={translate("Login via Browser")} size="sm">
+      <Modal isOpen={open} onClose={handleClose} title={"Login via Browser"} size="sm">
         <div className="flex flex-col gap-4">
-          <p className="text-xs text-text-muted">
-            {translate(
-              "A Chrome window opens on a shared browser profile. Log in there — the session is captured automatically. One Google login in a profile makes every other provider a single “Continue with Google” click."
-            )}
+          <p className="text-[12px] text-muted">
+            {
+              "A Chrome window opens on a shared browser profile. Log in there - the session is captured automatically. One Google login in a profile makes every other provider a single \"Continue with Google\" click."
+            }
           </p>
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-medium uppercase tracking-wide text-text-muted">
-                {translate("Browser profile")}
+              <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">
+                {"Browser profile"}
               </span>
-              <button
+              <Button
                 type="button"
-                onClick={handleNewProfile}
+                size="xs"
+                variant="ghost"
+                icon="add"
+                onClick={() => { setAddingProfile(true); setNewProfileName(""); }}
                 disabled={busy}
-                className="flex items-center gap-1 text-xs text-primary hover:underline disabled:opacity-50"
               >
-                <span className="material-symbols-outlined text-[14px]">add</span>
-                {translate("New profile")}
-              </button>
+                {"New profile"}
+              </Button>
             </div>
+            {addingProfile && (
+              <div className="mb-2 flex items-end gap-2">
+                <Input
+                  className="flex-1"
+                  value={newProfileName}
+                  onChange={(e) => setNewProfileName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") confirmNewProfile();
+                    if (e.key === "Escape") { setAddingProfile(false); setNewProfileName(""); }
+                  }}
+                  placeholder="work, personal..."
+                  autoFocus
+                />
+                <Button size="md" variant="secondary" onClick={confirmNewProfile} disabled={!newProfileName.trim()}>
+                  Add
+                </Button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               {profiles.map((name) => {
                 const selected = name === profile;
@@ -217,14 +230,14 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
                     type="button"
                     disabled={busy}
                     onClick={() => pickProfile(name)}
-                    className={`flex items-center gap-2 rounded border border-accent/30 bg-sidebar p-2 text-left text-sm transition-colors focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 ${
-                      selected ? "border-primary ring-1 ring-primary" : "hover:border-accent/60"
+                    className={`flex items-center gap-2 border p-2 text-left text-[13px] transition-[background-color,border-color,color,opacity] duration-150 ease-terminal focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 disabled:opacity-50 ${
+                      selected ? "border-w-24 bg-w-10 text-foreground" : "border-w-10 bg-well text-w-90 hover:border-w-16"
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[18px] text-text-muted">{profileIcon(name)}</span>
+                    <span className="material-symbols-outlined text-[18px] text-icon">{profileIcon(name)}</span>
                     <span className="min-w-0 flex-1 truncate">{name}</span>
                     {selected && (
-                      <span className="material-symbols-outlined text-[16px] text-primary">check_circle</span>
+                      <span className="material-symbols-outlined text-[16px] text-highlight">check_circle</span>
                     )}
                   </button>
                 );
@@ -233,19 +246,19 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
           </div>
 
           {phase !== "idle" && (
-            <div className="rounded border border-accent/20 bg-sidebar/50 p-3">
+            <div className="border border-w-10 bg-well p-3">
               {phase === "success" ? (
-                <div className="flex items-center gap-2 text-sm font-medium text-green-400">
+                <div className="flex items-center gap-2 text-[13px] font-medium text-highlight">
                   <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                  ✓ {message || translate("Connection saved")}
+                  <span>{message || "Connection saved"}</span>
                 </div>
               ) : phase === "error" ? (
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2 text-sm font-medium text-yellow-400">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-warning">
                     <span className="material-symbols-outlined text-[18px]">error</span>
-                    {translate("Login failed")}
+                    <span>{"Login failed"}</span>
                   </div>
-                  {message && <p className="pl-6 text-xs text-red-500 break-words">{message}</p>}
+                  {message && <p className="break-words pl-6 text-[12px] text-danger">{message}</p>}
                 </div>
               ) : (
                 <ol className="flex flex-col gap-2">
@@ -255,18 +268,18 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
                     return (
                       <li
                         key={stage.key}
-                        className={`flex items-center gap-2 text-sm ${
-                          done ? "text-green-400" : active ? "text-primary" : "text-text-muted opacity-50"
+                        className={`flex items-center gap-2 text-[13px] ${
+                          done ? "text-highlight" : active ? "text-foreground" : "text-muted opacity-50"
                         }`}
                       >
                         <span className={`material-symbols-outlined text-[18px] ${active ? "animate-pulse" : ""}`}>
                           {done ? "check_circle" : stage.icon}
                         </span>
-                        {translate(stage.label)}
+                        {stage.label}
                       </li>
                     );
                   })}
-                  {message && <li className="pl-6 text-xs text-text-muted">{message}</li>}
+                  {message && <li className="pl-6 text-[12px] text-muted">{message}</li>}
                 </ol>
               )}
             </div>
@@ -274,16 +287,16 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
 
           <div className="flex gap-2">
             {phase === "success" ? (
-              <Button onClick={handleClose} fullWidth>{translate("Done")}</Button>
+              <Button onClick={handleClose} fullWidth>{"Done"}</Button>
             ) : busy ? (
-              <Button onClick={handleCancel} variant="ghost" fullWidth>{translate("Cancel")}</Button>
+              <Button onClick={handleCancel} variant="ghost" fullWidth>{"Cancel"}</Button>
             ) : (
               <>
                 <Button onClick={handleStart} fullWidth disabled={phase === "error" && !message}>
-                  {translate("Open Browser & Login")}
+                  {"Open Browser & Login"}
                 </Button>
                 <Button onClick={handleClose} variant="ghost" fullWidth disabled={busy}>
-                  {translate("Close")}
+                  {"Close"}
                 </Button>
               </>
             )}

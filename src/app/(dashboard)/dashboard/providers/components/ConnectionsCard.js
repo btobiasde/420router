@@ -3,10 +3,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getStatusVariant as getConnectionStatusVariant } from "@/shared/utils/connectionStatus";
 import PropTypes from "prop-types";
-import { Card, Badge, Button, Modal, Select, Toggle, EditConnectionModal, ConfirmModal } from "@/shared/components";
+import { Card, Badge, Button, Modal, Select, Input, Toggle, ConfirmModal, EmptyState, Skeleton } from "@/shared/components/ui";
+import EditConnectionModal from "@/shared/components/EditConnectionModal";
+import Dropdown from "@/shared/components/Dropdown";
+import RowMenu from "@/shared/components/RowMenu";
+import { readableError } from "@/shared/utils/errorText";
+import ScheduleBadge from "@/shared/components/ScheduleBadge";
+import lazyDialog from "@/shared/components/lazyDialog";
+import { useNotificationStore } from "@/store/notificationStore";
 import WebLoginButton from "./WebLoginButton";
 
-// ── CooldownTimer ──────────────────────────────────────────────
+const AccountScheduleModal = lazyDialog(() => import("@/shared/components/AccountScheduleModal"));
+
 function CooldownTimer({ until }) {
   const [remaining, setRemaining] = useState("");
 
@@ -25,13 +33,12 @@ function CooldownTimer({ until }) {
   }, [until]);
 
   if (!remaining) return null;
-  return <span className="text-xs text-orange-500 font-mono">⏱ {remaining}</span>;
+  return <span className="font-mono text-[11px] text-warning">Cooldown {remaining}</span>;
 }
 
 CooldownTimer.propTypes = { until: PropTypes.string.isRequired };
 
-// ── ConnectionRow ──────────────────────────────────────────────
-function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete }) {
+function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, onUsageHours }) {
   const [showProxyDropdown, setShowProxyDropdown] = useState(false);
   const [updatingProxy, setUpdatingProxy] = useState(false);
   const [isCooldown, setIsCooldown] = useState(false);
@@ -58,7 +65,7 @@ function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMov
   }
 
   const noProxyText = boundProxyPool?.noProxy || connection.providerSpecificData?.connectionNoProxy || "";
-  const proxyBadgeVariant = boundProxyPool?.isActive === true ? "success" : (boundProxyPoolId || hasLegacyProxy) ? "error" : "default";
+  const proxyBadgeVariant = boundProxyPool?.isActive === true ? "highlight" : (boundProxyPoolId || hasLegacyProxy) ? "danger" : "default";
 
   const modelLockUntil = Object.entries(connection)
     .filter(([k]) => k.startsWith("modelLock_"))
@@ -87,7 +94,6 @@ function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMov
   }, [showProxyDropdown]);
 
   const effectiveStatus = connection.testStatus === "unavailable" && !isCooldown ? "active" : connection.testStatus;
-
   const getStatusVariant = () => getConnectionStatusVariant(connection.isActive, effectiveStatus);
 
   const displayName = isOAuth
@@ -101,73 +107,123 @@ function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMov
   };
 
   return (
-    <div className={`group flex flex-col gap-3 p-2 rounded-lg sm:flex-row sm:items-center sm:justify-between hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${connection.isActive === false ? "opacity-60" : ""}`}>
-      <div className="flex w-full min-w-0 flex-1 items-start gap-3 sm:items-center">
-        <div className="flex flex-col">
-          <button onClick={onMoveUp} disabled={isFirst} className={`p-0.5 rounded ${isFirst ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}>
-            <span className="material-symbols-outlined text-sm">keyboard_arrow_up</span>
-          </button>
-          <button onClick={onMoveDown} disabled={isLast} className={`p-0.5 rounded ${isLast ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}>
-            <span className="material-symbols-outlined text-sm">keyboard_arrow_down</span>
-          </button>
-        </div>
-        <span className="material-symbols-outlined text-base text-text-muted">{isOAuth ? "lock" : "key"}</span>
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium truncate">{displayName}</p>
-          <div className="flex flex-wrap items-center gap-2 mt-1">
-            <Badge variant={getStatusVariant()} size="sm" dot>
-              {connection.isActive === false ? "disabled" : (effectiveStatus || "Unknown")}
-            </Badge>
-            {hasAnyProxy && <Badge variant={proxyBadgeVariant} size="sm">Proxy</Badge>}
-            {isCooldown && connection.isActive !== false && <CooldownTimer until={modelLockUntil} />}
-            {connection.lastError && connection.isActive !== false && (
-              <span className="text-xs text-red-500 truncate max-w-[300px]" title={connection.lastError}>{connection.lastError}</span>
-            )}
-            <span className="text-xs text-text-muted">#{connection.priority}</span>
+    <tr className={connection.isActive === false ? "opacity-60" : undefined}>
+      <td className="w-16">
+        <div className="flex items-center gap-1.5">
+          <div className="flex flex-col">
+            <button
+              type="button"
+              onClick={onMoveUp}
+              disabled={isFirst}
+              className="p-0 text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+              aria-label={`Move ${displayName} up`}
+            >
+              <span className="material-symbols-outlined text-[14px]">keyboard_arrow_up</span>
+            </button>
+            <button
+              type="button"
+              onClick={onMoveDown}
+              disabled={isLast}
+              className="p-0 text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+              aria-label={`Move ${displayName} down`}
+            >
+              <span className="material-symbols-outlined text-[14px]">keyboard_arrow_down</span>
+            </button>
           </div>
-          {hasAnyProxy && (
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-text-muted truncate max-w-[420px]" title={proxyDisplayText}>{proxyDisplayText}</span>
-              {maskedProxyUrl && <code className="text-[10px] font-mono bg-black/5 dark:bg-white/5 px-1 py-0.5 rounded text-text-muted">{maskedProxyUrl}</code>}
-              {noProxyText && <span className="text-[11px] text-text-muted truncate max-w-[320px]" title={noProxyText}>no_proxy: {noProxyText}</span>}
-            </div>
-          )}
+          <span className="font-mono text-[11px] text-muted">#{connection.priority}</span>
         </div>
-      </div>
-      <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
-        <div className="flex flex-wrap gap-1">
+      </td>
+      <td>
+        <div className="flex min-w-0 items-start gap-2">
+          <span className="material-symbols-outlined shrink-0 text-[16px] text-icon">{isOAuth ? "lock" : "key"}</span>
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-medium text-foreground">{displayName}</p>
+            {connection.lastError && connection.isActive !== false && (
+              <p className="mt-0.5 max-w-[360px] truncate text-[12px] text-danger" title={connection.lastError}>
+                {readableError(connection.lastError)}
+              </p>
+            )}
+          </div>
+        </div>
+      </td>
+      <td>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={getStatusVariant()} size="sm" dot>
+            {connection.isActive === false ? "disabled" : (effectiveStatus || "Unknown")}
+          </Badge>
+          {isCooldown && connection.isActive !== false && <CooldownTimer until={modelLockUntil} />}
+          {connection.isActive !== false && <ScheduleBadge state={connection.scheduleState} />}
+        </div>
+      </td>
+      <td>
+        {hasAnyProxy ? (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex items-center gap-1.5">
+              <Badge variant={proxyBadgeVariant} size="sm">Proxy</Badge>
+              <span className="max-w-[240px] truncate text-[11px] text-muted" title={proxyDisplayText}>{proxyDisplayText}</span>
+            </div>
+            {maskedProxyUrl && (
+              <code className="w-fit max-w-[260px] truncate border border-w-10 bg-well px-1 font-mono text-[11px] text-w-70">{maskedProxyUrl}</code>
+            )}
+            {noProxyText && (
+              <span className="max-w-[320px] truncate text-[11px] text-muted" title={noProxyText}>no_proxy: {noProxyText}</span>
+            )}
+          </div>
+        ) : (
+          <span className="text-[12px] text-faint">-</span>
+        )}
+      </td>
+      <td>
+        <div className="flex items-center justify-end gap-1">
           {(proxyPools || []).length > 0 && (
             <div className="relative" ref={proxyDropdownRef}>
-              <button
+              <Button
+                size="xs"
+                variant="ghost"
+                icon="lan"
+                loading={updatingProxy}
                 onClick={() => setShowProxyDropdown((v) => !v)}
-                className={`flex flex-col items-center px-2 py-1 rounded hover:bg-black/5 dark:hover:bg-white/5 transition-colors ${hasAnyProxy ? "text-primary" : "text-text-muted hover:text-primary"}`}
                 disabled={updatingProxy}
-              >
-                <span className="material-symbols-outlined text-[18px]">{updatingProxy ? "progress_activity" : "lan"}</span>
-                <span className="text-[10px] leading-tight">Proxy</span>
-              </button>
-              {showProxyDropdown && (
-                <div className="absolute right-0 top-full mt-1 z-50 bg-bg border border-border rounded-lg shadow-lg py-1 min-w-[160px]">
-                  <button onClick={() => handleSelectProxy("__none__")} className={`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${!boundProxyPoolId ? "text-primary font-medium" : "text-text-main"}`}>None</button>
-                  {(proxyPools || []).map((pool) => (
-                    <button key={pool.id} onClick={() => handleSelectProxy(pool.id)} className={`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${boundProxyPoolId === pool.id ? "text-primary font-medium" : "text-text-main"}`}>{pool.name}</button>
-                  ))}
-                </div>
-              )}
+                title="Proxy pool"
+                aria-label="Proxy pool"
+              />
+              <Dropdown open={showProxyDropdown}>
+                <Dropdown.Item
+                  active={!boundProxyPoolId}
+                  onClick={() => handleSelectProxy("__none__")}
+                >
+                  None
+                </Dropdown.Item>
+                {(proxyPools || []).map((pool) => (
+                  <Dropdown.Item
+                    key={pool.id}
+                    active={boundProxyPoolId === pool.id}
+                    onClick={() => handleSelectProxy(pool.id)}
+                  >
+                    {pool.name}
+                  </Dropdown.Item>
+                ))}
+              </Dropdown>
             </div>
           )}
-          <button onClick={onEdit} className="flex flex-col items-center px-2 py-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary">
-            <span className="material-symbols-outlined text-[18px]">edit</span>
-            <span className="text-[10px] leading-tight">Edit</span>
-          </button>
-          <button onClick={onDelete} className="flex flex-col items-center px-2 py-1 rounded hover:bg-red-500/10 text-red-500">
-            <span className="material-symbols-outlined text-[18px]">delete</span>
-            <span className="text-[10px] leading-tight">Delete</span>
-          </button>
+          <RowMenu
+            label={`More actions for ${displayName}`}
+            items={[
+              { label: "Usage hours", icon: "schedule", onClick: onUsageHours, active: connection.usageSchedule?.enabled === true },
+              { label: "Edit", icon: "edit", onClick: onEdit },
+              { label: "Delete", icon: "delete", onClick: onDelete, danger: true },
+            ]}
+          />
+          <Toggle
+            size="sm"
+            checked={connection.isActive ?? true}
+            onChange={onToggleActive}
+            title={(connection.isActive ?? true) ? "Disable" : "Enable"}
+            className="ml-1"
+          />
         </div>
-        <Toggle size="sm" checked={connection.isActive ?? true} onChange={onToggleActive} title={(connection.isActive ?? true) ? "Disable" : "Enable"} />
-      </div>
-    </div>
+      </td>
+    </tr>
   );
 }
 
@@ -192,9 +248,9 @@ ConnectionRow.propTypes = {
   onUpdateProxy: PropTypes.func,
   onEdit: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
+  onUsageHours: PropTypes.func.isRequired,
 };
 
-// ── AddApiKeyModal ─────────────────────────────────────────────
 function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, onClose }) {
   const NONE = "__none__";
   const [formData, setFormData] = useState({ name: "", apiKey: "", priority: 1, proxyPoolId: NONE });
@@ -246,40 +302,55 @@ function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, on
   if (!provider) return null;
 
   return (
-    <Modal isOpen={isOpen} title={`Add ${providerName || provider} API Key`} onClose={onClose}>
+    <Modal
+      isOpen={isOpen}
+      title={`Add ${providerName || provider} API Key`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose} variant="ghost" disabled={saving}>Cancel</Button>
+          <Button onClick={handleSubmit} disabled={!formData.name || !formData.apiKey || saving} loading={saving}>
+            {saving ? "Saving..." : "Save"}
+          </Button>
+        </>
+      }
+    >
       <div className="flex flex-col gap-4">
-        <div>
-          <label className="text-xs text-text-muted mb-1 block">Name</label>
-          <input className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} placeholder="Production Key" />
-        </div>
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <label className="text-xs text-text-muted mb-1 block">API Key</label>
-            <input type="password" className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary" value={formData.apiKey} onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })} />
-          </div>
-          <div className="pt-6">
-            <Button onClick={handleValidate} disabled={!formData.apiKey || validating || saving} variant="secondary">
-              {validating ? "Checking..." : "Check"}
-            </Button>
-          </div>
+        <Input
+          label="Name"
+          value={formData.name}
+          onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+          placeholder="Production Key"
+        />
+        <div className="flex items-end gap-2">
+          <Input
+            label="API Key"
+            type="password"
+            className="flex-1"
+            value={formData.apiKey}
+            onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
+          />
+          <Button onClick={handleValidate} disabled={!formData.apiKey || validating || saving} variant="secondary" loading={validating}>
+            {validating ? "Checking..." : "Check"}
+          </Button>
         </div>
         {validationResult && (
-          <Badge variant={validationResult === "success" ? "success" : "error"}>
+          <Badge variant={validationResult === "success" ? "highlight" : "danger"} dot>
             {validationResult === "success" ? "Valid" : "Invalid"}
           </Badge>
         )}
-        <div>
-          <label className="text-xs text-text-muted mb-1 block">Priority</label>
-          <input type="number" className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary" value={formData.priority} onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value) || 1 })} />
-        </div>
-        <Select label="Proxy Pool" value={formData.proxyPoolId} onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
-          options={[{ value: NONE, label: "None" }, ...(proxyPools || []).map((p) => ({ value: p.id, label: p.name }))]} />
-        <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={!formData.name || !formData.apiKey || saving}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
-        </div>
+        <Input
+          label="Priority"
+          type="number"
+          value={formData.priority}
+          onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value) || 1 })}
+        />
+        <Select
+          label="Proxy Pool"
+          value={formData.proxyPoolId}
+          onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
+          options={[{ value: NONE, label: "None" }, ...(proxyPools || []).map((p) => ({ value: p.id, label: p.name }))]}
+        />
       </div>
     </Modal>
   );
@@ -294,8 +365,6 @@ AddApiKeyModal.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
-// ── ConnectionsCard ────────────────────────────────────────────
-// Self-contained card: fetches, displays and manages all connections for a provider.
 export default function ConnectionsCard({ providerId, isOAuth, loginProviderId = null }) {
   const [connections, setConnections] = useState([]);
   const [proxyPools, setProxyPools] = useState([]);
@@ -303,9 +372,11 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
+  const [scheduleHoursConnection, setScheduleHoursConnection] = useState(null);
   const [providerStrategy, setProviderStrategy] = useState(null);
   const [providerStickyLimit, setProviderStickyLimit] = useState("1");
   const [confirmState, setConfirmState] = useState(null);
+  const notify = useNotificationStore();
 
   const fetch_ = useCallback(async () => {
     try {
@@ -322,7 +393,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
       const override = (settingsData.providerStrategies || {})[providerId] || {};
       setProviderStrategy(override.fallbackStrategy || null);
       setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1");
-    } catch (e) { console.log("ConnectionsCard fetch error:", e); }
+    } catch (e) { console.error("ConnectionsCard fetch error:", e); }
     finally { setLoading(false); }
   }, [providerId]);
 
@@ -340,7 +411,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
       if (Object.keys(override).length === 0) delete updated[providerId];
       else updated[providerId] = override;
       await fetch("/api/settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerStrategies: updated }) });
-    } catch (e) { console.log("saveStrategy error:", e); }
+    } catch (e) { console.error("saveStrategy error:", e); notify.error("Failed to save round-robin strategy"); }
   };
 
   const handleSwapPriority = async (i1, i2) => {
@@ -364,7 +435,8 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
         try {
           const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
           if (res.ok) setConnections((prev) => prev.filter((c) => c.id !== id));
-        } catch (e) { console.log("delete error:", e); }
+          else notify.error("Failed to delete connection");
+        } catch (e) { console.error("delete error:", e); notify.error("Failed to delete connection"); }
       }
     });
   };
@@ -373,40 +445,60 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
     try {
       const res = await fetch(`/api/providers/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive }) });
       if (res.ok) setConnections((prev) => prev.map((c) => c.id === id ? { ...c, isActive } : c));
-    } catch (e) { console.log("toggle error:", e); }
+      else notify.error("Failed to update connection");
+    } catch (e) { console.error("toggle error:", e); notify.error("Failed to update connection"); }
   };
 
   const handleUpdateProxy = async (connId, proxyPoolId) => {
     try {
       const res = await fetch(`/api/providers/${connId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxyPoolId: proxyPoolId || null }) });
       if (res.ok) setConnections((prev) => prev.map((c) => c.id === connId ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: proxyPoolId || null } } : c));
-    } catch (e) { console.log("proxy error:", e); }
+      else notify.error("Failed to update proxy");
+    } catch (e) { console.error("proxy error:", e); notify.error("Failed to update proxy"); }
   };
 
   const handleSaveApiKey = async (formData) => {
     try {
       const res = await fetch("/api/providers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: providerId, ...formData }) });
       if (res.ok) { await fetch_(); setShowAddModal(false); }
-    } catch (e) { console.log("save apikey error:", e); }
+      else notify.error("Failed to save connection");
+    } catch (e) { console.error("save apikey error:", e); notify.error("Failed to save connection"); }
   };
 
   const handleUpdateConnection = async (formData) => {
     try {
       const res = await fetch(`/api/providers/${selectedConnection.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(formData) });
       if (res.ok) { await fetch_(); setShowEditModal(false); }
-    } catch (e) { console.log("update connection error:", e); }
+      else notify.error("Failed to update connection");
+    } catch (e) { console.error("update connection error:", e); notify.error("Failed to update connection"); }
   };
 
-  if (loading) return <Card><div className="h-20 animate-pulse bg-black/5 rounded-lg" /></Card>;
+  if (loading) {
+    return (
+      <Card title="CONNECTIONS" padding="none">
+        <div className="flex flex-col">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="flex h-12 items-center gap-3 border-b border-w-5 px-4 last:border-b-0">
+              <Skeleton className="h-3.5 w-40" />
+              <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="ml-auto h-3.5 w-24" />
+            </div>
+          ))}
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <>
-      <Card>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
-          <h2 className="text-lg font-semibold">Connections</h2>
+      <Card
+        title="CONNECTIONS"
+        padding="none"
+        action={
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-text-muted font-medium">Round Robin</span>
+            <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Round Robin</span>
             <Toggle
+              size="sm"
               checked={providerStrategy === "round-robin"}
               onChange={(enabled) => {
                 const strategy = enabled ? "round-robin" : null;
@@ -416,50 +508,71 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
               }}
             />
             {providerStrategy === "round-robin" && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-text-muted">Sticky:</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-muted">Sticky:</span>
                 <input
-                  type="number" min={1} value={providerStickyLimit}
+                  type="number"
+                  min={1}
+                  value={providerStickyLimit}
                   onChange={(e) => { setProviderStickyLimit(e.target.value); saveStrategy("round-robin", e.target.value); }}
-                  className="w-16 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
+                  className="h-7 w-16 border border-w-10 bg-well px-2 font-mono text-[12px] text-foreground hover:border-w-16 focus:border-w-40 focus:outline-none"
                 />
               </div>
             )}
           </div>
-        </div>
-
+        }
+      >
         {connections.length === 0 ? (
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-text-muted">No connections yet</p>
-            <div className="flex flex-wrap gap-2">
-              {loginProviderId && (
-                <WebLoginButton providerId={loginProviderId} onConnected={fetch_} />
-              )}
-              <Button size="sm" icon="add" onClick={() => setShowAddModal(true)}>Add Connection</Button>
-            </div>
+          <div className="p-4">
+            <EmptyState
+              icon={isOAuth ? "lock" : "key"}
+              title="No connections"
+              description="Add a connection to start routing requests through this provider."
+            >
+              <div className="flex flex-wrap justify-center gap-2">
+                {loginProviderId && (
+                  <WebLoginButton providerId={loginProviderId} onConnected={fetch_} />
+                )}
+                <Button size="sm" icon="add" onClick={() => setShowAddModal(true)}>Add Connection</Button>
+              </div>
+            </EmptyState>
           </div>
         ) : (
           <>
-            <div className="flex flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
-              {connections.map((conn, idx) => (
-                <ConnectionRow
-                  key={conn.id}
-                  connection={conn}
-                  proxyPools={proxyPools}
-                  isOAuth={isOAuth}
-                  isFirst={idx === 0}
-                  isLast={idx === connections.length - 1}
-                  onMoveUp={() => handleSwapPriority(idx, idx - 1)}
-                  onMoveDown={() => handleSwapPriority(idx, idx + 1)}
-                  onToggleActive={(isActive) => handleToggleActive(conn.id, isActive)}
-                  onUpdateProxy={(poolId) => handleUpdateProxy(conn.id, poolId)}
-                  onEdit={() => { setSelectedConnection(conn); setShowEditModal(true); }}
-                  onDelete={() => handleDelete(conn.id)}
-                />
-              ))}
+            <div className="max-h-[500px] overflow-auto">
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th>Priority</th>
+                    <th>Connection</th>
+                    <th>Status</th>
+                    <th>Proxy</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {connections.map((conn, idx) => (
+                    <ConnectionRow
+                      key={conn.id}
+                      connection={conn}
+                      proxyPools={proxyPools}
+                      isOAuth={isOAuth}
+                      isFirst={idx === 0}
+                      isLast={idx === connections.length - 1}
+                      onMoveUp={() => handleSwapPriority(idx, idx - 1)}
+                      onMoveDown={() => handleSwapPriority(idx, idx + 1)}
+                      onToggleActive={(isActive) => handleToggleActive(conn.id, isActive)}
+                      onUpdateProxy={(poolId) => handleUpdateProxy(conn.id, poolId)}
+                      onEdit={() => { setSelectedConnection(conn); setShowEditModal(true); }}
+                      onDelete={() => handleDelete(conn.id)}
+                      onUsageHours={() => setScheduleHoursConnection(conn)}
+                    />
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div className="mt-4 flex justify-stretch gap-2 sm:justify-start">
-              <Button size="sm" icon="add" onClick={() => setShowAddModal(true)}>Add</Button>
+            <div className="flex flex-wrap gap-2 border-t border-w-8 p-3">
+              <Button size="sm" icon="add" onClick={() => setShowAddModal(true)}>Add Connection</Button>
               {loginProviderId && (
                 <WebLoginButton providerId={loginProviderId} onConnected={fetch_} />
               )}
@@ -483,7 +596,18 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
         onClose={() => setShowEditModal(false)}
       />
 
-      {/* Confirm Modal */}
+      {scheduleHoursConnection && (
+        <AccountScheduleModal
+          key={scheduleHoursConnection.id}
+          isOpen
+          onClose={() => setScheduleHoursConnection(null)}
+          connection={scheduleHoursConnection}
+          onSaved={(saved) => setConnections((prev) => prev.map((c) => (
+            c.id === saved.id ? { ...c, usageSchedule: saved.usageSchedule, scheduleState: saved.scheduleState } : c
+          )))}
+        />
+      )}
+
       <ConfirmModal
         isOpen={!!confirmState}
         onClose={() => setConfirmState(null)}

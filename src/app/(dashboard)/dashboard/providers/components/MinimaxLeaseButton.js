@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 import PropTypes from "prop-types";
-import { Button } from "@/shared/components";
-import { translate } from "@/i18n/runtime";
+import { Button } from "@/shared/components/ui";
 
 // "Use Desktop App" for MiniMax Code: creates a lease connection that borrows
 // the signed-in MiniMax Code desktop app's credentials over its local
-// named-pipe broker. No browser login, no stored refresh token — the desktop
+// named-pipe broker. No browser login, no stored refresh token - the desktop
 // app keeps owning token refresh, so the official CLI and 9router can share
 // the same subscription without their single-use refresh tokens fighting.
 export default function MinimaxLeaseButton({ providerId, onConnected, size = "sm" }) {
@@ -44,11 +43,11 @@ export default function MinimaxLeaseButton({ providerId, onConnected, size = "sm
         variant="secondary"
         disabled={busy}
         onClick={handleConnect}
-        title={translate("Borrow the signed-in MiniMax Code desktop app's login — no second sign-in, refresh stays with the desktop app")}
+        title={"Borrow the signed-in MiniMax Code desktop app's login - no second sign-in, refresh stays with the desktop app"}
       >
-        {busy ? translate("Connecting...") : translate("Use Desktop App")}
+        {busy ? "Connecting..." : "Use Desktop App"}
       </Button>
-      {error && <p className="w-full text-xs text-red-500 break-words">{error}</p>}
+      {error && <p className="w-full text-[12px] text-danger break-words">{error}</p>}
     </>
   );
 }

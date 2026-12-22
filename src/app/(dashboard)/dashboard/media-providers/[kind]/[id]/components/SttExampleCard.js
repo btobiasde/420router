@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card } from "@/shared/components";
+import { Card, Button, Select } from "@/shared/components/ui";
 import { getProviderAlias } from "@/shared/constants/providers";
 import { getModelKind } from "@/shared/constants/models";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
-import { Row } from "./exampleShared";
+import { Row, FIELD_INPUT, FIELD_INPUT_MONO, CODE_BLOCK, SECTION_LABEL } from "./exampleShared";
 
 export function SttExampleCard({ providerId }) {
   const providerAlias = getProviderAlias(providerId);
@@ -123,21 +123,17 @@ export function SttExampleCard({ providerId }) {
   const resultStr = typeof result === "string" ? result : (result ? JSON.stringify(result, null, 2) : `{\n  "text": "Hello world..."\n}`);
 
   return (
-    <Card>
-      <h2 className="text-lg font-semibold mb-4">Example</h2>
-      <div className="flex flex-col gap-2.5">
+    <Card title="EXAMPLE">
+      <div className="flex flex-col gap-3">
         {/* Model */}
         {sttModels.length > 0 ? (
           <Row label="Model">
-            <select
+            <Select
+              aria-label="Model"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-            >
-              {sttModels.map((m) => (
-                <option key={m.id} value={m.id}>{m.name || m.id}</option>
-              ))}
-            </select>
+              options={sttModels.map((m) => ({ value: m.id, label: m.name || m.id }))}
+            />
           </Row>
         ) : (
           <Row label="Model">
@@ -145,7 +141,7 @@ export function SttExampleCard({ providerId }) {
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               placeholder="Enter model id"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={FIELD_INPUT_MONO}
             />
           </Row>
         )}
@@ -153,28 +149,28 @@ export function SttExampleCard({ providerId }) {
         {/* Endpoint */}
         <Row label="Endpoint">
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-            <span className="w-full min-w-0 flex-1 px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate">
+            <span className="flex h-8 w-full min-w-0 flex-1 items-center truncate border border-w-10 bg-well px-2.5 font-mono text-[12px] text-w-90">
               {endpoint}/v1/audio/transcriptions
             </span>
             {tunnelEndpoint && (
-              <button
+              <Button
+                size="md"
+                variant={useTunnel ? "primary" : "secondary"}
+                icon="wifi_tethering"
                 onClick={() => setUseTunnel((v) => !v)}
                 title={useTunnel ? "Using tunnel" : "Using local"}
-                className={`flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg border shrink-0 transition-colors ${
-                  useTunnel ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-text-muted hover:text-primary"
-                }`}
+                className="shrink-0"
               >
-                <span className="material-symbols-outlined text-[14px]">wifi_tethering</span>
                 Tunnel
-              </button>
+              </Button>
             )}
           </div>
         </Row>
 
         {/* API Key */}
         <Row label="API Key">
-          <span className="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block">
-            {apiKey ? `${apiKey.slice(0, 8)}${"\u2022".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}` : <span className="text-text-muted italic">No key configured</span>}
+          <span className="flex h-8 w-full items-center truncate border border-w-10 bg-well px-2.5 font-mono text-[12px] text-w-90">
+            {apiKey ? `${apiKey.slice(0, 8)}${"\u2022".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}` : <span className="text-muted">No key configured</span>}
           </span>
         </Row>
 
@@ -185,10 +181,10 @@ export function SttExampleCard({ providerId }) {
               type="file"
               accept="audio/*,video/mp4,.m4a,.mp3,.wav,.ogg,.flac,.webm,.opus"
               onChange={(e) => setAudioFile(e.target.files?.[0] || null)}
-              className="w-full text-xs text-text-muted file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border file:border-border file:bg-background file:text-text-main hover:file:bg-sidebar file:cursor-pointer"
+              className="w-full text-[12px] text-muted file:mr-2 file:h-7 file:px-2.5 file:border file:border-w-10 file:bg-surface-2 file:text-[12px] file:text-w-90 file:cursor-pointer hover:file:bg-w-10"
             />
             {audioFile && (
-              <span className="text-xs text-text-muted font-mono">
+              <span className="font-mono text-[11px] text-muted">
                 {audioFile.name} · {(audioFile.size / 1024).toFixed(1)} KB
               </span>
             )}
@@ -202,7 +198,7 @@ export function SttExampleCard({ providerId }) {
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
               placeholder="e.g. en, vi, ja (auto-detect if empty)"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={FIELD_INPUT_MONO}
             />
           </Row>
         )}
@@ -214,7 +210,7 @@ export function SttExampleCard({ providerId }) {
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="optional context to improve accuracy"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={FIELD_INPUT}
             />
           </Row>
         )}
@@ -230,7 +226,7 @@ export function SttExampleCard({ providerId }) {
               value={temperature}
               onChange={(e) => setTemperature(e.target.value)}
               placeholder="0 - 1 (default 0)"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={FIELD_INPUT}
             />
           </Row>
         )}
@@ -238,40 +234,40 @@ export function SttExampleCard({ providerId }) {
         {/* Response format (if model supports) */}
         {allowedParams.includes("response_format") && (
           <Row label="Response Format">
-            <select
+            <Select
+              aria-label="Response format"
               value={responseFormat}
               onChange={(e) => setResponseFormat(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-            >
-              {responseFormats.map((format) => <option key={format} value={format}>{format}</option>)}
-            </select>
+              options={responseFormats.map((format) => ({ value: format, label: format }))}
+            />
           </Row>
         )}
 
         {/* Scribe-style extras — shown only when the model declares the param */}
         {allowedParams.includes("timestamps_granularity") && (
           <Row label="Timestamps">
-            <select
+            <Select
+              aria-label="Timestamps granularity"
               value={granularity}
               onChange={(e) => setGranularity(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-            >
-              <option value="">provider default</option>
-              <option value="word">word</option>
-              <option value="character">character</option>
-              <option value="none">none</option>
-            </select>
+              placeholder="provider default"
+              options={[
+                { value: "word", label: "word" },
+                { value: "character", label: "character" },
+                { value: "none", label: "none" },
+              ]}
+            />
           </Row>
         )}
 
         {allowedParams.includes("tag_audio_events") && (
           <Row label="Tag audio events">
-            <label className="flex items-center gap-2 text-sm text-text-muted">
+            <label className="flex items-center gap-2 text-[13px] text-w-90">
               <input
                 type="checkbox"
                 checked={tagAudioEvents}
                 onChange={(e) => setTagAudioEvents(e.target.checked)}
-                className="accent-primary"
+                className="size-3.5 accent-foreground"
               />
               Label non-speech sounds as [laughter], [applause], ...
             </label>
@@ -280,12 +276,12 @@ export function SttExampleCard({ providerId }) {
 
         {allowedParams.includes("diarize") && (
           <Row label="Speaker labels">
-            <label className="flex items-center gap-2 text-sm text-text-muted">
+            <label className="flex items-center gap-2 text-[13px] text-w-90">
               <input
                 type="checkbox"
                 checked={diarize}
                 onChange={(e) => setDiarize(e.target.checked)}
-                className="accent-primary"
+                className="size-3.5 accent-foreground"
               />
               Detect speakers automatically (overrides speaker count)
             </label>
@@ -303,57 +299,64 @@ export function SttExampleCard({ providerId }) {
               onChange={(e) => setNumSpeakers(e.target.value)}
               disabled={diarize}
               placeholder="auto-detect"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary disabled:opacity-50"
+              className={`${FIELD_INPUT} disabled:opacity-50`}
             />
           </Row>
         )}
 
         {/* Curl + Run */}
         <div className="mt-1">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">
-            <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">Request</span>
+          <div className="mb-1.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span className={SECTION_LABEL}>// REQUEST</span>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-              <button
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={copiedCurl ? "check" : "content_copy"}
                 onClick={() => copyCurl(curlSnippet)}
-                className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors"
+                className="w-full sm:w-auto"
               >
-                <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
-              </button>
-              <button
+              </Button>
+              <Button
+                size="sm"
+                icon="play_arrow"
+                loading={running}
                 onClick={handleRun}
                 disabled={running || !audioFile || !modelFull}
-                className="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-primary text-white text-xs font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full sm:w-auto"
               >
-                <span className="material-symbols-outlined text-[14px]" style={running ? { animation: "spin 1s linear infinite" } : undefined}>
-                  play_arrow
-                </span>
                 {running ? "Transcribing..." : "Run"}
-              </button>
+              </Button>
             </div>
           </div>
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className={CODE_BLOCK}>{curlSnippet}</pre>
         </div>
 
-        {error && <p className="text-xs text-red-500 break-words">{error}</p>}
+        {error && (
+          <div className="border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger break-words">{error}</div>
+        )}
 
         {/* Response */}
         <div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">
-            <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">
-              Response {result && latency && <span className="font-normal normal-case">&#9889; {latency}ms</span>}
+          <div className="mb-1.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span className={`${SECTION_LABEL} flex items-center gap-2`}>
+              // RESPONSE
+              {result && latency && <span className="font-mono text-[11px] normal-case text-muted">{latency} ms</span>}
             </span>
             {result && (
-              <button
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={copiedRes ? "check" : "content_copy"}
                 onClick={() => copyRes(resultStr)}
-                className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors"
+                className="w-full sm:w-auto"
               >
-                <span className="material-symbols-outlined text-[14px]">{copiedRes ? "check" : "content_copy"}</span>
                 {copiedRes ? "Copied" : "Copy"}
-              </button>
+              </Button>
             )}
           </div>
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">
+          <pre className={`${CODE_BLOCK} opacity-70`}>
             {resultStr}
           </pre>
         </div>

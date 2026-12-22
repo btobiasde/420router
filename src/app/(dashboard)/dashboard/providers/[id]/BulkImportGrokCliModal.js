@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { Modal, Button } from "@/shared/components";
-import { translate } from "@/i18n/runtime";
+import { Modal, Button, Badge } from "@/shared/components/ui";
 
 const PLACEHOLDER = `[
   {
@@ -79,7 +78,7 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
     );
 
     if (jsonFiles.length === 0) {
-      setParseError(translate("Please select valid .json files"));
+      setParseError("Please select valid .json files");
       return;
     }
 
@@ -96,7 +95,7 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
       }
 
       if (allAccounts.length === 0) {
-        setParseError(translate("No accounts found in selected files"));
+        setParseError("No accounts found in selected files");
         return;
       }
 
@@ -106,7 +105,7 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
         accountsCount: allAccounts.length,
       });
     } catch (err) {
-      setParseError(`${translate("Error reading files")}: ${err.message}`);
+      setParseError(`${"Error reading files"}: ${err.message}`);
     }
   };
 
@@ -141,12 +140,12 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
     try {
       accounts = parseAccountsInput(jsonText);
     } catch (err) {
-      setParseError(`${translate("Invalid JSON")}: ${err.message}`);
+      setParseError(`${"Invalid JSON"}: ${err.message}`);
       return;
     }
 
     if (!accounts || accounts.length === 0) {
-      setParseError(translate("No accounts found in input"));
+      setParseError("No accounts found in input");
       return;
     }
 
@@ -169,7 +168,7 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
         onSuccess();
       }
     } catch (err) {
-      setParseError(err.message || translate("Request failed"));
+      setParseError(err.message || "Request failed");
     } finally {
       setSubmitting(false);
     }
@@ -178,11 +177,11 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
   const failedItems = result?.results?.filter((r) => !r.ok) || [];
 
   return (
-    <Modal isOpen={isOpen} title={translate("Bulk Add Grok CLI Accounts")} onClose={handleClose}>
+    <Modal isOpen={isOpen} title={"Bulk Add Grok CLI Accounts"} onClose={handleClose}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-text-muted">
-            {translate("Upload multiple .json files or paste JSON array / object.")}
+          <p className="text-[12px] text-muted">
+            {"Upload multiple .json files or paste JSON array / object."}
           </p>
           <input
             ref={fileInputRef}
@@ -200,7 +199,7 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
             onClick={() => fileInputRef.current?.click()}
             disabled={submitting}
           >
-            {translate("Upload JSON Files")}
+            {"Upload JSON Files"}
           </Button>
         </div>
 
@@ -208,14 +207,14 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`relative rounded border transition-colors ${
+          className={`relative border transition-[background-color,border-color,color,opacity] duration-150 ease-terminal ${
             isDragging
-              ? "border-primary bg-primary/10 ring-2 ring-primary/30"
-              : "border-accent/30 bg-sidebar"
+              ? "border-w-24 bg-w-10"
+              : "border-w-10 bg-well"
           }`}
         >
           <textarea
-            className="w-full rounded bg-transparent p-2.5 text-sm font-mono resize-y min-h-[240px] focus:outline-none focus:ring-1 focus:ring-primary"
+            className="min-h-[240px] w-full resize-y bg-transparent p-2.5 font-mono text-[12px] text-foreground placeholder:text-faint focus:outline-none"
             placeholder={PLACEHOLDER}
             value={jsonText}
             onChange={(e) => {
@@ -226,38 +225,38 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
           />
 
           {isDragging && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-sidebar/90 rounded pointer-events-none backdrop-blur-xs">
-              <span className="material-symbols-outlined text-3xl text-primary mb-1">upload_file</span>
-              <span className="text-sm font-medium text-primary">
-                {translate("Drop .json files here")}
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-surface/90">
+              <span className="material-symbols-outlined mb-1 text-[28px] text-foreground">upload_file</span>
+              <span className="text-[13px] font-medium text-foreground">
+                {"Drop .json files here"}
               </span>
             </div>
           )}
         </div>
 
         {fileCountInfo && (
-          <div className="flex items-center gap-1.5 text-xs text-green-400 font-medium bg-green-500/10 border border-green-500/20 px-2.5 py-1.5 rounded">
-            <span className="material-symbols-outlined text-sm">check_circle</span>
+          <div className="flex items-center gap-1.5 border border-highlight-border bg-highlight-soft px-2.5 py-1.5 text-[12px] text-highlight">
+            <span className="material-symbols-outlined text-[14px]">check_circle</span>
             <span>
-              {translate("Loaded")} {fileCountInfo.accountsCount} {translate("account(s) from")}{" "}
-              {fileCountInfo.filesCount} {translate("file(s)")}
+              {"Loaded"} {fileCountInfo.accountsCount} {"account(s) from"}{" "}
+              {fileCountInfo.filesCount} {"file(s)"}
             </span>
           </div>
         )}
 
         {parseError && (
-          <p className="text-xs text-red-500 break-words">{parseError}</p>
+          <p className="text-[12px] text-danger break-words">{parseError}</p>
         )}
 
         {result && result.failed > 0 && (
           <div className="flex flex-col gap-2">
-            <div className="text-sm font-medium text-yellow-400">
-              ✗ {result.failed} {translate("failed")}
-            </div>
+            <Badge variant="warning" size="sm" dot>
+              {result.failed} {"failed"}
+            </Badge>
             {failedItems.length > 0 && (
-              <ul className="rounded border border-accent/20 bg-sidebar/50 p-2 text-xs font-mono max-h-40 overflow-y-auto">
+              <ul className="max-h-40 overflow-y-auto border border-w-10 bg-well p-2 font-mono text-[11px]">
                 {failedItems.map((item) => (
-                  <li key={item.index} className="text-red-400">
+                  <li key={item.index} className="text-danger">
                     [{item.index}] {item.error}
                   </li>
                 ))}
@@ -272,10 +271,10 @@ export default function BulkImportGrokCliModal({ isOpen, onClose, onSuccess }) {
             fullWidth
             disabled={submitting || !jsonText.trim()}
           >
-            {submitting ? translate("Importing...") : translate("Import All")}
+            {submitting ? "Importing..." : "Import All"}
           </Button>
           <Button onClick={handleClose} variant="ghost" fullWidth disabled={submitting}>
-            {translate("Close")}
+            {"Close"}
           </Button>
         </div>
       </div>

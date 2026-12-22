@@ -3,14 +3,28 @@
 import { useParams, notFound, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Card, Badge, Button, Toggle, AddCustomEmbeddingModal } from "@/shared/components";
+import { Button, EmptyState, PageHeader, Skeleton } from "@/shared/components/ui";
+import AddCustomEmbeddingModal from "@/shared/components/AddCustomEmbeddingModal";
 import ProviderIcon from "@/shared/components/ProviderIcon";
+import MediaProviderGroups from "../MediaProviderGroups";
 import { MEDIA_PROVIDER_KINDS, AI_PROVIDERS, getProvidersByKind } from "@/shared/constants/providers";
+import { useNotificationStore } from "@/store/notificationStore";
 
-// Kinds that support combos (currently disabled for image/tts — temporarily hidden).
-// webSearch/webFetch handled by /web page.
 const COMBO_KINDS = new Set([]);
 const COMBO_BASE_NAMES = { image: "image-combo", tts: "tts-combo" };
+
+const KIND_HEADERS = {
+  embedding: { title: "Embeddings", description: "Embedding providers and custom embedding nodes the router can route to." },
+  image: { title: "Text to image", description: "Text-to-image providers the router can route to." },
+  imageToText: { title: "Image to text", description: "Providers that turn images into text." },
+  tts: { title: "Text to speech", description: "Text-to-speech providers the router can route to." },
+  stt: { title: "Speech to text", description: "Speech-to-text providers the router can route to." },
+  webSearch: { title: "Web", description: "Web search providers the router can route to." },
+  webFetch: { title: "Web", description: "Web fetch providers the router can route to." },
+  video: { title: "Video", description: "Text-to-video providers the router can route to." },
+  music: { title: "Music", description: "Music generation providers the router can route to." },
+  systemone: { title: "System One", description: "System One providers the router can route to." },
+};
 
 function getEffectiveStatus(conn) {
   const isCooldown = Object.entries(conn).some(
@@ -19,118 +33,41 @@ function getEffectiveStatus(conn) {
   return conn.testStatus === "unavailable" && !isCooldown ? "active" : conn.testStatus;
 }
 
-function MediaProviderCard({ provider, kind, connections, isCustom, onToggle }) {
-  const providerInfo = AI_PROVIDERS[provider.id];
-  const isNoAuth = !!providerInfo?.noAuth;
-
-  const providerConns = connections.filter((c) => c.provider === provider.id);
-  const connected = providerConns.filter((c) => { const s = getEffectiveStatus(c); return s === "active" || s === "success"; }).length;
-  const error = providerConns.filter((c) => { const s = getEffectiveStatus(c); return s === "error" || s === "expired" || s === "unavailable"; }).length;
-  const total = providerConns.length;
-  const allDisabled = total > 0 && providerConns.every((c) => c.isActive === false);
-
-  const handleToggleClick = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (onToggle) onToggle(provider.id, allDisabled);
-  };
-
-  const renderStatus = () => {
-    if (isNoAuth) return <Badge variant="success" size="sm">Ready</Badge>;
-    if (allDisabled) return <Badge variant="default" size="sm">Disabled</Badge>;
-    if (total === 0) return <span className="text-xs text-text-muted">No connections</span>;
-    return (
-      <>
-        {connected > 0 && <Badge variant="success" size="sm" dot>{connected} Connected</Badge>}
-        {error > 0 && <Badge variant="error" size="sm" dot>{error} Error</Badge>}
-        {connected === 0 && error === 0 && <Badge variant="default" size="sm">{total} Added</Badge>}
-      </>
-    );
-  };
-
-  return (
-    <Link href={`/dashboard/media-providers/${kind}/${provider.id}`} className="group">
-      <Card
-        padding="xs"
-        className={`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${allDisabled ? "opacity-50" : ""}`}
-      >
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className="size-8 rounded-lg flex items-center justify-center shrink-0"
-              style={{ backgroundColor: `${provider.color?.length > 7 ? provider.color : (provider.color ?? "#888") + "15"}` }}
-            >
-              <ProviderIcon
-                src={`/providers/${provider.id}.png`}
-                alt={provider.name}
-                size={30}
-                className="object-contain rounded-lg max-w-[30px] max-h-[30px]"
-                fallbackText={provider.textIcon || provider.id.slice(0, 2).toUpperCase()}
-                fallbackColor={provider.color}
-              />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-semibold text-sm">{provider.name}</h3>
-              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                {isCustom && <Badge variant="default" size="sm">Custom</Badge>}
-                {renderStatus()}
-              </div>
-            </div>
-          </div>
-          {total > 0 && (
-            <div
-              className="shrink-0 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
-              onClick={handleToggleClick}
-            >
-              <Toggle
-                size="sm"
-                checked={!allDisabled}
-                onChange={() => {}}
-                title={allDisabled ? "Enable provider" : "Disable provider"}
-              />
-            </div>
-          )}
-        </div>
-      </Card>
-    </Link>
-  );
-}
-
 function ComboList({ combos }) {
   if (combos.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col border border-w-10 bg-surface">
       {combos.map((combo) => (
-        <Link key={combo.id} href={`/dashboard/media-providers/combo/${combo.id}`}>
-          <Card padding="xs" className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors cursor-pointer">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="material-symbols-outlined text-primary text-[18px]">layers</span>
-              <code className="text-sm font-mono font-medium flex-1 truncate">{combo.name}</code>
-              <div className="flex flex-wrap items-center gap-1 sm:shrink-0">
-                {combo.models.slice(0, 6).map((entry, i) => {
-                  const pid = typeof entry === "string" ? entry.split("/")[0] : "";
-                  const p = AI_PROVIDERS[pid];
-                  return (
-                    <div key={`${entry}-${i}`} title={p?.name || entry} className="size-5 rounded flex items-center justify-center" style={{ backgroundColor: `${(p?.color ?? "#888")}15` }}>
-                      <ProviderIcon
-                        src={`/providers/${pid}.png`}
-                        alt={p?.name || pid}
-                        size={18}
-                        className="object-contain rounded max-w-[18px] max-h-[18px]"
-                        fallbackText={p?.textIcon || pid.slice(0, 2).toUpperCase()}
-                        fallbackColor={p?.color}
-                      />
-                    </div>
-                  );
-                })}
-                {combo.models.length > 6 && (
-                  <span className="text-[10px] text-text-muted ml-1">+{combo.models.length - 6}</span>
-                )}
-              </div>
-              <span className="text-[11px] text-text-muted shrink-0">{combo.models.length}</span>
-              <span className="material-symbols-outlined text-text-muted text-[16px]">chevron_right</span>
-            </div>
-          </Card>
+        <Link
+          key={combo.id}
+          href={`/dashboard/media-providers/combo/${combo.id}`}
+          className="group flex min-w-0 items-center gap-3 border-b border-w-5 px-4 py-2.5 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal last:border-b-0 hover:bg-w-2"
+        >
+          <span className="material-symbols-outlined text-[16px] text-icon">layers</span>
+          <code className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-foreground">{combo.name}</code>
+          <div className="hidden flex-wrap items-center gap-1 sm:flex sm:shrink-0">
+            {combo.models.slice(0, 6).map((entry, i) => {
+              const pid = typeof entry === "string" ? entry.split("/")[0] : "";
+              const p = AI_PROVIDERS[pid];
+              return (
+                <div key={`${entry}-${i}`} title={p?.name || entry} className="flex size-5 items-center justify-center border border-w-10 bg-surface-2">
+                  <ProviderIcon
+                    src={`/providers/${pid}.png`}
+                    alt={p?.name || pid}
+                    size={16}
+                    className="max-h-[16px] max-w-[16px] object-contain"
+                    fallbackText={p?.textIcon || pid.slice(0, 2).toUpperCase()}
+                    fallbackColor={p?.color}
+                  />
+                </div>
+              );
+            })}
+            {combo.models.length > 6 && (
+              <span className="ml-1 font-mono text-[11px] text-muted">+{combo.models.length - 6}</span>
+            )}
+          </div>
+          <span className="shrink-0 font-mono text-[11px] text-muted">{combo.models.length}</span>
+          <span className="material-symbols-outlined text-[16px] text-muted">chevron_right</span>
         </Link>
       ))}
     </div>
@@ -143,9 +80,10 @@ export default function MediaProviderKindPage() {
   const [connections, setConnections] = useState([]);
   const [customNodes, setCustomNodes] = useState([]);
   const [combos, setCombos] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [showAddCustomEmbedding, setShowAddCustomEmbedding] = useState(false);
+  const notify = useNotificationStore();
 
-  // webSearch/webFetch listing pages are merged into /web
   useEffect(() => {
     if (kind === "webSearch" || kind === "webFetch") {
       router.replace("/dashboard/media-providers/web");
@@ -158,22 +96,35 @@ export default function MediaProviderKindPage() {
 
   useEffect(() => {
     if (!kindConfig) return;
-    fetch("/api/providers", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setConnections(d.connections || []))
-      .catch(() => {});
-    if (isEmbedding) {
-      fetch("/api/provider-nodes", { cache: "no-store" })
-        .then((r) => r.json())
-        .then((d) => setCustomNodes((d.nodes || []).filter((n) => n.type === "custom-embedding")))
-        .catch(() => {});
-    }
-    if (supportsCombo) {
-      fetch("/api/combos", { cache: "no-store" })
-        .then((r) => r.json())
-        .then((d) => setCombos(d.combos || []))
-        .catch(() => {});
-    }
+    let cancelled = false;
+    const loadData = async () => {
+      const requests = [
+        fetch("/api/providers", { cache: "no-store" })
+          .then((r) => r.json())
+          .then((d) => { if (!cancelled) setConnections(d.connections || []); })
+          .catch(() => {}),
+      ];
+      if (isEmbedding) {
+        requests.push(
+          fetch("/api/provider-nodes", { cache: "no-store" })
+            .then((r) => r.json())
+            .then((d) => { if (!cancelled) setCustomNodes((d.nodes || []).filter((n) => n.type === "custom-embedding")); })
+            .catch(() => {}),
+        );
+      }
+      if (supportsCombo) {
+        requests.push(
+          fetch("/api/combos", { cache: "no-store" })
+            .then((r) => r.json())
+            .then((d) => { if (!cancelled) setCombos(d.combos || []); })
+            .catch(() => {}),
+        );
+      }
+      await Promise.all(requests);
+      if (!cancelled) setLoading(false);
+    };
+    loadData();
+    return () => { cancelled = true; };
   }, [isEmbedding, supportsCombo, kindConfig]);
 
   if (!kindConfig) return notFound();
@@ -181,11 +132,9 @@ export default function MediaProviderKindPage() {
   const providers = getProvidersByKind(kind);
   const kindCombos = combos.filter((c) => c.kind === kind);
 
-  // Map custom nodes to MediaProviderCard shape
   const customProviders = customNodes.map((n) => ({
     id: n.id,
     name: n.name || "Custom Embedding",
-    color: "#6366F1",
     textIcon: "CE",
   }));
 
@@ -193,10 +142,12 @@ export default function MediaProviderKindPage() {
 
   const handleToggleProvider = async (providerId, newActive) => {
     const providerConns = connections.filter((c) => c.provider === providerId);
+    if (providerConns.length === 0) return;
+    const originalActive = new Map(providerConns.map((c) => [c.id, c.isActive]));
     setConnections((prev) =>
       prev.map((c) => (c.provider === providerId ? { ...c, isActive: newActive } : c))
     );
-    await Promise.allSettled(
+    const results = await Promise.allSettled(
       providerConns.map((c) =>
         fetch(`/api/providers/${c.id}`, {
           method: "PUT",
@@ -205,6 +156,21 @@ export default function MediaProviderKindPage() {
         })
       )
     );
+    const failedIds = providerConns
+      .filter((_, index) => {
+        const result = results[index];
+        return result.status === "rejected" || !result.value.ok;
+      })
+      .map((c) => c.id);
+    if (failedIds.length > 0) {
+      const failedSet = new Set(failedIds);
+      setConnections((prev) =>
+        prev.map((c) => (failedSet.has(c.id) ? { ...c, isActive: originalActive.get(c.id) } : c))
+      );
+      notify.error(
+        `Failed to update ${failedIds.length} connection${failedIds.length === 1 ? "" : "s"}. Changes were rolled back.`
+      );
+    }
   };
 
   const handleCreateCombo = async () => {
@@ -213,66 +179,89 @@ export default function MediaProviderKindPage() {
     let i = 1;
     const existing = new Set(combos.map((c) => c.name));
     while (existing.has(name)) { name = `${base}-${i++}`; }
-    const res = await fetch("/api/combos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, models: [], kind }),
-    });
-    if (res.ok) {
-      const created = await res.json();
-      router.push(`/dashboard/media-providers/combo/${created.id}`);
-    } else {
-      const err = await res.json();
-      alert(err.error || "Failed to create combo");
+    try {
+      const res = await fetch("/api/combos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, models: [], kind }),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        router.push(`/dashboard/media-providers/combo/${created.id}`);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        notify.error(err.error || "Failed to create combo");
+      }
+    } catch {
+      notify.error("Failed to create combo");
     }
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      {(isEmbedding || supportsCombo) && (
-        <div className="flex items-center justify-end gap-2">
-          {supportsCombo && (
-            <Button size="sm" icon="add" onClick={handleCreateCombo}>Create Combo</Button>
-          )}
-          {isEmbedding && (
-            <Button size="sm" icon="add" onClick={() => setShowAddCustomEmbedding(true)}>
-              Add Custom Embedding
-            </Button>
-          )}
-        </div>
-      )}
+  const header = KIND_HEADERS[kind] || {
+    title: kindConfig.label,
+    description: `${kindConfig.label} providers the router can route to.`,
+  };
+  const connectedIds = new Set(
+    connections
+      .filter((c) => {
+        const status = getEffectiveStatus(c);
+        return c.isActive !== false && (status === "active" || status === "success");
+      })
+      .map((c) => c.provider),
+  );
+  const connectedCount = allProviders.filter((p) => connectedIds.has(p.id)).length;
 
+  if (loading) {
+    return (
+      <div className="flex min-w-0 flex-col gap-10">
+        <PageHeader title={header.title} description={header.description} />
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <Skeleton key={i} className="h-[92px] w-full" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-10">
+      <PageHeader
+        title={header.title}
+        description={header.description}
+        count={connectedCount}
+        actions={
+          isEmbedding || supportsCombo ? (
+            <>
+              {supportsCombo && (
+                <Button size="sm" icon="add" onClick={handleCreateCombo}>Create combo</Button>
+              )}
+              {isEmbedding && (
+                <Button size="sm" variant="secondary" icon="add" onClick={() => setShowAddCustomEmbedding(true)}>
+                  Add custom embedding
+                </Button>
+              )}
+            </>
+          ) : null
+        }
+      />
+
+      <div className="flex flex-col gap-10">
       {supportsCombo && kindCombos.length > 0 && (
         <ComboList combos={kindCombos} />
       )}
 
       {allProviders.length === 0 ? (
-        <div className="text-center py-12 border border-dashed border-border rounded-xl text-text-muted text-sm">
-          No providers support <strong>{kindConfig.label}</strong> yet.
-        </div>
+        <EmptyState
+          icon="perm_media"
+          title="No providers"
+          description={`No providers support ${kindConfig.label} yet.`}
+        />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {providers.map((provider) => (
-            <MediaProviderCard
-              key={provider.id}
-              provider={provider}
-              kind={kind}
-              connections={connections}
-              onToggle={handleToggleProvider}
-            />
-          ))}
-          {customProviders.map((provider) => (
-            <MediaProviderCard
-              key={provider.id}
-              provider={provider}
-              kind={kind}
-              connections={connections}
-              isCustom
-              onToggle={handleToggleProvider}
-            />
-          ))}
-        </div>
+        <MediaProviderGroups providers={allProviders} kind={kind} connections={connections} onToggle={handleToggleProvider} />
       )}
+
+      </div>
 
       {isEmbedding && (
         <AddCustomEmbeddingModal

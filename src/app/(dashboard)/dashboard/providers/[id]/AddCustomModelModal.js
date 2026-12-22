@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import { Button, Modal, Select, Toggle } from "@/shared/components";
+import { Button, Modal, Select, Toggle } from "@/shared/components/ui";
 import { CAPACITY_META, STT_TRANSPORT_META, STT_TRANSPORTS } from "@/shared/constants/models";
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
@@ -86,7 +86,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             : "Audio transcription models use /v1/audio/transcriptions."}
         />
         <div>
-          <label className="text-sm font-medium mb-1.5 block">Model ID</label>
+          <label className="mb-1 font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Model ID</label>
           <div className="flex gap-2">
             <input
               type="text"
@@ -94,7 +94,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
               onChange={(e) => { setModelId(e.target.value); setTestStatus(null); setTestError(""); }}
               onKeyDown={handleKeyDown}
               placeholder="e.g. claude-opus-4-5"
-              className="flex-1 px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className="h-8 min-w-0 flex-1 border border-w-10 bg-well px-2.5 font-mono text-[13px] text-foreground placeholder:text-faint hover:border-w-16 focus:border-w-40 focus:outline-none"
               autoFocus
             />
             <Button
@@ -107,14 +107,14 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
               {testStatus === "testing" ? "Testing..." : "Test"}
             </Button>
           </div>
-          <p className="text-xs text-text-muted mt-1">
-            Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{stripAlias(modelId.trim()) || "model-id"}</code>
+          <p className="mt-1 text-[12px] text-muted">
+            Sent to provider as: <code className="font-mono text-w-70">{stripAlias(modelId.trim()) || "model-id"}</code>
           </p>
         </div>
 
         {modelType === "llm" && (
           <div>
-            <label className="text-sm font-medium mb-1.5 block">Capabilities</label>
+            <label className="mb-2 block font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Capabilities</label>
             <div className="flex flex-wrap gap-4">
               {Object.entries(CAPACITY_META).map(([key, meta]) => (
                 <Toggle
@@ -143,15 +143,15 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
         {/* Test result */}
         {testStatus === "ok" && (
-          <div className="flex items-center gap-2 text-sm text-green-600">
-            <span className="material-symbols-outlined text-base">check_circle</span>
+          <div className="flex items-center gap-2 text-[13px] text-highlight">
+            <span className="material-symbols-outlined text-[16px]">check_circle</span>
             Model is reachable
           </div>
         )}
         {testStatus === "error" && (
-          <div className="flex items-start gap-2 text-sm text-red-500">
-            <span className="material-symbols-outlined text-base shrink-0">cancel</span>
-            <span>{testError || "Model not reachable"}</span>
+          <div className="flex items-start gap-2 text-[13px] text-danger">
+            <span className="material-symbols-outlined shrink-0 text-[16px]">cancel</span>
+            <span className="break-words">{testError || "Model not reachable"}</span>
           </div>
         )}
 

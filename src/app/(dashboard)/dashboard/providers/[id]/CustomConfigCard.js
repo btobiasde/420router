@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import { Card, Badge } from "@/shared/components";
+import { Card, Badge, Button } from "@/shared/components/ui";
 import { useNotificationStore } from "@/store/notificationStore";
 
-// Mirrors the server-side gate in /api/providers/[id]/overrides — client check is UX only
 const BLOCKED_HEADERS = ["host", "content-length", "content-type", "connection", "transfer-encoding", "authorization", "cookie"];
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
+const INPUT_CLASS = "h-8 border border-w-10 bg-well px-2.5 font-mono text-[12px] text-foreground placeholder:text-faint hover:border-w-16 focus:border-w-40 focus:outline-none";
 
 export default function CustomConfigCard({ providerId }) {
   const notify = useNotificationStore();
@@ -23,7 +23,6 @@ export default function CustomConfigCard({ providerId }) {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        // Effective set = registry built-ins with user overrides layered on top
         const builtinHeaders = data.builtinHeaders || {};
         const effective = { ...builtinHeaders, ...(data.headers || {}) };
         const headerRows = Object.entries(effective).map(([name, value]) => ({ name, value }));
@@ -40,8 +39,6 @@ export default function CustomConfigCard({ providerId }) {
   };
 
   const save = useCallback(async () => {
-    // Diff-on-save: only rows differing from the registry default become overrides,
-    // so a code-side registry bump still wins for everything the user left alone.
     const headers = {};
     for (const r of rows.filter((r) => r.name.trim())) {
       const name = r.name.trim();
@@ -74,6 +71,9 @@ export default function CustomConfigCard({ providerId }) {
       }
       setHasOverride(Object.keys(headers).length > 0);
       notify.success("Custom headers saved");
+    } catch (error) {
+      console.error("Error saving custom headers:", error);
+      notify.error("Failed to save custom headers");
     } finally {
       setSaving(false);
     }
@@ -83,30 +83,32 @@ export default function CustomConfigCard({ providerId }) {
     setRows(Object.entries(builtin).map(([name, value]) => ({ name, value })));
   };
 
-  // Only render when there is something to customize: registry headers or existing overrides
   if (Object.keys(builtin).length === 0 && !hasOverride) return null;
 
   return (
-    <Card padding="xs">
+    <section className="flex flex-col gap-4">
+    <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">// CONFIG</h2>
+    <Card title="CUSTOM HEADERS" padding="none">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between text-left"
+        aria-expanded={expanded}
+        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-2"
       >
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary text-[20px]">tune</span>
-          <span className="text-sm font-semibold">Custom Headers</span>
+        <span className="flex items-center gap-2 text-[13px] text-foreground">
+          <span className="material-symbols-outlined text-[16px] text-icon">tune</span>
+          Request header overrides
           {hasOverride && (
-            <Badge variant="success" size="sm">Active</Badge>
+            <Badge variant="highlight" size="sm" dot>Active</Badge>
           )}
-        </div>
-        <span className="material-symbols-outlined text-text-muted">
+        </span>
+        <span className="material-symbols-outlined text-[18px] text-muted">
           {expanded ? "expand_less" : "expand_more"}
         </span>
       </button>
 
       {expanded && (
-        <div className="mt-3 border-t border-border pt-3">
+        <div className="border-t border-w-8 p-4">
           <div className="flex flex-col gap-2">
             {rows.map((row, i) => {
               const overridden = row.name.trim() in builtin && row.value !== builtin[row.name.trim()];
@@ -117,7 +119,7 @@ export default function CustomConfigCard({ providerId }) {
                     onChange={(e) => setRow(i, "name", e.target.value)}
                     placeholder="Header-Name"
                     spellCheck={false}
-                    className="w-44 rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:border-primary focus:outline-none"
+                    className={`w-44 ${INPUT_CLASS}`}
                   />
                   <input
                     value={row.value}
@@ -125,54 +127,43 @@ export default function CustomConfigCard({ providerId }) {
                     placeholder="Value"
                     spellCheck={false}
                     title={overridden ? "Overridden" : row.name.trim() in builtin ? "Registry default" : ""}
-                    className={`min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-sm focus:border-primary focus:outline-none ${
-                      overridden ? "border-amber-400/60" : "border-border"
-                    }`}
+                    className={`min-w-0 flex-1 ${INPUT_CLASS} ${overridden ? "border-warning/60" : "border-w-10"}`}
                   />
-                  <button
-                    type="button"
+                  <Button
+                    size="xs"
+                    variant="danger"
+                    icon="delete"
                     title="Remove header"
+                    aria-label="Remove header"
                     onClick={() => setRows((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : [{ name: "", value: "" }]))}
-                    className="shrink-0 text-text-muted hover:text-red-500"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">delete</span>
-                  </button>
+                  />
                 </div>
               );
             })}
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-2">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="add"
               onClick={() => setRows((prev) => [...prev, { name: "", value: "" }])}
-              className="flex items-center gap-1 text-xs text-primary hover:underline"
             >
-              <span className="material-symbols-outlined text-[16px]">add</span>
               Add header
-            </button>
+            </Button>
             <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={resetToBuiltin}
-                className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-black/[0.03] dark:hover:bg-white/[0.03] disabled:opacity-50"
-              >
+              <Button variant="secondary" size="sm" disabled={saving} onClick={resetToBuiltin}>
                 Reset
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={save}
-                className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
-              >
+              </Button>
+              <Button size="sm" disabled={saving} loading={saving} onClick={save}>
                 {saving ? "Saving..." : "Save"}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       )}
     </Card>
+    </section>
   );
 }
 
