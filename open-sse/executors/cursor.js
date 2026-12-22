@@ -19,8 +19,12 @@ import { chatChunkSse, sseChunk } from "../utils/sse.js";
 import { FORMATS } from "../translator/formats.js";
 import { ROLE, OPENAI_BLOCK } from "../translator/schema/index.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { isCursorQuotaError } from "../utils/cursorQuota.js";
+import { resolveCursorUpstreamModelId } from "../utils/cursorIdeModels.js";
 import zlib from "zlib";
 import crypto from "crypto";
+
+export { isCursorQuotaError };
 
 // Detect cloud environment
 const isCloudEnv = () => {
@@ -357,19 +361,28 @@ function readCursorFrame(buffer, offset, frameNum, tag) {
   return { status: "ok", payload, offset: newOffset };
 }
 
+function clipCursorError(value) {
+  return String(value || "").replace(/\s+/g, " ").slice(0, 180);
+}
+
 function createErrorResponse(jsonError) {
-  const errorMsg = jsonError?.error?.details?.[0]?.debug?.details?.title
-    || jsonError?.error?.details?.[0]?.debug?.details?.detail
-    || jsonError?.error?.message
-    || "API Error";
-  
-  const isRateLimit = jsonError?.error?.code === "resource_exhausted";
-  
+  const nestedCode = jsonError?.error?.details?.[0]?.debug?.error
+    || jsonError?.error?.code
+    || "unknown";
+  const title = jsonError?.error?.details?.[0]?.debug?.details?.title || "";
+  const detail = jsonError?.error?.details?.[0]?.debug?.details?.detail || "";
+  const rawMsg = title || detail || jsonError?.error?.message || "API Error";
+  const isRateLimit = isCursorQuotaError(jsonError);
+  console.log(`[CURSOR] upstream error code=${clipCursorError(nestedCode)} title=${JSON.stringify(clipCursorError(title || rawMsg))} detail=${JSON.stringify(clipCursorError(detail))}`);
+  const errorMsg = isRateLimit
+    ? `Cursor quota/rate limit (${nestedCode}). Wait for reset, add another Cursor account, or use a 420router model such as cx/gpt-5.6-sol.`
+    : rawMsg;
+
   return new Response(JSON.stringify({
     error: {
       message: errorMsg,
       type: isRateLimit ? "rate_limit_error" : "api_error",
-      code: jsonError?.error?.details?.[0]?.debug?.error || "unknown"
+      code: nestedCode
     }
   }), {
     status: isRateLimit ? HTTP_STATUS.RATE_LIMITED : HTTP_STATUS.BAD_REQUEST,
@@ -458,7 +471,7 @@ export class CursorExecutor extends BaseExecutor {
     // Detect Claude Code UA to force Agent mode (issue #643)
     const ua = credentials?.rawHeaders?.["user-agent"] || "";
     const forceAgentMode = ua.includes("claude-cli") || ua.includes("claude-code") || ua.includes("Claude Code");
-    return generateCursorBody(messages, model, tools, reasoningEffort, forceAgentMode);
+    return generateCursorBody(messages, resolveCursorUpstreamModelId(model), tools, reasoningEffort, forceAgentMode);
   }
 
   async makeFetchRequest(url, headers, body, signal, proxyOptions = null) {

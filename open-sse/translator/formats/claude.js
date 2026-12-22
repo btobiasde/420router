@@ -211,6 +211,121 @@ function hasForeignServerToolUseId(block) {
     && !CLAUDE_SERVER_TOOL_USE_ID.test(String(block.id ?? ""));
 }
 
+// Opus 5, Sonnet 5, Fable, Mythos and Claude 4.6+ reject assistant prefills.
+// A trailing assistant turn is a payload bug: Anthropic returns 400 and the
+// router would otherwise lock the only healthy account.
+const ASSISTANT_PREFILL_UNSUPPORTED = /claude-(?:opus|sonnet|fable|mythos)-(?:[5-9]|4-(?:[6-9]|\d{2})|4\.[6-9])/i;
+
+function messageHasToolUse(msg) {
+  if (Array.isArray(msg?.tool_calls) && msg.tool_calls.length > 0) return true;
+  if (!Array.isArray(msg?.content)) return false;
+  return msg.content.some((block) => block?.type === CLAUDE_BLOCK.TOOL_USE);
+}
+
+const COMPACT_SUMMARY_MARKERS = [
+  "Your task is to create a detailed summary of the conversation so far",
+  "detailed summary of the RECENT portion of the conversation",
+];
+
+const COMPACT_THINKING_BUDGET = 1024;
+
+function messageText(msg) {
+  if (!msg) return "";
+  if (typeof msg.content === "string") return msg.content;
+  if (!Array.isArray(msg.content)) return "";
+  return msg.content.map((block) => (typeof block === "string" ? block : block?.text || "")).join("\n");
+}
+
+// Claude Code auto-compact. The summary prompt is the last user turn.
+export function isClaudeCompactRequest(body) {
+  const messages = body?.messages;
+  if (!Array.isArray(messages)) return false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role !== ROLE.USER) continue;
+    const text = messageText(messages[i]);
+    return COMPACT_SUMMARY_MARKERS.some((marker) => text.includes(marker));
+  }
+  return false;
+}
+
+function hasClearThinkingEdit(body) {
+  return Array.isArray(body?.context_management?.edits)
+    && body.context_management.edits.some((edit) => edit?.type === "clear_thinking_20251015");
+}
+
+// xhigh adaptive thinking on a full window outlives the client/proxy (~120s)
+// before message_stop, so the compact UI stays stuck. Keep thinking on
+// (clear_thinking 400s without it) but spend the window on the summary.
+function capCompactThinking(body, model = "") {
+  if (!isClaudeCompactRequest(body)) return body;
+  const name = model || body?.model || "";
+  const thinkingOn = body.thinking?.type === "adaptive" || body.thinking?.type === "enabled";
+  if (!thinkingOn && !hasClearThinkingEdit(body)) return body;
+
+  if (isAdaptiveThinkingUnsupported(name)) {
+    body.thinking = { type: "enabled", budget_tokens: COMPACT_THINKING_BUDGET };
+    if (body.output_config?.effort != null) {
+      delete body.output_config.effort;
+      if (Object.keys(body.output_config).length === 0) delete body.output_config;
+    }
+  } else {
+    if (!thinkingOn) body.thinking = { type: "adaptive" };
+    if (!body.output_config || typeof body.output_config !== "object" || Array.isArray(body.output_config)) {
+      body.output_config = {};
+    }
+    body.output_config.effort = "low";
+  }
+  console.log(`[COMPACT] effort=low model=${name || "unknown"}`);
+  return body;
+}
+
+// Some clients put output_config on a message; Anthropic only accepts it top-level.
+function hoistMessageOutputConfig(body, msg) {
+  if (!msg?.output_config) return;
+  if (!body.output_config) body.output_config = msg.output_config;
+  delete msg.output_config;
+}
+
+// Lightweight subset of normalizeClaudePassthrough for every Claude-bound body
+// (translated requests too): haiku thinking downgrade, message-level output_config,
+// assistant prefill drop and compact thinking cap. The full passthrough normalize
+// is not run here because its signature/server-tool cleanup would strip thinking
+// blocks that non-Anthropic Claude transports (e.g. DeepSeek) legitimately keep.
+function normalizeClaudeBoundBody(body, model = "") {
+  if (!body || typeof body !== "object") return body;
+  if (body.thinking?.type === "adaptive" && isAdaptiveThinkingUnsupported(model)) {
+    body.thinking = { type: "enabled", budget_tokens: 10000 };
+  }
+  if (isAdaptiveThinkingUnsupported(model) && body.output_config?.effort != null) {
+    delete body.output_config.effort;
+    if (Object.keys(body.output_config).length === 0) delete body.output_config;
+  }
+  if (Array.isArray(body.messages)) {
+    for (const msg of body.messages) hoistMessageOutputConfig(body, msg);
+  }
+  dropUnsupportedAssistantPrefill(body, model);
+  capCompactThinking(body, model);
+  return body;
+}
+
+export function dropUnsupportedAssistantPrefill(body, model = "") {
+  const name = model || body?.model || "";
+  if (!ASSISTANT_PREFILL_UNSUPPORTED.test(name)) return body;
+  if (!Array.isArray(body?.messages)) return body;
+  let dropped = 0;
+  while (body.messages.length > 1) {
+    const last = body.messages[body.messages.length - 1];
+    if (last?.role !== ROLE.ASSISTANT) break;
+    if (messageHasToolUse(last)) break;
+    body.messages.pop();
+    dropped++;
+  }
+  if (dropped > 0) {
+    console.log(`[PREFILL] dropped ${dropped} trailing assistant message(s) for ${name}`);
+  }
+  return body;
+}
+
 // Normalize a native Claude passthrough body to match Anthropic Messages API spec.
 // Newer Cowork/Claude Code clients emit beta-only shapes that OAuth endpoints reject:
 // 1. thinking.type "adaptive" → unsupported on Haiku
@@ -249,7 +364,11 @@ export function normalizeClaudePassthrough(body, model = "") {
   if (Array.isArray(body.messages)) {
     const messages = [];
     for (const msg of body.messages) {
+      hoistMessageOutputConfig(body, msg);
       if (msg.role !== ROLE.SYSTEM) {
+        const emptyArr = Array.isArray(msg.content) && msg.content.length === 0 && !msg.tool_calls;
+        const emptyStr = typeof msg.content === "string" && !msg.content.trim() && !msg.tool_calls;
+        if (emptyArr || emptyStr) continue;
         messages.push(msg);
         continue;
       }
@@ -342,6 +461,8 @@ export function normalizeClaudePassthrough(body, model = "") {
     body.messages = ensureTrailingUserTurn(body.messages, originalLastRole);
   }
 
+  dropUnsupportedAssistantPrefill(body, model || body.model);
+  capCompactThinking(body, model || body.model);
   return body;
 }
 
@@ -358,15 +479,24 @@ export function ensureTrailingUserTurn(messages, originalLastRole) {
   return [...messages, { role: ROLE.USER, content: [{ type: CLAUDE_BLOCK.TEXT, text: TRAILING_USER_PLACEHOLDER }] }];
 }
 
-// Put a 5m breakpoint on the last cache-eligible block of a message.
+// Put the conversation breakpoint on the last cache-eligible block of a message.
 // thinking/redacted_thinking blocks do not accept cache_control.
-function markLastCacheableBlock(msg) {
+//
+// Claude Anthropic conversations get a 1h TTL here, not the 5m default. Turns on
+// long contexts (300-500K tokens, Fable at high effort) often run longer than
+// 5 minutes; with a 5m entry the next request found the cache expired and
+// rewrote the whole conversation. Measured 2026-12-10 on Cursor/Fable: those
+// full rewrites were 7% of the tokens and ~45% of the cost. The 1h write costs
+// 2x instead of 1.25x, but in a running loop only the few new blocks per step
+// are written, so the extra cost is small next to one avoided full rewrite.
+// Other Claude-format providers keep the 5m default: their caching rules differ.
+function markLastCacheableBlock(msg, control = CACHE_CONTROL_5M) {
   if (!Array.isArray(msg?.content)) return false;
   for (let i = msg.content.length - 1; i >= 0; i--) {
     const block = msg.content[i];
     if (typeof block !== "object" || block === null) continue;
     if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) continue;
-    block.cache_control = { ...CACHE_CONTROL_5M };
+    block.cache_control = { ...control };
     return true;
   }
   return false;
@@ -375,7 +505,7 @@ function markLastCacheableBlock(msg) {
 // In an agent's tool loop, a request ends with the results of the last
 // assistant turn's tool calls -- after that turn's breakpoint. They go at the
 // full input price, and the next request (which appends to them) writes them
-// into the cache. When the 4-marker budget has room, a 5m breakpoint on that
+// into the cache. When the 4-marker budget has room, a breakpoint on that
 // final user turn caches them now, and the next request reads them.
 function markFinalToolResults(body) {
   const messages = body?.messages;
@@ -387,12 +517,22 @@ function markFinalToolResults(body) {
   return markLastCacheableBlock(last);
 }
 
+// TTL of the conversation breakpoint (last assistant turn): 1h on Anthropic
+// itself, 5m elsewhere. See markLastCacheableBlock for the reason. The final
+// tool results keep 5m: a 1h entry must come before any 5m entry, and if that
+// 5m entry expires during a long turn, the next request still reads up to the
+// 1h entry one turn back and writes only the newest blocks.
+function conversationCacheControl(provider) {
+  return provider === "claude" ? CACHE_CONTROL_1H : CACHE_CONTROL_5M;
+}
+
 // Re-anchor cache breakpoints on a Claude passthrough body (same policy as
-// prepareClaudeRequest): last tool + last system block at 1h, last assistant at 5m.
+// prepareClaudeRequest): last tool + last system block at 1h, last assistant at
+// 1h on Anthropic (5m elsewhere), final tool results at 5m.
 // The client's own markers point at pre-normalization offsets, so they are dropped.
 // Must run LAST, after every step that can reshape system/tools/messages
 // (normalize, tool dedupe, token savers) — otherwise the anchor drifts off the tail.
-export function anchorClaudeCache(body) {
+export function anchorClaudeCache(body, provider = null) {
   if (!body || typeof body !== "object") return body;
   if (Array.isArray(body.messages)) {
     for (const msg of body.messages) normalizeMessageContent(msg);
@@ -437,6 +577,7 @@ export function anchorClaudeCache(body) {
   }
 
   if (Array.isArray(body.messages)) {
+    const tailControl = conversationCacheControl(provider);
     let anchored = null;
     for (let i = body.messages.length - 1; i >= 0; i--) {
       const msg = body.messages[i];
@@ -446,14 +587,14 @@ export function anchorClaudeCache(body) {
       // Prefer the last assistant turn: it ends a completed exchange, so the
       // prefix up to it stays byte-stable across the following requests.
       if (anchored || msg.role !== ROLE.ASSISTANT) continue;
-      anchored = markLastCacheableBlock(msg);
+      anchored = markLastCacheableBlock(msg, tailControl);
     }
 
     // First turn of a conversation has no assistant yet — anchor the final
     // message instead, so the opening prompt is cached rather than paid twice.
     if (!anchored) {
       for (let i = body.messages.length - 1; i >= 0 && !anchored; i--) {
-        anchored = markLastCacheableBlock(body.messages[i]);
+        anchored = markLastCacheableBlock(body.messages[i], tailControl);
       }
     }
 
@@ -493,6 +634,8 @@ export function hoistToolResultImages(body) {
 }
 
 export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null) {
+  normalizeClaudeBoundBody(body, body.model || "");
+
   // quirk: MiniMax's Claude-compatible endpoint rejects Anthropic's output_config (400 invalid params)
   if (PROVIDERS[provider]?.quirks?.dropOutputConfig) {
     delete body.output_config;
@@ -617,7 +760,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           for (let j = msg.content.length - 1; j >= 0; j--) {
             const block = msg.content[j];
             if (block.type !== CLAUDE_BLOCK.THINKING && block.type !== CLAUDE_BLOCK.REDACTED_THINKING) {
-              block.cache_control = { type: "ephemeral" };
+              block.cache_control = { ...conversationCacheControl(provider) };
               break;
             }
           }
@@ -670,6 +813,8 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
       }
     }
   }
+
+  dropUnsupportedAssistantPrefill(body, body.model);
 
   // 3. Tools: filter built-in tools for non-Anthropic providers, then handle cache_control
   if (body.tools && Array.isArray(body.tools)) {

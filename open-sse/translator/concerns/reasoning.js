@@ -1,4 +1,8 @@
 import { ROLE } from "../schema/index.js";
+import { extractTextContent } from "../formats/gemini.js";
+
+// Mistral chat content part type carrying reasoning (OpenAI-side, not a Claude block).
+const MISTRAL_THINKING_PART = "thinking";
 
 // Build OpenAI delta carrying reasoning_content (optional leading assistant role)
 export function reasoningDelta(text, withRole = false) {
@@ -34,5 +38,24 @@ export function extractReasoningText(delta) {
   if (Array.isArray(details)) {
     return details.map((d) => (typeof d === "string" ? d : d?.text || d?.content || "")).join("");
   }
+  // Mistral streams thinking chunks inside content, separately from visible text.
+  if (Array.isArray(delta.content)) {
+    return delta.content.filter(part => part?.type === MISTRAL_THINKING_PART)
+      .map(part => extractTextContent(part.thinking)).join("");
+  }
   return "";
+}
+
+// OpenRouter/Kilo put thinking in `reasoning` / `reasoning_details`.
+// Clients (Cursor, Kilo CLI) look for `reasoning_content`.
+export function normalizeOpenAIReasoningFields(payload) {
+  if (!payload?.choices || !Array.isArray(payload.choices)) return payload;
+  for (const choice of payload.choices) {
+    const msg = choice?.message || choice?.delta;
+    if (!msg || typeof msg !== "object") continue;
+    if (typeof msg.reasoning_content === "string" && msg.reasoning_content) continue;
+    const text = extractReasoningText(msg);
+    if (text) msg.reasoning_content = text;
+  }
+  return payload;
 }

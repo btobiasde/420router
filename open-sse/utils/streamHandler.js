@@ -2,6 +2,8 @@
 import { STREAM_STALL_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { dbg, isDebugEnabled } from "./debugLog.js";
 
+const PROGRESS_LOG_INTERVAL_MS = 30 * 1000;
+
 // Get HH:MM:SS timestamp
 function getTimeString() {
   return new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -15,11 +17,19 @@ function getTimeString() {
  * @param {string} options.provider - Provider name
  * @param {string} options.model - Model name
  */
-export function createStreamController({ onDisconnect, onError, log, provider, model, reqTag = "" } = {}) {
+export function createStreamController({ onDisconnect, onError, onSettled, log, provider, model, reqTag = "" } = {}) {
   const abortController = new AbortController();
   const startTime = Date.now();
   let disconnected = false;
   let abortTimeout = null;
+  // Runs once when the request ends for any reason (complete, disconnect, error,
+  // abort). chatCore releases the in-flight slot of the request here.
+  let settled = false;
+  const settle = (outcome) => {
+    if (settled) return;
+    settled = true;
+    try { onSettled?.(outcome); } catch { /* best-effort */ }
+  };
 
   // Only abnormal terminations are logged; normal completion is covered by "📊 done".
   // isError uses errorLine (always shown, ignores LOG_LEVEL) so failures survive quiet levels.
@@ -33,6 +43,8 @@ export function createStreamController({ onDisconnect, onError, log, provider, m
   return {
     signal: abortController.signal,
     startTime,
+    provider,
+    model,
 
     isConnected: () => !disconnected,
 
@@ -51,6 +63,7 @@ export function createStreamController({ onDisconnect, onError, log, provider, m
       }, 500);
 
       onDisconnect?.({ reason, duration: Date.now() - startTime });
+      settle("disconnect");
     },
 
     // Call when stream completes normally (no line here — "📊 done" is authoritative)
@@ -62,6 +75,7 @@ export function createStreamController({ onDisconnect, onError, log, provider, m
         clearTimeout(abortTimeout);
         abortTimeout = null;
       }
+      settle("complete");
     },
 
     // Call on error
@@ -76,11 +90,13 @@ export function createStreamController({ onDisconnect, onError, log, provider, m
 
       if (error.name === "AbortError") {
         logStream("⚡", "ABORTED");
+        settle("error");
         return;
       }
 
       logStream("✗", `ERROR: ${error.message}${error.stack ? `\n    ${error.stack}` : ""}`, true);
       onError?.(error);
+      settle("error");
     },
 
     abort: () => abortController.abort()
@@ -133,7 +149,6 @@ export function createDisconnectAwareStream(transformStream, streamController, o
         controller.enqueue(value);
       } catch (error) {
         const wasConnected = streamController.isConnected();
-        // Controller already closed = downstream ended; not an upstream error, skip noisy log.
         const msg0 = error?.message || "";
         const isControllerClosed = msg0.includes("already closed") || msg0.includes("Invalid state");
         if (!isControllerClosed) streamController.handleError(error);
@@ -186,17 +201,23 @@ export function createDisconnectAwareStream(transformStream, streamController, o
  * "failed to pipe response" error in Next.
  *
  * Any upstream chunk resets the timer. If no bytes arrive for
- * STREAM_STALL_TIMEOUT_MS, abort the underlying fetch via the controller.
+ * STREAM_STALL_TIMEOUT_MS (or custom timeoutMs), abort the underlying fetch via the controller.
  *
  * @param {Response} providerResponse - Response from provider
  * @param {TransformStream} transformStream - Transform stream for SSE
  * @param {object} streamController - Stream controller from createStreamController
+ * @param {Function} onAbortTerminal - Optional callback for abort terminal bytes
+ * @param {number} timeoutMs - Optional custom stall timeout (overrides STREAM_STALL_TIMEOUT_MS)
  */
-export function pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal = null, stallTimeoutMs = STREAM_STALL_TIMEOUT_MS) {
+export function pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal = null, timeoutMs = null) {
+  // Use custom timeout if provided, otherwise fall back to global config
+  const effectiveTimeout = timeoutMs || STREAM_STALL_TIMEOUT_MS;
+
   let stallTimer = null;
   let chunkCount = 0;
   let totalBytes = 0;
   let lastChunkAt = Date.now();
+  let lastProgressAt = Date.now();
   let abortMessage = "upstream connection lost";
   const t0 = Date.now();
   const tag = "STREAM";
@@ -208,10 +229,26 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
     stallTimer = setTimeout(() => {
       stallTimer = null;
       abortMessage = "stream stall timeout";
-      dbg(tag, `STALL TIMEOUT ${stallTimeoutMs}ms | chunks=${chunkCount} | bytes=${totalBytes} | sinceLast=${Date.now() - lastChunkAt}ms`);
+
+      // Calculate diagnostic stats
+      const timeSinceStart = Date.now() - t0;
+      const timeSinceLastChunk = Date.now() - lastChunkAt;
+      const avgChunkSize = chunkCount > 0 ? Math.round(totalBytes / chunkCount) : 0;
+      const avgChunksPerSecond = timeSinceStart > 0 ? (chunkCount / (timeSinceStart / 1000)).toFixed(2) : 0;
+
+      // Enhanced stall timeout logging
+      const p = streamController.provider?.toUpperCase() || "UNKNOWN";
+      const m = streamController.model || "unknown";
+
+      console.error(`[${getTimeString()}] ⏱️  [STALL] ${p} | ${m} | ${effectiveTimeout}ms timeout`);
+      console.error(`         Chunks: ${chunkCount} | Total: ${totalBytes}B | Avg: ${avgChunkSize}B/chunk`);
+      console.error(`         Rate: ${avgChunksPerSecond} chunks/sec | Last chunk: ${timeSinceLastChunk}ms ago`);
+      console.error(`         Duration: ${timeSinceStart}ms | Diagnosis: ${chunkCount === 0 ? 'NO DATA RECEIVED - connection issue?' : 'Stream stalled - extended reasoning or server hang?'}`);
+
+      dbg(tag, `STALL TIMEOUT ${effectiveTimeout}ms | chunks=${chunkCount} | bytes=${totalBytes} | sinceLast=${timeSinceLastChunk}ms`);
       streamController.handleError?.(new Error("stream stall timeout"));
       streamController.abort?.();
-    }, stallTimeoutMs);
+    }, effectiveTimeout);
   };
 
   // Wrap controller so every termination path clears the stall timer.
@@ -228,23 +265,64 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
   };
 
   armStall();
-  dbg(tag, `pipe start | stallTimeout=${stallTimeoutMs}ms`);
+  // Aborted (client left, error): the stall watchdog has nothing left to guard.
+  streamController.signal?.addEventListener?.("abort", clearStall, { once: true });
+  dbg(tag, `pipe start | stallTimeout=${STREAM_STALL_TIMEOUT_MS}ms`);
 
   const upstreamTap = new TransformStream({
     transform(chunk, controller) {
-      chunkCount++;
-      const sz = chunk?.byteLength || chunk?.length || 0;
-      totalBytes += sz;
       const now = Date.now();
-      const gap = now - lastChunkAt;
+      const sz = chunk?.byteLength || chunk?.length || 0;
+      const timeSinceStart = now - t0;
+      const timeSinceLastChunk = now - lastChunkAt;
+
+      chunkCount++;
+      totalBytes += sz;
       lastChunkAt = now;
-      if (isDebugEnabled && (chunkCount <= 5 || chunkCount % 20 === 0 || gap > 5000)) {
-        dbg(tag, `chunk #${chunkCount} | size=${sz}B | gap=${gap}ms | total=${totalBytes}B`);
+
+      // Log first chunk to see initial latency
+      if (chunkCount === 1) {
+        const p = streamController.provider?.toUpperCase() || "UNKNOWN";
+        const m = streamController.model || "unknown";
+        console.log(`[${getTimeString()}] ▶️  [STREAM] ${p} | ${m} | First chunk received after ${timeSinceStart}ms (${sz}B)`);
+        dbg(tag, `FIRST CHUNK | latency=${timeSinceStart}ms | size=${sz}B`);
+      }
+
+      // Log significant gaps (>10 seconds) - indicates potential thinking/reasoning
+      if (timeSinceLastChunk > 10000 && chunkCount > 1) {
+        const p = streamController.provider?.toUpperCase() || "UNKNOWN";
+        const m = streamController.model || "unknown";
+        console.warn(`[${getTimeString()}] ⚠️  [STREAM] ${p} | ${m} | Large gap: ${timeSinceLastChunk}ms since last chunk (chunk #${chunkCount}, ${sz}B)`);
+        dbg(tag, `LARGE GAP | ${timeSinceLastChunk}ms since chunk #${chunkCount-1} | now receiving chunk #${chunkCount} (${sz}B)`);
+      }
+
+      if (now - lastProgressAt >= PROGRESS_LOG_INTERVAL_MS) {
+        lastProgressAt = now;
+        const avgChunkSize = chunkCount > 0 ? Math.round(totalBytes / chunkCount) : 0;
+        const chunksPerSec = timeSinceStart > 0 ? (chunkCount / (timeSinceStart / 1000)).toFixed(1) : "0.0";
+        const bytesPerSec = timeSinceStart > 0 ? Math.round(totalBytes / (timeSinceStart / 1000)) : 0;
+        const p = streamController.provider?.toUpperCase() || "UNKNOWN";
+        const m = streamController.model || "unknown";
+        console.log(`[${getTimeString()}] 📊 [STREAM] ${p} | ${m} | Progress: ${chunkCount} chunks, ${totalBytes}B total, ${chunksPerSec} chunks/sec, ${bytesPerSec}B/sec, ${avgChunkSize}B avg chunk`);
+      }
+
+      if (isDebugEnabled && (chunkCount <= 5 || chunkCount % 20 === 0 || timeSinceLastChunk > 5000)) {
+        dbg(tag, `chunk #${chunkCount} | size=${sz}B | gap=${timeSinceLastChunk}ms | total=${totalBytes}B | rate=${timeSinceStart > 0 ? (chunkCount / (timeSinceStart / 1000)).toFixed(1) : "0.0"} chunks/sec`);
       }
       armStall();
       controller.enqueue(chunk);
     },
-    flush() { dbg(tag, `upstream EOF | chunks=${chunkCount} | bytes=${totalBytes} | dur=${Date.now() - t0}ms`); clearStall(); }
+    flush() {
+      const p = streamController.provider?.toUpperCase() || "UNKNOWN";
+      const m = streamController.model || "unknown";
+      const duration = Date.now() - t0;
+      const avgChunkSize = chunkCount > 0 ? Math.round(totalBytes / chunkCount) : 0;
+      const chunksPerSec = duration > 0 ? (chunkCount / (duration / 1000)).toFixed(1) : "0.0";
+      const bytesPerSec = duration > 0 ? Math.round(totalBytes / (duration / 1000)) : 0;
+      console.log(`[${getTimeString()}] ✅ [STREAM] ${p} | ${m} | Completed: ${chunkCount} chunks, ${totalBytes}B total in ${duration}ms (${chunksPerSec} chunks/sec, ${bytesPerSec}B/sec, ${avgChunkSize}B avg chunk)`);
+      dbg(tag, `upstream EOF | chunks=${chunkCount} | bytes=${totalBytes} | dur=${duration}ms | avg=${avgChunkSize}B/chunk`);
+      clearStall();
+    }
   });
 
   const transformedBody = providerResponse.body

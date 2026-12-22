@@ -210,8 +210,21 @@ const CC_DECOY_TOOLS = [
  * @param {string} [sessionId] - Session ID to align with X-Claude-Code-Session-Id header
  * @returns {object} Modified body
  */
+// Claude Code puts "x-anthropic-billing-header: ..." first in its system
+// prompt. With a subscription (OAuth) it bills the turn to the plan. With a
+// prepaid Console key Anthropic refuses the whole request as "credit balance
+// is too low" even when the key has credits, so the block must not reach it.
+const BILLING_PREFIX = "x-anthropic-billing-header:";
+
+export function stripBillingHeader(body) {
+  if (!Array.isArray(body?.system)) return body;
+  const system = body.system.filter((b) => !(typeof b?.text === "string" && b.text.startsWith(BILLING_PREFIX)));
+  return system.length === body.system.length ? body : { ...body, system };
+}
+
 export function applyCloaking(body, apiKey, sessionId) {
-  if (!apiKey || !apiKey.includes("sk-ant-oat")) return body;
+  if (!apiKey) return body;
+  if (!apiKey.includes("sk-ant-oat")) return stripBillingHeader(body);
 
   const result = { ...body };
 

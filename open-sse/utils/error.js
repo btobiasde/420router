@@ -56,6 +56,37 @@ export async function writeStreamError(writer, statusCode, message) {
  * @param {object} [executor] - Optional executor with parseError() override for provider-specific parsing
  * @returns {Promise<{statusCode: number, message: string, resetsAtMs?: number}>}
  */
+// Pull the Google RPC message out of a Cloud Code JSON body.
+// validation_url is the account-check link the IDE hides.
+// subscriptionHint is appended only for Gemini CLI, where #3501 means the
+// consumer subscription has to be used through Antigravity.
+export function googleRpcMessage(bodyText, fallback = "", subscriptionHint = "") {
+  const base = typeof fallback === "string" ? fallback : "";
+  if (!bodyText || typeof bodyText !== "string") return { message: base, retryAfter: undefined };
+  try {
+    const parsed = JSON.parse(bodyText);
+    const err = parsed?.error;
+    let message = typeof err?.message === "string" && err.message.trim() ? err.message.trim() : base;
+    let retryAfter;
+    const details = Array.isArray(err?.details) ? err.details : [];
+    for (const detail of details) {
+      const type = String(detail?.["@type"] || "");
+      if (type.endsWith("RetryInfo") && detail.retryDelay) retryAfter = detail.retryDelay;
+      if (!type.endsWith("ErrorInfo")) continue;
+      const url = detail.metadata?.validation_url;
+      if (typeof url === "string" && url.startsWith("https://") && !message.includes(url)) {
+        message = `${message} ${url}`.trim();
+      }
+      if (detail.reason === "SUBSCRIPTION_REQUIRED" && subscriptionHint && !message.includes(subscriptionHint)) {
+        message = `${message} ${subscriptionHint}`.trim();
+      }
+    }
+    return { message: message || base, retryAfter };
+  } catch {
+    return { message: base || bodyText, retryAfter: undefined };
+  }
+}
+
 export async function parseUpstreamError(response, executor = null) {
   let bodyText = "";
   try {
@@ -70,7 +101,7 @@ export async function parseUpstreamError(response, executor = null) {
       const parsed = executor.parseError(response, bodyText);
       if (parsed && typeof parsed === "object") {
         const msg = parsed.message || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
-        return { statusCode: parsed.status || response.status, message: msg, resetsAtMs: parsed.resetsAtMs };
+        return { statusCode: parsed.status || response.status, message: msg, resetsAtMs: parsed.resetsAtMs, lockScope: parsed.lockScope };
       }
     } catch { /* fall through to default parsing */ }
   }
@@ -96,12 +127,13 @@ export async function parseUpstreamError(response, executor = null) {
  * @param {number} [resetsAtMs] - Optional precise cooldown expiry (ms epoch) for provider-specific quota errors
  * @returns {{ success: false, status: number, error: string, response: Response, resetsAtMs?: number }}
  */
-export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null) {
+export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null, lockScope = null) {
   return {
     success: false,
     status: statusCode,
     error: message,
     resetsAtMs,
+    lockScope,
     response: errorResponse(statusCode, message, extraHeaders)
   };
 }
@@ -127,6 +159,51 @@ export function unavailableResponse(statusCode, message, retryAfter, retryAfterH
         // Intentionally mis-cased to prevent duplicate headers
         "retry-after": String(retryAfterSec)
       }
+    }
+  );
+}
+
+/**
+ * Every account of a provider is rate limited. Answers 429 in Anthropic's
+ * error shape with the exact wait until the first account frees:
+ * retry-after (seconds) and x-should-retry: true, so a client that waits on
+ * rate limits resends by itself. Upstream headers of one account are not
+ * forwarded, they describe that account only, not the pool.
+ */
+export function rateLimitedResponse(provider, model, retryAfter, retryAfterHuman) {
+  const untilMs = new Date(retryAfter).getTime();
+  const retryAfterSec = Number.isFinite(untilMs) ? Math.max(Math.ceil((untilMs - Date.now()) / 1000), 1) : 60;
+  const when = Number.isFinite(untilMs) ? new Date(untilMs).toISOString().slice(11, 16) + " UTC" : "soon";
+  const message = `All ${provider} accounts are rate limited for ${model}. The first one frees ${retryAfterHuman || "soon"} (${when}).`;
+  return new Response(
+    JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "retry-after": String(retryAfterSec),
+        "x-should-retry": "true",
+      },
+    }
+  );
+}
+
+/**
+ * Every usable account is outside its allowed usage hours. A 429 lets combos
+ * move on to their next model; x-should-retry: false keeps a client from
+ * waiting for days until the account opens again.
+ */
+export function offHoursResponse(message, opensAt) {
+  const waitMs = new Date(opensAt).getTime() - Date.now();
+  return new Response(
+    JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "retry-after": String(Math.max(Math.ceil(waitMs / 1000), 1) || 60),
+        "x-should-retry": "false",
+      },
     }
   );
 }

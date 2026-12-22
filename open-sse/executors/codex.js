@@ -6,6 +6,7 @@ import {
   shouldRefreshCredentials,
 } from "../services/oauthCredentialManager.js";
 import { normalizeResponsesInput } from "../translator/formats/responsesApi.js";
+import { openaiToOpenAIResponsesRequest } from "../translator/request/openai-responses.js";
 import { fetchImageAsBase64 } from "../translator/concerns/image.js";
 import { getModelUpstreamId, getProviderModels } from "../config/providerModels.js";
 import { getThinkingLevels } from "../providers/thinkingLevels.js";
@@ -13,6 +14,59 @@ import { DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry } from "../config/
 import { dbg } from "../utils/debugLog.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
+
+// Type codes that uniquely identify an upstream overload (safe to scan anywhere).
+const CODEX_SSE_OVERLOAD_CODES = ["server_is_overloaded", "service_unavailable_error"];
+// Human copy only counts inside `event: error` so model output can't false-positive.
+const CODEX_SSE_OVERLOAD_COPY = [
+  "servers are overloaded",
+  "server is currently overloaded",
+  "server is overloaded",
+  "currently overloaded",
+  "overloaded",
+];
+const CODEX_SSE_CONTEXT_LIMIT_COPY = [
+  "exceeds the context window",
+  "context_length_exceeded",
+  "maximum context length",
+  "context length exceeded",
+  "context length exceeds",
+  "input is too long",
+  "prompt is too long",
+  "input exceeds",
+];
+const CODEX_SSE_HEALTHY_MARKERS = [
+  "response.output_text.delta",
+  "response.output_item.added",
+  "response.content_part.added",
+  "response.function_call_arguments.delta",
+  "response.reasoning_summary_text.delta",
+];
+const CODEX_SSE_ERROR_EVENT = /(?:^|\n)event:\s*error\b/i;
+
+export function matchCodexSseOverloaded(text) {
+  if (!text) return null;
+  const lower = text.toLowerCase();
+  const codeHit = CODEX_SSE_OVERLOAD_CODES.find((p) => lower.includes(p));
+  if (codeHit) return codeHit;
+  if (!CODEX_SSE_ERROR_EVENT.test(text)) return null;
+  return CODEX_SSE_OVERLOAD_COPY.find((p) => lower.includes(p)) || "event: error";
+}
+
+export function buildCodexOverloadedResponse(matched = "server_is_overloaded") {
+  const body = {
+    error: {
+      message: "The server is currently overloaded. Please try again later.",
+      type: "server_error",
+      code: matched || "server_is_overloaded",
+    },
+  };
+  return new Response(JSON.stringify(body), {
+    status: 503,
+    statusText: "Service Unavailable",
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
@@ -49,6 +103,41 @@ const RESPONSES_API_ALLOWLIST = new Set([
   "reasoning", "service_tier", "include", "prompt_cache_key", "client_metadata",
   "text", "parallel_tool_calls"
 ]);
+
+function chatMessageText(msg) {
+  if (!msg) return "";
+  const content = msg.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((part) => {
+      if (typeof part === "string") return part;
+      return part?.text || part?.content || "";
+    }).filter(Boolean).join("\n");
+  }
+  if (content && typeof content === "object") return content.text || content.content || "";
+  return "";
+}
+
+function lastUserTextFromChatMessages(messages) {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role !== "user") continue;
+    const text = chatMessageText(messages[i]).trim();
+    if (text && text !== "...") return text;
+  }
+  return "";
+}
+
+function isPlaceholderCodexInput(input) {
+  if (!Array.isArray(input) || input.length === 0) return true;
+  if (input.length !== 1) return false;
+  const content = input[0]?.content;
+  const text = Array.isArray(content)
+    ? content.map((part) => part?.text || "").join("")
+    : (typeof content === "string" ? content : "");
+  const trimmed = String(text || "").trim();
+  return !trimmed || trimmed === "...";
+}
 
 // Convert role=system → role=developer in body.input (keeps content in cacheable prefix)
 function convertSystemToDeveloperRole(body) {
@@ -187,15 +276,15 @@ function extractSseErrorMessage(text, fallback) {
     }
   }
 
-  return fallback || CODEX_MODEL_CAPACITY_MESSAGE;
+  return fallback ?? CODEX_MODEL_CAPACITY_MESSAGE;
 }
 
-function codexSseErrorResponse(status, message) {
+function codexSseErrorResponse(status, message, code = null) {
   return new Response(JSON.stringify({
     error: {
       message,
       type: status >= 500 ? "server_error" : "invalid_request_error",
-      code: status === HTTP_STATUS.SERVICE_UNAVAILABLE ? "service_unavailable" : "upstream_error",
+      code: code || (status === HTTP_STATUS.SERVICE_UNAVAILABLE ? "service_unavailable" : "upstream_error"),
     }
   }), {
     status,
@@ -312,9 +401,17 @@ export class CodexExecutor extends BaseExecutor {
         result.response = codexSseErrorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, peek.message || CODEX_MODEL_CAPACITY_MESSAGE);
         return result;
       }
+      if (peek.contextLimit) {
+        args.log?.warn?.("RETRY", `CODEX | SSE context limit "${peek.message}" - returning 400 without retry`);
+        result.response = codexSseErrorResponse(HTTP_STATUS.BAD_REQUEST, peek.message, "context_length_exceeded");
+        return result;
+      }
       if (attempt >= attempts) {
-        args.log?.warn?.("RETRY", `CODEX | SSE overloaded "${peek.matched}" — retries exhausted (${attempt}/${attempts})`);
-        result.response = codexSseErrorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, peek.message || peek.matched);
+        args.log?.warn?.("RETRY", `CODEX | SSE overloaded "${peek.matched}" (${String(peek.message || "").slice(0, 200)}) - retries exhausted (${attempt}/${attempts}), returning 503 for account/combo fallback`);
+        try { await result.response.body?.cancel?.(); } catch { /* noop */ }
+        // Must NOT return HTTP 200 with the error event — combo treats result.ok
+        // as success and the client sees "servers overloaded".
+        result.response = buildCodexOverloadedResponse(peek.matched);
         return result;
       }
       attempt++;
@@ -324,59 +421,98 @@ export class CodexExecutor extends BaseExecutor {
     }
   }
 
+  // Legacy name kept for callers/tests written against the fork.
+  async _peekSseOverloaded(response) {
+    return this._peekSseTransientError(response);
+  }
+
   // Peek first N bytes of SSE body to detect upstream transient errors.
   // Returns { matched: string|null, message: string|null, accountFallback: boolean, replacementBody: ReadableStream|null }.
   // Caller must use replacementBody when no error matched (original body has been read).
   async _peekSseTransientError(response) {
     if (!response || !response.ok || !response.body) return { matched: null, message: null, accountFallback: false, replacementBody: null };
+
+    // Hold the reader for the full lifecycle. Releasing then re-acquiring on
+    // node:undici occasionally drops the resume offset, which surfaces as
+    // missing characters mid-stream (the "Bac Sek P L" symptom). Keeping a
+    // single reader and feeding chunks through one ReadableStream avoids that.
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    const chunks = [];
-    let text = "";
+    const prefixChunks = [];
+    let peekText = "";
     let matched = null;
+    let peekDone = false;
     let accountFallback = false;
+
     try {
-      while (text.length < CODEX_SSE_PEEK_BYTES) {
+      while (peekText.length < CODEX_SSE_PEEK_BYTES) {
         const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        text += decoder.decode(value, { stream: true });
-        const lowerText = text.toLowerCase();
-        const accountHit = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find(p => lowerText.includes(p));
+        if (done) { peekDone = true; break; }
+        prefixChunks.push(value);
+        peekText += decoder.decode(value, { stream: true });
+        const lowerText = peekText.toLowerCase();
+        const accountHit = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find((p) => lowerText.includes(p));
         if (accountHit) { matched = accountHit; accountFallback = true; break; }
-        const retryHit = CODEX_SSE_RETRY_PATTERNS.find(p => lowerText.includes(p));
+        const retryHit = CODEX_SSE_RETRY_PATTERNS.find((p) => lowerText.includes(p));
         if (retryHit) { matched = retryHit; break; }
-        if (CODEX_SSE_USER_OUTPUT_PATTERNS.some(p => lowerText.includes(p))) break;
+        if (matchCodexSseOverloaded(peekText)) {
+          // An `event: error` was seen. Its data line can arrive in the next
+          // chunk and decides whether this is a real overload or a request-side
+          // rejection (e.g. the context window was exceeded). Wait for the
+          // message before classifying, so a context overflow is not retried
+          // as an overload and does not lock the account.
+          if (extractSseErrorMessage(peekText, "")) { matched = matchCodexSseOverloaded(peekText); break; }
+        }
+        // Real tokens started — stop peeking so we don't stall TTFT.
+        if (CODEX_SSE_HEALTHY_MARKERS.some((m) => peekText.includes(m))) break;
+        if (CODEX_SSE_USER_OUTPUT_PATTERNS.some((p) => lowerText.includes(p))) break;
       }
-    } catch (e) {
-      dbg("CODEX", `peek read error: ${e.message}`);
+    } catch (error) {
+      dbg("CODEX", `peek read error: ${error.message}`);
+      peekDone = true;
+    }
+
+    if (!matched && CODEX_SSE_ERROR_EVENT.test(peekText)) {
+      const lateHit = CODEX_SSE_RETRY_PATTERNS.find((p) => peekText.toLowerCase().includes(p)) || matchCodexSseOverloaded(peekText);
+      if (lateHit) matched = lateHit;
     }
 
     if (matched) {
       try { await reader.cancel(); } catch { /* noop */ }
-      try { reader.releaseLock(); } catch { /* noop */ }
-      return { matched, message: extractSseErrorMessage(text, matched), accountFallback, replacementBody: null };
+      const message = extractSseErrorMessage(peekText, matched);
+      const contextLimit = !accountFallback
+        && CODEX_SSE_CONTEXT_LIMIT_COPY.some((p) => String(message || "").toLowerCase().includes(p));
+      if (matched === "event: error") {
+        console.warn(`[CODEX-SSE] generic event: error | ${message}`);
+      }
+      return { matched, message, accountFallback, contextLimit, replacementBody: null };
     }
 
-    reader.releaseLock();
-
-    // Re-assemble stream: prefix chunks + remaining upstream body
-    const upstream = response.body;
-    let upstreamReader = null;
     const replacementBody = new ReadableStream({
       start(controller) {
-        for (const c of chunks) controller.enqueue(c);
-        upstreamReader = upstream.getReader();
+        for (const chunk of prefixChunks) controller.enqueue(chunk);
+        if (peekDone) controller.close();
       },
       async pull(controller) {
+        if (peekDone) {
+          controller.close();
+          return;
+        }
         try {
-          const { done, value } = await upstreamReader.read();
-          if (done) { controller.close(); return; }
+          const { done, value } = await reader.read();
+          if (done) {
+            peekDone = true;
+            controller.close();
+            return;
+          }
           controller.enqueue(value);
-        } catch (e) { controller.error(e); }
+        } catch (error) {
+          controller.error(error);
+        }
       },
-      cancel(reason) {
-        try { upstreamReader?.cancel(reason); } catch { /* noop */ }
+      async cancel(reason) {
+        peekDone = true;
+        try { await reader.cancel(reason); } catch { /* noop */ }
       },
     });
     return { matched: null, message: null, accountFallback: false, replacementBody };
@@ -448,6 +584,23 @@ export class CodexExecutor extends BaseExecutor {
     const responsesLite = isCodexResponsesLiteModel(upstreamModel)
       && !body.tools?.some?.(tool => tool?.type === "web_search");
 
+    // Rebuild the full Responses `input` from chat `messages` when the user
+    // turn was dropped. Using only the last user line nukes tool/history
+    // context and Codex replies "How can I help you".
+    if (isPlaceholderCodexInput(body.input) && Array.isArray(body.messages) && body.messages.length) {
+      const converted = openaiToOpenAIResponsesRequest(model, body, true, credentials);
+      if (Array.isArray(converted.input) && converted.input.length) {
+        body.input = converted.input;
+        if (converted.instructions) body.instructions = converted.instructions;
+        if (converted.tools) body.tools = converted.tools;
+      } else {
+        const recovered = lastUserTextFromChatMessages(body.messages);
+        if (recovered) {
+          body.input = [{ type: "message", role: "user", content: [{ type: "input_text", text: recovered }] }];
+        }
+      }
+    }
+
     // Ensure input is present and non-empty (Codex API rejects empty input)
     if (!body.input || (Array.isArray(body.input) && body.input.length === 0)) {
       body.input = [{ type: "message", role: "user", content: [{ type: "input_text", text: "..." }] }];
@@ -515,9 +668,22 @@ export class CodexExecutor extends BaseExecutor {
     }
 
     // Priority: explicit reasoning.effort > reasoning_effort param > model suffix > default (medium)
+    const isAstra = /gpt-6-astra/i.test(String(body.model || model || ""));
+    const ASTRA_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
     if (!body.reasoning) {
-      const effort = normalizeReasoningEffort(body.model, body.reasoning_effort || modelEffort || (responsesLite ? 'medium' : 'low'));
-      body.reasoning = responsesLite ? { effort } : { effort, summary: "auto" };
+      let effort = body.reasoning_effort || modelEffort || ((responsesLite || isAstra) ? "medium" : "low");
+      if (isAstra) {
+        effort = ASTRA_EFFORTS.has(String(effort).toLowerCase()) ? String(effort).toLowerCase() : "medium";
+      } else {
+        effort = normalizeReasoningEffort(body.model, effort);
+      }
+      body.reasoning = (responsesLite || isAstra) ? { effort } : { effort, summary: "auto" };
+    } else if (isAstra) {
+      const effort = ASTRA_EFFORTS.has(String(body.reasoning.effort || "").toLowerCase())
+        ? String(body.reasoning.effort).toLowerCase()
+        : "medium";
+      body.reasoning = { effort };
+      delete body.include;
     } else {
       body.reasoning.effort = normalizeReasoningEffort(body.model, body.reasoning.effort);
       if (!responsesLite && !body.reasoning.summary) body.reasoning.summary = "auto";
@@ -526,7 +692,7 @@ export class CodexExecutor extends BaseExecutor {
     delete body.reasoning_effort;
 
     // Include reasoning encrypted content (required by Codex backend for reasoning models)
-    if (body.reasoning && body.reasoning.effort && body.reasoning.effort !== 'none') {
+    if (!isAstra && body.reasoning && body.reasoning.effort && body.reasoning.effort !== 'none') {
       body.include = ["reasoning.encrypted_content"];
     }
 

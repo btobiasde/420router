@@ -285,10 +285,9 @@ function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
   return normalizeProxyUrl(proxyUrlRaw);
 }
 
-// ISP DPI (VN → api.anthropic.com) RSTs Node's default TLS ClientHello curve
-// list; a single curve rewrites the fingerprint enough to pass. Empirically:
-// default agent = ECONNRESET 100%, X25519 = through 100%.
-const TLS_ECDH_CURVE = process.env.NINEROUTER_TLS_ECDH_CURVE || "X25519";
+// Node 22 / OpenSSL 3.6 sends the PQ-hybrid X25519MLKEM768 group by default,
+// which some ISP DPI resets; classical groups pass, with NIST fallbacks for older servers.
+const TLS_ECDH_CURVE = process.env.NINEROUTER_TLS_ECDH_CURVE || "X25519:P-256:P-384";
 
 // autoSelectFamilyAttemptTimeout = happy eyeballs (RFC 8305): race both address
 // families, fall over in 250ms — replaces the old global ipv4first flag, which fixed
@@ -355,7 +354,13 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
     return forceFreshSocket ? getFreshRetryDispatcher(insecure) : getDirectDispatcher(insecure);
   }
 
-  const key = `${normalized}::${insecure ? "insecure" : "secure"}`;
+  // Same keep-alive cap as the direct agent: an idle CONNECT tunnel that the proxy or its
+  // upstream dropped without a TCP RST must not be reused. forceFreshSocket gets its own
+  // no-keep-alive dispatcher so a retry never lands on the poisoned pooled tunnel.
+  const { keepAliveTimeout, keepAliveMaxTimeout } = forceFreshSocket
+    ? { keepAliveTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS, keepAliveMaxTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS }
+    : resolveKeepAliveTimeouts();
+  const key = `${normalized}::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}`;
   if (!proxyDispatchers.has(key)) {
     // Evict oldest entry if max size reached
     if (proxyDispatchers.size >= MEMORY_CONFIG.proxyDispatchersMaxSize) {
@@ -366,6 +371,8 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
       uri: normalized,
       connect: EYEBALLS_CONNECT,
       requestTls: { ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
+      keepAliveTimeout,
+      keepAliveMaxTimeout,
     });
     proxyDispatchers.set(key, dispatcher);
   }
@@ -396,11 +403,11 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
       return await rawFetch(url, { ...options, dispatcher: insecureDispatcher });
     }
 
-    // Stale keep-alive recovery: a pooled socket died before returning headers. Replay
-    // once on the fresh-socket dispatcher instead of waiting out the connect timeout.
+    // Stale keep-alive recovery: a pooled socket (direct, or a CONNECT tunnel through the
+    // proxy) died before returning headers. Replay once on the fresh-socket dispatcher
+    // instead of waiting out the connect timeout.
     if (
-      !proxyUrl
-      && !forceFreshSocket
+      !forceFreshSocket
       && !options.directFetch
       && !options.signal?.aborted
       && isBodyReplaySafe(options.body)
@@ -412,6 +419,109 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     }
     throw err;
   }
+}
+
+/**
+ * One IncomingMessage, one consumer.
+ * Readable.toWeb() switches the socket to flowing mode, so building `body`
+ * up front makes a later text() see an empty Google error body.
+ * Success streams take `body` and are not buffered. text()/json()/clone()
+ * buffer only when they run first.
+ */
+function incomingToFetchResponse(res) {
+  let mode = "idle";
+  let webBody = null;
+  let buffered = null;
+  let textPromise = null;
+
+  function readNodeStream() {
+    if (textPromise) return textPromise;
+    mode = "text";
+    textPromise = new Promise((resolve, reject) => {
+      const chunks = [];
+      res.on("error", reject);
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        buffered = Buffer.concat(chunks);
+        resolve(buffered.toString());
+      });
+    });
+    return textPromise;
+  }
+
+  function bufferedStream() {
+    return new ReadableStream({
+      async start(controller) {
+        try {
+          await textPromise;
+          if (buffered?.length) controller.enqueue(new Uint8Array(buffered));
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+        }
+      },
+    });
+  }
+
+  const response = {
+    ok: res.statusCode >= HTTP_SUCCESS_MIN && res.statusCode < HTTP_SUCCESS_MAX,
+    status: res.statusCode,
+    statusText: res.statusMessage,
+    headers: new Map(Object.entries(res.headers)),
+    get body() {
+      if (webBody) return webBody;
+      if (mode === "text") {
+        webBody = bufferedStream();
+        return webBody;
+      }
+      mode = "body";
+      webBody = Readable.toWeb(res);
+      return webBody;
+    },
+    text: async () => {
+      if (mode === "body") {
+        if (!textPromise) {
+          const reader = webBody.getReader();
+          textPromise = (async () => {
+            const chunks = [];
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(Buffer.from(value));
+            }
+            return Buffer.concat(chunks).toString();
+          })();
+        }
+        return textPromise;
+      }
+      return readNodeStream();
+    },
+    json: async () => JSON.parse(await response.text()),
+    clone() {
+      if (mode === "body") {
+        throw new TypeError("Response body is already used");
+      }
+      const shared = readNodeStream();
+      let cloneBody = null;
+      return {
+        ok: response.ok,
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+        text: async () => shared,
+        json: async () => JSON.parse(await shared),
+        get body() {
+          if (!cloneBody) cloneBody = bufferedStream();
+          return cloneBody;
+        },
+        clone() {
+          return response.clone();
+        },
+      };
+    },
+  };
+
+  return response;
 }
 
 /**
@@ -446,20 +556,7 @@ async function createBypassRequest(parsedUrl, realIP, options) {
       };
 
       const req = https.request(reqOptions, (res) => {
-        const response = {
-          ok: res.statusCode >= HTTP_SUCCESS_MIN && res.statusCode < HTTP_SUCCESS_MAX,
-          status: res.statusCode,
-          statusText: res.statusMessage,
-          headers: new Map(Object.entries(res.headers)),
-          body: Readable.toWeb(res),
-          text: async () => {
-            const chunks = [];
-            for await (const chunk of res) chunks.push(chunk);
-            return Buffer.concat(chunks).toString();
-          },
-          json: async () => JSON.parse(await response.text()),
-        };
-        resolve(response);
+        resolve(incomingToFetchResponse(res));
       });
 
       req.on("error", reject);
@@ -483,7 +580,6 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   }
   const targetUrl = typeof url === "string" ? url : url.toString();
 
-  // Vercel relay: forward request via relay headers
   const vercelRelayUrl = normalizeString(proxyOptions?.vercelRelayUrl);
   if (vercelRelayUrl) {
     const parsed = new URL(targetUrl);

@@ -9,6 +9,11 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
+import { parseAnthropicRateLimit } from "../services/claudeRateLimit.js";
+import { hasProviderRefreshHandler, isUnrecoverableRefreshError } from "../services/tokenRefresh.js";
+import { refreshProviderCredentials } from "../services/oauthCredentialManager.js";
+
+const OAUTH_BETA_FLAG = "oauth-2025-04-20";
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -93,6 +98,17 @@ const REFRESH_GRANTS = Object.fromEntries(
 export class DefaultExecutor extends BaseExecutor {
   constructor(provider) {
     super(provider, PROVIDERS[provider] || PROVIDERS.openai);
+  }
+
+  // Anthropic tells exactly when a 429 lifts (retry-after, unified reset) and
+  // whether the whole account is blocked (five_hour / seven_day). Without it
+  // the router guessed a backoff and could lock a key that frees in seconds.
+  parseError(response, bodyText) {
+    const base = super.parseError(response, bodyText);
+    if (this.provider !== "claude" && this.provider !== "anthropic" && !this.provider?.startsWith?.("anthropic-compatible-")) return base;
+    const limit = parseAnthropicRateLimit(response.headers, response.status);
+    if (!limit) return base;
+    return { ...base, resetsAtMs: limit.resetsAtMs, lockScope: limit.scope };
   }
 
   transformRequest(model, body, stream, credentials) {
@@ -229,6 +245,14 @@ export class DefaultExecutor extends BaseExecutor {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
     }
 
+    // A prepaid Console key in the claude pool is not an OAuth session: drop the
+    // OAuth beta flag so the request looks like a normal API-key call.
+    if (this.provider === "claude" && credentials?.apiKey && !credentials?.accessToken && headers["Anthropic-Beta"]) {
+      const flags = headers["Anthropic-Beta"].split(",").map((f) => f.trim()).filter((f) => f && f !== OAUTH_BETA_FLAG);
+      if (flags.length) headers["Anthropic-Beta"] = flags.join(",");
+      else delete headers["Anthropic-Beta"];
+    }
+
     // Claude OAuth: align x-claude-code-session-id with metadata.user_id.session_id if missing
     if (this.provider === "claude" && !headers["x-claude-code-session-id"]) {
       const token = credentials?.accessToken || credentials?.apiKey || "";
@@ -272,6 +296,26 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     if (stream) headers["Accept"] = "text/event-stream";
+    // Keep the legacy public DefaultExecutor contract for callers/tests that
+    // instantiate it directly. Runtime routing uses CodeBuddyGlobalExecutor.
+    if (this.provider === "codebuddy") {
+      const requestId = randomUUID().replace(/-/g, "");
+      const conversationId = randomUUID().replace(/-/g, "");
+      Object.assign(headers, {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Stainless-Runtime": "node",
+        "X-Stainless-Lang": "js",
+        "X-Stainless-Helper-Method": "stream",
+        "X-Stainless-Retry-Count": "0",
+        "X-Request-ID": requestId,
+        "X-Conversation-ID": conversationId,
+        "X-Conversation-Request-ID": conversationId,
+        "X-Conversation-Message-ID": requestId,
+        "X-Agent-Intent": "craft",
+        "X-Private-Data": "false",
+        "X-Domain": credentials.providerSpecificData?.domain || "www.codebuddy.ai",
+      });
+    }
     return headers;
   }
 
@@ -287,6 +331,26 @@ export class DefaultExecutor extends BaseExecutor {
 
   async refreshCredentials(credentials, log, proxyOptions = null) {
     if (!credentials.refreshToken) return null;
+
+    // Providers with a shared REFRESH_HANDLERS entry refresh through the one
+    // process-wide deduplicated path (refreshProviderCredentials), so the
+    // quota ping and the request path can never spend the same rotating
+    // refresh token twice. Static imports are safe here: neither
+    // tokenRefresh nor oauthCredentialManager imports this executor.
+    if (!proxyOptions?.connectionProxyUrl && !proxyOptions?.vercelRelayUrl && hasProviderRefreshHandler(this.provider)) {
+      try {
+        const result = await refreshProviderCredentials(this.provider, credentials, log);
+        if (isUnrecoverableRefreshError(result)) return result;
+        if (result?.accessToken || result?.apiKey) {
+          log?.info?.("TOKEN", `${this.provider} refreshed`);
+          return result;
+        }
+        return null;
+      } catch (error) {
+        log?.error?.("TOKEN", `${this.provider} refresh error: ${error.message}`);
+        return null;
+      }
+    }
 
     const refreshers = {
       claude: () => this.refreshFromGrant(credentials, proxyOptions),

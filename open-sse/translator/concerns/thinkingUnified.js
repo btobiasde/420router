@@ -102,6 +102,59 @@ export function extractThinking(body) {
   return null;
 }
 
+// Dashboard / CLI override: "on" | "off" | "none" | "low" | "medium" | "high" | …
+// null means Auto — leave the client request untouched.
+export function thinkingConfigFromProviderMode(mode) {
+  const m = String(mode || "").trim();
+  if (!m || m.toLowerCase() === "auto") return null;
+  const lower = m.toLowerCase();
+  if (lower === "on") return { mode: "budget", budget: 10000 };
+  if (lower === "off" || lower === "none") return { mode: "none" };
+  if (/^\d+$/.test(m)) return { mode: "budget", budget: Number(m) };
+  return { mode: "level", level: lower };
+}
+
+// Strip client thinking fields and write a unified intent so captureThinking
+// / applyThinking see 9Router's choice, not Cursor's leftover effort=medium.
+export function injectThinkingIntent(body, cfg) {
+  if (!body || typeof body !== "object" || !cfg || cfg.mode === "auto") return body;
+  // Responses clients send the summary display preference inside `reasoning`; it is
+  // not part of the thinking intent, so keep it when re-writing the effort.
+  const summary = typeof body.reasoning?.summary === "string" ? body.reasoning.summary : null;
+  const next = { ...body };
+  if (next.generationConfig && typeof next.generationConfig === "object") {
+    next.generationConfig = { ...next.generationConfig };
+  }
+  if (next.request?.generationConfig && typeof next.request.generationConfig === "object") {
+    next.request = { ...next.request, generationConfig: { ...next.request.generationConfig } };
+  }
+  if (next.reasoning && typeof next.reasoning === "object") {
+    next.reasoning = { ...next.reasoning };
+  }
+  // Claude-shaped bodies carry the effort in output_config; a bare reasoning_effort
+  // would make captureThinking treat them as an OpenAI client asking for summaries.
+  const openAIShaped = body.reasoning_effort !== undefined || (body.reasoning && typeof body.reasoning === "object");
+  const claudeShaped = !openAIShaped
+    && ((body.thinking && typeof body.thinking === "object") || (body.output_config && typeof body.output_config === "object"));
+  const claudeDisplay = typeof body.thinking?.display === "string" ? body.thinking.display : undefined;
+  stripAll(next);
+  if (cfg.mode === "none") {
+    next.thinking = { type: "disabled" };
+    next.reasoning_effort = "none";
+  } else if (cfg.mode === "budget") {
+    next.thinking = { type: "enabled", budget_tokens: Number.isFinite(cfg.budget) ? cfg.budget : 10000, ...(claudeDisplay ? { display: claudeDisplay } : {}) };
+  } else if (cfg.mode === "level" && cfg.level) {
+    if (claudeShaped) {
+      next.output_config = { ...(body.output_config || {}), effort: cfg.level };
+      if (claudeDisplay) next.thinking = { type: "adaptive", display: claudeDisplay };
+    } else {
+      next.reasoning_effort = cfg.level;
+      if (summary) next.reasoning = { effort: cfg.level, summary };
+    }
+  }
+  return next;
+}
+
 // Capture thinking intent from a body before format translation strips it.
 // Besides the effort, records whether an OpenAI-shaped client wants the thinking
 // text itself: Claude returns it only with thinking.display "summarized", a field

@@ -6,9 +6,16 @@ import { PROVIDERS } from "../../config/providers.js";
 import { HTTP_STATUS, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 import { buildAbortedResponsesTerminalBytes } from "../../utils/responsesStreamHelpers.js";
 import { buildStreamErrorBytes } from "../../utils/streamHelpers.js";
-import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
+import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine, extractClientIp } from "./requestDetail.js";
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
+import {
+  needsHeartbeat,
+  getCodeBuddySSEHeaders,
+  createHeartbeatInjector,
+  getStallTimeout,
+  CLAUDE_PING_PAYLOAD,
+} from "./codebuddyHeartbeat.js";
 import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
 
 // Codex returns Responses API SSE → which client format to translate INTO, by request sourceFormat.
@@ -31,6 +38,10 @@ function buildTransformStream({ provider, sourceFormat, targetFormat, userAgent,
   const needsCodexTranslation = isResponsesProvider && targetFormat === FORMATS.OPENAI_RESPONSES && !isDroidCLI;
 
   if (needsCodexTranslation) {
+    // Client already speaks Responses SSE — do not decode+re-encode (drops text).
+    if (sourceFormat === FORMATS.OPENAI_RESPONSES) {
+      return createPassthroughStreamWithLogger(provider, reqLogger, model, connectionId, body, onStreamComplete, apiKey, toolNameMap, sourceFormat);
+    }
     const codexTarget = CODEX_SOURCE_TO_TARGET[sourceFormat] || FORMATS.OPENAI;
     return createSSETransformStreamWithLogger(FORMATS.OPENAI_RESPONSES, codexTarget, provider, reqLogger, toolNameMap, model, connectionId, body, onStreamComplete, apiKey, customToolNames, credentials);
   }
@@ -40,15 +51,15 @@ function buildTransformStream({ provider, sourceFormat, targetFormat, userAgent,
   }
 
   // The passthrough path has no format translation, so the fingerprint's tool
-  // rename map (read -> read_client) has to be handed over explicitly —
+  // rename map (read -> read_client) has to be handed over explicitly -
   // otherwise the client receives a call to a tool it never declared (#4986).
-  return createPassthroughStreamWithLogger(provider, reqLogger, model, connectionId, body, onStreamComplete, apiKey, toolNameMap);
+  return createPassthroughStreamWithLogger(provider, reqLogger, model, connectionId, body, onStreamComplete, apiKey, toolNameMap, sourceFormat);
 }
 
 /**
  * Handle streaming response — pipe provider SSE through transform stream to client.
  */
-export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, pxpipe, reqTag, log, credentials }) {
+export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, requestedModel, clientTool, pxpipe, reqTag, log, credentials }) {
   if (onRequestSuccess) {
     Promise.resolve()
       .then(onRequestSuccess)
@@ -65,7 +76,13 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   // and clamped so untrusted upstream text never reaches the client verbatim
   // (the UI may render error.message as HTML).
   const upstreamContentType = (providerResponse.headers.get('content-type') || '').toLowerCase();
-  if (upstreamContentType && !upstreamContentType.includes('text/event-stream') && !upstreamContentType.includes('application/json')) {
+  // Ollama's native streaming protocol is NDJSON, not SSE (verified live:
+  // ollama.com/api/chat HTTP 200 application/x-ndjson with healthy token
+  // chunks). Only exempt ollama-family providers — other upstreams returning
+  // ndjson are still an anomaly and stay blocked like HTML error pages.
+  const isOllamaNdjson = upstreamContentType.includes('application/x-ndjson')
+    && PROVIDERS[provider]?.format === FORMATS.OLLAMA;
+  if (upstreamContentType && !isOllamaNdjson && !upstreamContentType.includes('text/event-stream') && !upstreamContentType.includes('application/json')) {
     const bodyText = await providerResponse.text().catch(() => '');
     const titleMatch = bodyText.match(/<title>([^<]+)<\/title>/i);
     const sanitizedTitle = (titleMatch?.[1] || '').replace(/<[^>]*>/g, '').replace(/[\r\n]+/g, ' ').trim().slice(0, 160);
@@ -94,11 +111,23 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   const onAbortTerminal = isResponsesPassthrough
     ? buildAbortedResponsesTerminalBytes
     : (message) => buildStreamErrorBytes(HTTP_STATUS.GATEWAY_TIMEOUT, message, sourceFormat);
-  const stallTimeoutMs = PROVIDERS[provider]?.stallTimeoutMs || STREAM_STALL_TIMEOUT_MS;
-  const transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs);
+  const stallTimeoutMs = needsHeartbeat(provider)
+    ? getStallTimeout(provider)
+    : (PROVIDERS[provider]?.stallTimeoutMs || STREAM_STALL_TIMEOUT_MS);
+  let transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs);
+  if (needsHeartbeat(provider)) {
+    const interval = provider === "claude" ? 15000 : undefined;
+    // Only Claude-format clients understand `event: ping`. OpenAI-format SDKs ignore
+    // the event name and parse {"type":"ping"} as a chunk without `choices` (AI SDK
+    // raises AI_TypeValidationError, OpenAI SDK yields a chunk without choices).
+    // They get the SSE comment heartbeat instead, which every SSE parser skips.
+    const payload = provider === "claude" && sourceFormat === FORMATS.CLAUDE ? CLAUDE_PING_PAYLOAD : undefined;
+    transformedBody = transformedBody.pipeThrough(createHeartbeatInjector(interval, payload));
+  }
+  const responseHeaders = needsHeartbeat(provider) ? getCodeBuddySSEHeaders() : SSE_HEADERS;
 
   saveRequestDetail(buildRequestDetail({
-    provider, model, connectionId,
+    provider, model, connectionId, requestedModel, clientTool, clientIp: extractClientIp(clientRawRequest?.headers),
     latency: { ttft: 0, total: Date.now() - requestStartTime },
     tokens: { prompt_tokens: 0, completion_tokens: 0 },
     request: extractRequestConfig(body, stream),
@@ -113,14 +142,14 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 
   return {
     success: true,
-    response: new Response(transformedBody, { headers: { ...SSE_HEADERS, ...upstreamResponseHeaders(providerResponse.headers) } })
+    response: new Response(transformedBody, { headers: { ...responseHeaders, ...upstreamResponseHeaders(providerResponse.headers) } })
   };
 }
 
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, clientIp, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, requestedModel, clientTool, pxpipe, savings, reqTag, log, sessionHandle = null }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
   const onStreamComplete = (contentObj, usage, ttftAt) => {
@@ -132,7 +161,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
     const safeThinking = contentObj?.thinking || null;
 
     saveRequestDetail(buildRequestDetail({
-      provider, model, connectionId,
+      provider, model, connectionId, requestedModel, clientTool, clientIp,
       latency,
       tokens: usage || { prompt_tokens: 0, completion_tokens: 0 },
       request: extractRequestConfig(body, stream),
@@ -146,7 +175,9 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
     });
 
     // Persist stream usage to DB (no console line; the "📊 done" line below is authoritative)
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, label: "STREAM USAGE", silent: true });
+    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, clientIp, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, label: "STREAM USAGE", silent: true });
+    sessionHandle?.usage(usage, { ttftAt });
+    sessionHandle?.end({ ok: true });
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency }));
   };
 

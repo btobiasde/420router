@@ -182,11 +182,58 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
   return result;
 }
 
+function responsesUsageFromChatUsage(usage = {}) {
+  const inputTokens = usage.prompt_tokens || usage.input_tokens || 0;
+  const outputTokens = usage.completion_tokens || usage.output_tokens || 0;
+  const totalTokens = usage.total_tokens || inputTokens + outputTokens;
+  return { input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens };
+}
+
+export function responsesJsonFromOpenAIChatCompletion(chatCompletion, fallbackModel) {
+  const choice = chatCompletion?.choices?.[0] || {};
+  const message = choice.message || {};
+  const created = chatCompletion?.created || Math.floor(Date.now() / 1000);
+  const responseId = chatCompletion?.id ? `resp_${chatCompletion.id}` : `resp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const text = typeof message.content === "string" ? message.content : "";
+  const output = [];
+
+  if (text || !Array.isArray(message.tool_calls) || message.tool_calls.length === 0) {
+    output.push({
+      id: `msg_${responseId}_0`,
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", annotations: [], logprobs: [], text }]
+    });
+  }
+
+  if (Array.isArray(message.tool_calls)) {
+    for (const toolCall of message.tool_calls) {
+      output.push({
+        id: `fc_${toolCall.id || output.length}`,
+        type: "function_call",
+        call_id: toolCall.id || `call_${output.length}`,
+        name: toolCall.function?.name || "",
+        arguments: toolCall.function?.arguments || "{}"
+      });
+    }
+  }
+
+  return {
+    id: responseId,
+    object: "response",
+    created_at: created,
+    status: "completed",
+    model: chatCompletion?.model || fallbackModel,
+    output,
+    usage: responsesUsageFromChatUsage(chatCompletion?.usage)
+  };
+}
+
 /**
  * Handle case: provider forced streaming but client wants JSON.
  * Supports both Codex/Responses API SSE and standard Chat Completions SSE.
  */
-export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, appendLog, reqTag, log }) {
+export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientIp, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, appendLog, requestedModel, clientTool, savings, reqTag, log, sessionHandle = null }) {
   const contentType = providerResponse.headers.get("content-type") || "";
   const isSSE = contentType.includes("text/event-stream") || (contentType === "" && isResponsesProvider(provider));
   if (!isSSE) return null; // not handled here
@@ -194,7 +241,7 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
   trackDone();
 
   const ctx = {
-    provider, model, connectionId,
+    provider, model, connectionId, requestedModel, clientTool, clientIp,
     request: extractRequestConfig(body, stream),
     providerRequest: finalBody || translatedBody || null
   };
@@ -211,7 +258,8 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
 
       const usage = jsonResponse.usage || {};
       appendLog({ tokens: usage, status: "200 OK" });
-      saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
+      saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, clientIp, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, silent: true });
+      sessionHandle?.usage(usage);
       if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
       // Same cache-inclusive total for the recorded detail, so the DB and the
@@ -323,7 +371,8 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
 
     const usage = parsed.usage || {};
     appendLog({ tokens: usage, status: "200 OK" });
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
+    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, silent: true });
+    sessionHandle?.usage(usage);
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
     const totalLatency = Date.now() - requestStartTime;

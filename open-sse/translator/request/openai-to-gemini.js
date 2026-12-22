@@ -14,7 +14,6 @@ import {
   tryParseJSON,
   generateRequestId,
   generateSessionId,
-  generateProjectId,
   cleanJSONSchemaForAntigravity,
   normalizeGeminiContents
 } from "../formats/gemini.js";
@@ -340,11 +339,15 @@ export function openaiToGeminiCLIRequest(model, body, stream, credentials = null
 }
 
 // Wrap Gemini CLI format in Cloud Code wrapper
+function cloudProjectId(credentials) {
+  return typeof credentials?.projectId === "string" ? credentials.projectId.trim() : "";
+}
+
 function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigravity = false) {
-  const projectId = credentials?.projectId || generateProjectId();
+  const projectId = cloudProjectId(credentials);
 
   const envelope = {
-    project: projectId,
+    ...(projectId ? { project: projectId } : {}),
     model: model,
     userAgent: isAntigravity ? "antigravity" : "gemini-cli",
     requestId: isAntigravity ? `agent-${generateUUID()}` : generateRequestId(),
@@ -377,10 +380,10 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
 
 // Wrap Claude format in Cloud Code envelope for Antigravity
 function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = null, signature = DEFAULT_THINKING_AG_SIGNATURE) {
-  const projectId = credentials?.projectId || generateProjectId();
+  const projectId = cloudProjectId(credentials);
 
   const envelope = {
-    project: projectId,
+    ...(projectId ? { project: projectId } : {}),
     model: model,
     userAgent: "antigravity",
     requestId: `agent-${generateUUID()}`,

@@ -220,6 +220,12 @@ export function resolveSessionIdentity({ headers, body, connectionId, workspaceI
     return { sessionId: deriveSessionId(connectionId), ephemeral: false };
 }
 
+// The session id the client itself sent (Claude Code header/metadata, x-session-id,
+// prompt_cache_key, ...), or null. Never generates one.
+export function clientSessionIdOf(headers, body) {
+    try { return extractClientSessionId(headers, body, ""); } catch { return null; }
+}
+
 export function resolveSessionId(opts = {}) {
     return resolveSessionIdentity(opts).sessionId;
 }

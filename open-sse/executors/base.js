@@ -1,9 +1,10 @@
-import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
+import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS, CLAUDE_HEADER_TIMEOUT_MS, FETCH_CONNECT_TIMEOUT_MESSAGE } from "../config/runtimeConfig.js";
 import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
+import { recordClaudeUtilization } from "../services/usageCaps.js";
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -80,6 +81,11 @@ export class BaseExecutor {
     return body;
   }
 
+  // Override in subclass for providers that need encoded/binary request bodies.
+  prepareRequestBody(transformedBody, headers) {
+    return JSON.stringify(transformedBody);
+  }
+
   shouldRetry(status, urlIndex) {
     return status === HTTP_STATUS.RATE_LIMITED && urlIndex + 1 < this.getFallbackCount();
   }
@@ -134,29 +140,43 @@ export class BaseExecutor {
 
       if (!retryAttemptsByUrl[urlIndex]) retryAttemptsByUrl[urlIndex] = 0;
 
-      // Abort if upstream doesn't return response headers within connection timeout
+      // Abort if upstream doesn't return response headers within connection timeout.
+      // Claude header waits are not retried: 3x60s became a ~249s 502 and locked the model.
       const connectCtrl = new AbortController();
-      const timeoutMs = this.config?.timeoutMs || FETCH_CONNECT_TIMEOUT_MS;
-      const connectTimer = setTimeout(() => connectCtrl.abort(new Error("fetch connect timeout")), timeoutMs);
+      const timeoutMs = this.config?.timeoutMs
+        || (this.provider === "claude"
+          ? Math.max(FETCH_CONNECT_TIMEOUT_MS, CLAUDE_HEADER_TIMEOUT_MS)
+          : FETCH_CONNECT_TIMEOUT_MS);
+      const connectTimer = setTimeout(() => {
+        const timeoutError = new Error(FETCH_CONNECT_TIMEOUT_MESSAGE);
+        timeoutError.code = "FETCH_CONNECT_TIMEOUT";
+        connectCtrl.abort(timeoutError);
+      }, timeoutMs);
       const mergedSignal = signal ? AbortSignal.any([signal, connectCtrl.signal]) : connectCtrl.signal;
 
       try {
-        const bodyStr = JSON.stringify(transformedBody);
+        const requestBody = this.prepareRequestBody(transformedBody, headers);
+        const requestBodySize = typeof requestBody === "string"
+          ? requestBody.length
+          : requestBody?.byteLength ?? requestBody?.length ?? "?";
         const fetchT0 = Date.now();
-        dbg("FETCH", `${this.provider.toUpperCase()} → ${url} | body=${bodyStr.length}B | connectTimeout=${timeoutMs}ms`);
+        dbg("FETCH", `${this.provider.toUpperCase()} → ${url} | body=${requestBodySize}B | connectTimeout=${timeoutMs}ms`);
         const effectiveProxyOptions = forceFreshSocketByUrl[urlIndex]
           ? { ...(proxyOptions || {}), forceFreshSocket: true }
           : proxyOptions;
         const response = await proxyAwareFetch(url, {
           method: "POST",
           headers,
-          body: bodyStr,
+          body: requestBody,
           signal: mergedSignal,
           // Protocol adapters that need their own transport (opencode's TLS
           // fingerprint) override the direct path; proxies still take priority.
           ...(directFetch ? { directFetch } : {}),
         }, effectiveProxyOptions);
         clearTimeout(connectTimer);
+        if (this.provider === "claude" && credentials?.connectionId) {
+          recordClaudeUtilization(credentials.connectionId, response.headers);
+        }
         const ct = response.headers?.get?.("content-type") || "";
         const cl = response.headers?.get?.("content-length") || "?";
         dbg("FETCH", `${this.provider.toUpperCase()} ← ${response.status} | ttft=${Date.now() - fetchT0}ms | ct=${ct} | cl=${cl}`);
@@ -178,10 +198,21 @@ export class BaseExecutor {
       } catch (error) {
         clearTimeout(connectTimer);
         lastError = error;
-        const isConnectTimeout = connectCtrl.signal.aborted && error.name === "AbortError";
+        const timeoutMessage = `${error?.message || ""} ${error?.cause?.message || ""}`;
+        const isConnectTimeout = connectCtrl.signal.aborted && (
+          error?.code === "FETCH_CONNECT_TIMEOUT"
+          || error?.name === "AbortError"
+          || timeoutMessage.includes(FETCH_CONNECT_TIMEOUT_MESSAGE)
+        );
         dbg("FETCH", `${this.provider.toUpperCase()} ✖ ${error.name}: ${error.message}${isConnectTimeout ? " (connect timeout)" : ""}`);
-        // Connect timeout is internal — convert to retryable network error, don't propagate AbortError
-        if (error.name === "AbortError" && !isConnectTimeout) throw error;
+        // Header timer is one shot. Retrying it stacks minutes of silence onto one client request.
+        if (isConnectTimeout) {
+          const timeoutError = new Error(FETCH_CONNECT_TIMEOUT_MESSAGE);
+          timeoutError.code = "FETCH_CONNECT_TIMEOUT";
+          throw timeoutError;
+        }
+        // Client disconnect. Don't turn it into a 502 retry.
+        if (error.name === "AbortError") throw error;
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.

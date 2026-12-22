@@ -113,6 +113,12 @@ export async function handleSystemoneCore({
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, `Invalid JSON response from ${provider}`);
   }
 
+  // Cloudflare's REST API wraps the answer as { result: {...}, success, errors, messages }.
+  // Callers speak System One, so hand them the inner result like any other provider's.
+  if (responseBody?.result?.answers && !responseBody.answers) {
+    responseBody = responseBody.result;
+  }
+
   if (onRequestSuccess) await onRequestSuccess();
 
   const usage = responseBody?.usage;

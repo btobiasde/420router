@@ -1,5 +1,6 @@
 import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { COLORS } from "../../utils/stream.js";
+import { inferRequestedProvider } from "../../utils/clientDetector.js";
 import { canonicalizeUsage } from "../../utils/usageTracking.js";
 
 const OPTIONAL_PARAMS = [
@@ -93,6 +94,9 @@ export function buildRequestDetail(base, overrides = {}) {
     response: base.response || {},
     pxpipe: base.pxpipe || undefined,
     status: base.status || "success",
+    requestedModel: base.requestedModel || null,
+    clientTool: base.clientTool || null,
+    clientIp: base.clientIp || null,
     ...overrides
   };
 }
@@ -115,7 +119,22 @@ export function formatDoneLine({ usage, latency }) {
   return `DONE ${latency?.total ?? 0}ms${ttftStr} · ${inStr} · OUT ${outTok}`;
 }
 
-export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false }) {
+export function extractClientIp(headers) {
+  if (!headers || typeof headers !== "object") return null;
+  // nginx overwrites X-Real-IP with $remote_addr (immediate client), so it cannot
+  // be spoofed by the caller. Prefer it; fall back to the last X-Forwarded-For hop,
+  // which nginx appends via $proxy_add_x_forwarded_for.
+  const real = headers["x-real-ip"];
+  if (typeof real === "string" && real.trim()) return real.trim().slice(0, 64);
+  const fwd = headers["x-forwarded-for"];
+  if (typeof fwd === "string" && fwd.trim()) {
+    const parts = fwd.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1].slice(0, 64);
+  }
+  return null;
+}
+
+export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, requestedModel, clientTool, clientIp = null, savings = null, label = "USAGE", silent = false }) {
   if (!tokens || typeof tokens !== "object") return;
 
   const inTokens = tokens.input_tokens ?? tokens.prompt_tokens ?? 0;
@@ -143,6 +162,15 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
     timestamp: new Date().toISOString(),
     connectionId: connectionId || undefined,
     apiKey: apiKey || undefined,
-    endpoint: endpoint || null
+    endpoint: endpoint || null,
+    meta: {
+      requestedModel: requestedModel || null,
+      clientTool: clientTool || null,
+      clientIp: clientIp || null,
+      routedProvider: provider || null,
+      routedModel: model || null,
+      displayProvider: inferRequestedProvider(requestedModel) || provider || null,
+      ...(savings && typeof savings === "object" ? { savings } : {}),
+    },
   }).catch(() => {});
 }

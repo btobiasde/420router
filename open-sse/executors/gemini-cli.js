@@ -1,6 +1,7 @@
 import { BaseExecutor } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import { OAUTH_ENDPOINTS, GEMINI_CLI_API_CLIENT, geminiCLIUserAgent } from "../config/appConstants.js";
+import { googleRpcMessage } from "../utils/error.js";
 
 export class GeminiCLIExecutor extends BaseExecutor {
   constructor() {
@@ -34,22 +35,15 @@ export class GeminiCLIExecutor extends BaseExecutor {
     };
   }
 
-  // Parse RetryInfo.retryDelay from Google API 429 body to surface upstream retry hint
   parseError(response, bodyText) {
     const base = super.parseError(response, bodyText);
-    if (response.status !== 429 || !bodyText) return base;
-    try {
-      const parsed = JSON.parse(bodyText);
-      const details = parsed?.error?.details;
-      if (Array.isArray(details)) {
-        for (const d of details) {
-          if (d?.["@type"] === "type.googleapis.com/google.rpc.RetryInfo" && d?.retryDelay) {
-            base.retryAfter = d.retryDelay;
-            break;
-          }
-        }
-      }
-    } catch {}
+    const parsed = googleRpcMessage(
+      bodyText,
+      base.message,
+      "Google AI Pro and Ultra use the Antigravity provider (ag/), not Gemini CLI."
+    );
+    if (parsed.message) base.message = parsed.message;
+    if (parsed.retryAfter) base.retryAfter = parsed.retryAfter;
     return base;
   }
 

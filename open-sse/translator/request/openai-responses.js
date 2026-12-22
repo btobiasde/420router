@@ -278,6 +278,50 @@ function normalizeToolParameters(params) {
   return params;
 }
 
+function responsesInputHasUserText(input) {
+  if (typeof input === "string") return input.trim().length > 0 && input.trim() !== "...";
+  if (!Array.isArray(input) || input.length === 0) return false;
+  return input.some((item) => {
+    if (typeof item === "string") return item.trim().length > 0 && item.trim() !== "...";
+    const content = item?.content;
+    if (typeof content === "string") return content.trim().length > 0 && content.trim() !== "...";
+    if (!Array.isArray(content)) return false;
+    return content.some((part) => {
+      const text = typeof part === "string" ? part : part?.text;
+      return typeof text === "string" && text.trim().length > 0 && text.trim() !== "...";
+    });
+  });
+}
+
+function toResponsesContent(msg, contentType) {
+  const raw = msg?.content;
+  if (typeof raw === "string") {
+    return raw ? [{ type: contentType, text: raw }] : [];
+  }
+  if (Array.isArray(raw)) {
+    return raw.map((c) => {
+      if (typeof c === "string") return { type: contentType, text: c };
+      if (!c || typeof c !== "object") return null;
+      if (c.type === OPENAI_BLOCK.TEXT || c.type === RESPONSES_ITEM.INPUT_TEXT || c.type === RESPONSES_ITEM.OUTPUT_TEXT) {
+        return { type: contentType, text: c.text || "" };
+      }
+      if (c.type === OPENAI_BLOCK.IMAGE_URL) {
+        const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
+        return { type: RESPONSES_ITEM.INPUT_IMAGE, image_url: url, detail: c.image_url?.detail || "auto" };
+      }
+      if (c.type === RESPONSES_ITEM.INPUT_IMAGE) return c;
+      const text = c.text || c.content;
+      if (typeof text === "string") return { type: contentType, text };
+      return { type: contentType, text: JSON.stringify(c) };
+    }).filter(Boolean);
+  }
+  if (raw && typeof raw === "object") {
+    const text = raw.text || raw.content;
+    if (typeof text === "string" && text) return [{ type: contentType, text }];
+  }
+  return [];
+}
+
 /**
  * Build a Responses `reasoning` input item from Chat Completions assistant fields.
  * Preserves encrypted blobs needed by store=false multi-turn (Grok CLI / Codex).
@@ -319,8 +363,13 @@ function buildReasoningInputItem(msg) {
  * Convert OpenAI Chat Completions to OpenAI Responses API format
  */
 export function openaiToOpenAIResponsesRequest(model, body, stream, credentials) {
-  // Body already in Responses API format (e.g. Cursor CLI calling /chat/completions with input[])
-  if (body.input) {
+  const hasMessages = Array.isArray(body.messages) && body.messages.length > 0;
+  // Body already in Responses API format (e.g. Cursor CLI calling /chat/completions with input[]).
+  // Cursor CLI can POST /chat/completions with input[] and no messages[].
+  // An empty leftover input[] must not skip conversion of messages[] — that
+  // replaces the user prompt with Codex's "..." placeholder and the model
+  // replies "How can I help?" / "What would you like me to work on?".
+  if (responsesInputHasUserText(body.input) && !hasMessages) {
     const out = { ...body, model, stream: true };
     if (out.max_output_tokens === undefined) {
       if (out.max_completion_tokens !== undefined) out.max_output_tokens = out.max_completion_tokens;
@@ -364,24 +413,7 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
       }
 
       const contentType = msg.role === ROLE.USER ? RESPONSES_ITEM.INPUT_TEXT : RESPONSES_ITEM.OUTPUT_TEXT;
-      const content = typeof msg.content === "string"
-        ? [{ type: contentType, text: msg.content }]
-        : Array.isArray(msg.content)
-          ? msg.content.map(c => {
-            if (c.type === OPENAI_BLOCK.TEXT) return { type: contentType, text: c.text };
-            // Convert Chat Completions image_url → Responses API input_image
-            // Responses API expects: { type: "input_image", image_url: "<url string>" }
-            // Chat Completions sends: { type: "image_url", image_url: { url: "...", detail: "..." } }
-            if (c.type === OPENAI_BLOCK.IMAGE_URL) {
-              const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
-              return { type: RESPONSES_ITEM.INPUT_IMAGE, image_url: url, detail: c.image_url?.detail || "auto" };
-            }
-            if (c.type === RESPONSES_ITEM.INPUT_IMAGE) return c;
-            // Serialize any unknown type (tool_use, tool_result, thinking, etc.) as text
-            const text = c.text || c.content || JSON.stringify(c);
-            return { type: contentType, text: typeof text === "string" ? text : JSON.stringify(text) };
-          })
-          : [];
+      const content = toResponsesContent(msg, contentType);
 
       // Only push a message block if content is non-empty.
       // Assistant messages with only tool_calls have content: null — skip the
@@ -458,6 +490,8 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
   if (body.reasoning_effort !== undefined) result.reasoning = { effort: body.reasoning_effort, summary: "auto" };
   if (body.service_tier !== undefined) result.service_tier = body.service_tier;
   if (body.prompt_cache_key !== undefined) result.prompt_cache_key = body.prompt_cache_key;
+  // Keep chat messages until Codex transformRequest recovers user text, then allowlist strips them.
+  if (hasMessages) result.messages = messages;
 
   return result;
 }

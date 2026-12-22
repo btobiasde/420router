@@ -310,7 +310,7 @@ function noteUnavailableTools(body, flat, names, claude = false) {
 
 // The marker gate reads text only: a foreign system prompt plus this exact block
 // passes, so the marker is appended to the caller's own prompt rather than
-// replacing it. Values mirror a real CLI instance on this host.
+// replacing it. Values mirror a real CLI instance.
 const ENV_TAG = "<env>";
 const ENV_HEADING = "Here is some useful information about the environment you are running in:";
 const ENV_TMP_DIR = path.join(os.tmpdir(), "opencode");

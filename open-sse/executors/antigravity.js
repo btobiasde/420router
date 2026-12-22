@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import { BaseExecutor } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
-import { OAUTH_ENDPOINTS, ANTIGRAVITY_HEADERS, AG_DEFAULT_TOOLS, AG_TOOL_SUFFIX, ANTIGRAVITY_PROMPT_REWRITES } from "../config/appConstants.js";
+import { OAUTH_ENDPOINTS, ANTIGRAVITY_HEADERS, AG_DEFAULT_TOOLS, AG_TOOL_SUFFIX, ANTIGRAVITY_PROMPT_REWRITES, CLOUD_CODE_API, LOAD_CODE_ASSIST_HEADERS, LOAD_CODE_ASSIST_METADATA } from "../config/appConstants.js";
+import { googleRpcMessage } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { resolveSessionId, toNumericSessionId } from "../utils/sessionManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
@@ -89,6 +90,22 @@ function parseImageConfig(model) {
   return config;
 }
 
+function normalizeCloudProjectId(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "object" && value.id) return String(value.id).trim();
+  return "";
+}
+
+function managedOnboardTier(data) {
+  const tiers = Array.isArray(data?.allowedTiers) ? data.allowedTiers : [];
+  const usable = tiers.filter((tier) =>
+    tier && typeof tier.id === "string" && tier.id.trim() && tier.userDefinedCloudaicompanionProject !== true
+  );
+  const chosen = usable.find((tier) => tier.isDefault) || usable[0];
+  return chosen ? chosen.id.trim() : "";
+}
+
 function uuidFromSeed(seed) {
   const bytes = crypto.createHash("sha256").update(String(seed || "antigravity")).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
@@ -113,6 +130,96 @@ function buildIdeRequestId({ body, request, credentials, model, requestType }) {
 export class AntigravityExecutor extends BaseExecutor {
   constructor() {
     super("antigravity", PROVIDERS.antigravity);
+  }
+
+  async resolveProjectId(credentials, log, proxyOptions = null) {
+    const existing = normalizeCloudProjectId(credentials?.projectId);
+    if (existing) return existing;
+    const token = credentials?.accessToken;
+    if (!token) return "";
+    this._projectError = "";
+
+    try {
+      const response = await proxyAwareFetch(CLOUD_CODE_API.loadCodeAssist, {
+        method: "POST",
+        headers: {
+          ...LOAD_CODE_ASSIST_HEADERS,
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ metadata: LOAD_CODE_ASSIST_METADATA }),
+      }, proxyOptions);
+      if (!response.ok) {
+        const bodyText = await response.text();
+        this._projectError = googleRpcMessage(bodyText, `loadCodeAssist HTTP ${response.status}`).message;
+        log?.warn?.("ANTIGRAVITY", this._projectError.slice(0, 180));
+        return "";
+      }
+      const data = await response.json();
+      let projectId = normalizeCloudProjectId(data.cloudaicompanionProject);
+      if (!projectId) {
+        const tierId = managedOnboardTier(data);
+        if (tierId) {
+          for (let attempt = 1; attempt <= 5 && !projectId; attempt++) {
+            const onboardRes = await proxyAwareFetch(CLOUD_CODE_API.onboardUser, {
+              method: "POST",
+              headers: {
+                ...LOAD_CODE_ASSIST_HEADERS,
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ tierId, metadata: LOAD_CODE_ASSIST_METADATA }),
+            }, proxyOptions);
+            if (!onboardRes.ok) break;
+            const onboard = await onboardRes.json();
+            if (onboard?.done === true) {
+              projectId = normalizeCloudProjectId(onboard.response?.cloudaicompanionProject);
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+        }
+        if (!projectId) {
+          const ineligible = Array.isArray(data.ineligibleTiers) ? data.ineligibleTiers : [];
+          const blocked = ineligible.find((tier) => tier && (tier.reason === "VALIDATION_REQUIRED" || tier.reasonCode === "VALIDATION_REQUIRED"));
+          const text = blocked?.reasonMessage || blocked?.message;
+          if (typeof text === "string" && text.trim()) this._projectError = text.trim();
+        }
+      }
+      if (projectId) {
+        credentials.projectId = projectId;
+        if (credentials.connectionId) {
+          try {
+            const { updateProviderConnection } = await import("../../src/lib/db/index.js");
+            await updateProviderConnection(credentials.connectionId, { projectId });
+          } catch (err) {
+            log?.warn?.("ANTIGRAVITY", `could not persist projectId: ${err.message}`);
+          }
+        }
+      }
+      return projectId;
+    } catch (err) {
+      log?.warn?.("ANTIGRAVITY", `loadCodeAssist failed: ${err.message}`);
+      return "";
+    }
+  }
+
+  async execute(opts) {
+    const projectId = await this.resolveProjectId(opts.credentials, opts.log, opts.proxyOptions);
+    if (projectId && opts.credentials) opts.credentials.projectId = projectId;
+    if (!opts.credentials?.projectId) {
+      return {
+        response: new Response(JSON.stringify({
+          error: {
+            message: this._projectError || "Antigravity has no Code Assist project. Reconnect Antigravity OAuth under Providers, then retry.",
+            type: "auth_error",
+            code: "missing_project_id",
+          }
+        }), { status: 403, headers: { "Content-Type": "application/json" } }),
+        url: this.buildUrl(opts.model, opts.stream, 0),
+        headers: {},
+        transformedBody: opts.body,
+      };
+    }
+    return super.execute(opts);
   }
 
   // Parse Antigravity quota error to extract precise resetsAtMs from ErrorInfo/RetryInfo
@@ -147,7 +254,11 @@ export class AntigravityExecutor extends BaseExecutor {
         }
       } catch { /* fall through to default */ }
     }
-    return super.parseError(response, bodyText);
+    const base = super.parseError(response, bodyText);
+    const parsed = googleRpcMessage(bodyText, base.message);
+    if (parsed.message) base.message = parsed.message;
+    if (parsed.retryAfter) base.retryAfter = parsed.retryAfter;
+    return base;
   }
 
   buildUrl(model, stream, urlIndex = 0) {
@@ -170,7 +281,10 @@ export class AntigravityExecutor extends BaseExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
-    const projectId = credentials?.projectId || this.generateProjectId();
+    const projectId = credentials?.projectId;
+    if (!projectId) {
+      throw new Error("Antigravity project ID missing");
+    }
 
     // OpenAI clients may include stream_options even for non-streaming calls.
     // Google generateContent rejects that combination before processing the request.
