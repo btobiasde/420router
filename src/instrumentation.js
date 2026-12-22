@@ -32,5 +32,9 @@ export async function register() {
     // Weekly usage of accounts that keep a share of their limit for the owner.
     const { startReserveUsagePolling } = await import("@/lib/accountSchedule/poller.js");
     startReserveUsagePolling();
+
+    // Reset alerts, usage reads and tunnels. The root layout imports this too,
+    // but only once somebody opens the dashboard.
+    await import("@/shared/services/bootstrap.js");
   }
 }

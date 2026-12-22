@@ -13,6 +13,7 @@
 ### Fixed
 
 - Prices of Claude Opus 5.6 and Sonnet 5.6
+- Background services start with the server instead of with the first dashboard visit
 - Claude 5.6 requests with forced tool use or disabled thinking no longer fail
 
 ## 1.1.0

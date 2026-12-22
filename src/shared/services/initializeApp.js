@@ -112,6 +112,7 @@ async function runHeavyStartup() {
   configureClaudeDiscordAlerts(settings);
   configureCodexDiscordAlerts(settings);
   startClaudeUsageReader();
+  console.log("[InitApp] background services started");
 
   if (hasQuotaAutoPingEnabled(settings)) {
     import("@/shared/services/quotaAutoPing")
