@@ -9,6 +9,7 @@ First public release of 420router, based on 9Router 0.5.119.
 - New dashboard with an overview page, live view, sessions and errors
 - Accounts, templates, monthly USD limits, share links and an audit log
 - Usage hours and usage caps per provider account
+- Agent limits per provider and per model
 - Speed probes and a page for all subscription limits
 - Login through Discord and Discord alerts for early limit resets
 - Usage rollups, so statistics stay fast with hundreds of thousands of requests

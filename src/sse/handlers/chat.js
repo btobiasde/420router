@@ -18,13 +18,13 @@ import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
-import { errorResponse, unavailableResponse, rateLimitedResponse, offHoursResponse } from "open-sse/utils/error.js";
+import { buildErrorBody, errorResponse, unavailableResponse, rateLimitedResponse, offHoursResponse } from "open-sse/utils/error.js";
 import { inlineWaitMs, waitOrAbort } from "open-sse/services/rateLimitWait.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
-import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { HTTP_STATUS, AGENT_LIMIT_HEADER } from "open-sse/config/runtimeConfig.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity, clientSessionIdOf } from "open-sse/utils/sessionManager.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
@@ -37,6 +37,8 @@ import { getCodexConnectionLabel, resolveCodexGatewayConnection } from "../servi
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
+import { acquireAgentSlot, AGENT_SLOT_WAIT_MS, AGENT_LIMIT_RETRY_AFTER_S } from "../services/agentSlots.js";
+import { parseSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 
 /**
  * A lock from a 401/403 is an auth failure, not a rate limit: answering 429
@@ -53,6 +55,23 @@ function authLockResponse(credentials, provider, model) {
     HTTP_STATUS.SERVICE_UNAVAILABLE,
     `All ${provider} accounts failed authentication for ${model} (401/403) - no usable credential. Re-authorize the account.${detail}`
   );
+}
+
+// `retryAfter` in the body lets a combo whose members are all full set the header.
+function agentLimitResponse({ scope, running, max }) {
+  const body = {
+    ...buildErrorBody(HTTP_STATUS.RATE_LIMITED, `Agent limit reached for ${scope}: ${running} of ${max} running`),
+    retryAfter: new Date(Date.now() + AGENT_LIMIT_RETRY_AFTER_S * 1000).toISOString(),
+  };
+  return new Response(JSON.stringify(body), {
+    status: HTTP_STATUS.RATE_LIMITED,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "*",
+      "Retry-After": String(AGENT_LIMIT_RETRY_AFTER_S),
+      [AGENT_LIMIT_HEADER]: "1",
+    },
+  });
 }
 
 // nginx stamps the time it received the request header ($msec) as
@@ -203,6 +222,8 @@ export async function handleChat(request, clientRawRequest = null) {
           }
           return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, 0, {
             skipCrossProviderFallback: true,
+            // The judge has no other member to fall back to, so it may queue.
+            waitForSlot: !isPanel,
             apiKeyThinking,
             keyPrompt,
             liveSession,
@@ -320,6 +341,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
             }
             return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, 0, {
               skipCrossProviderFallback: true,
+              // The judge has no other member to fall back to, so it may queue.
+              waitForSlot: !isPanel && !options.skipCrossProviderFallback,
               apiKeyThinking: options.apiKeyThinking,
               keyPrompt: options.keyPrompt,
               liveSession: options.liveSession,
@@ -387,6 +410,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     if (!fb || (fb.provider === provider && fb.model === model)) return null;
     const next = `${fb.provider}/${fb.model}`;
     log.warn("ROUTING", `provider fallback ${provider}/${model} → ${next}`);
+    // The fallback target takes its own slot; do not keep this one meanwhile.
+    slot.release();
     return handleSingleModelChat(body, next, clientRawRequest, request, apiKey, fallbackDepth + 1, { ...options, requestedModel: null });
   };
 
@@ -415,172 +440,212 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastHeaders = null;
   let inlineWaitedMs = 0;
 
-  while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { ...credentialOptions, requestedModel: options.requestedModel || model });
+  // One agent slot per request, held across all account attempts. A combo member
+  // does not queue: the combo moves on to its next model.
+  const mayQueue = (options.waitForSlot ?? !options.skipCrossProviderFallback)
+    && request?.headers?.get?.("x-wait-for-slot")?.toLowerCase() !== "false";
+  const slot = await acquireAgentSlot({
+    providerId: provider,
+    modelId: parseSuffix(model).cleanModel,
+    waitMs: mayQueue ? AGENT_SLOT_WAIT_MS : 0,
+    signal: request?.signal,
+  });
+  if (options.liveSession?.timing) options.liveSession.timing.waitMs += slot.waitedMs;
+  if (slot.aborted) return errorResponse(499, "Client closed request");
+  if (slot.blocked) {
+    log.warn("CHAT", `[${provider}/${model}] agent limit reached for ${slot.blocked.scope} (${slot.blocked.running}/${slot.blocked.max})`);
+    return agentLimitResponse(slot.blocked);
+  }
+  // Set once a successful response owns the slot; it then frees it when it ends.
+  let slotHandedOver = false;
 
-    // Every account is locked, but the earliest frees within seconds (a key's
-    // per-minute limit): wait here and try again instead of failing the
-    // request. Accounts tried in this request are given another chance.
-    if (credentials?.allRateLimited && !authLockResponse(credentials, provider, model)) {
-      const waitMs = inlineWaitMs(credentials.retryAfter, inlineWaitedMs);
-      if (waitMs > 0) {
-        log.info("CHAT", `[${provider}/${model}] all accounts limited, waiting ${Math.ceil(waitMs / 1000)}s for the earliest reset`);
-        const stillThere = await waitOrAbort(waitMs, request?.signal);
-        if (!stillThere) return errorResponse(499, "Client closed request");
-        inlineWaitedMs += waitMs;
-        if (options.liveSession?.timing) options.liveSession.timing.waitMs += waitMs;
-        excludeConnectionIds.clear();
+  try {
+    while (true) {
+      const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { ...credentialOptions, requestedModel: options.requestedModel || model });
+
+      // Every account is locked, but the earliest frees within seconds (a key's
+      // per-minute limit): wait here and try again instead of failing the
+      // request. Accounts tried in this request are given another chance.
+      if (credentials?.allRateLimited && !authLockResponse(credentials, provider, model)) {
+        const waitMs = inlineWaitMs(credentials.retryAfter, inlineWaitedMs);
+        if (waitMs > 0) {
+          log.info("CHAT", `[${provider}/${model}] all accounts limited, waiting ${Math.ceil(waitMs / 1000)}s for the earliest reset`);
+          const stillThere = await waitOrAbort(waitMs, request?.signal);
+          if (!stillThere) return errorResponse(499, "Client closed request");
+          inlineWaitedMs += waitMs;
+          if (options.liveSession?.timing) options.liveSession.timing.waitMs += waitMs;
+          excludeConnectionIds.clear();
+          continue;
+        }
+      }
+
+      // All accounts unavailable — try a working provider so Claude Code / combos
+      // still answer when Gemini/Kimi/Grok/Cursor have no key or are quota'd.
+      if (!credentials || credentials.allRateLimited) {
+        const fallbackResponse = await fallbackToWorkingProvider();
+        if (fallbackResponse) return fallbackResponse;
+        const authLocked = authLockResponse(credentials, provider, model);
+        if (authLocked) {
+          log.warn("CHAT", `[${provider}/${model}] all accounts locked by authentication errors (lastErrorCode=${credentials.lastErrorCode})`);
+          return authLocked;
+        }
+        if (credentials?.offHours) {
+          log.warn("CHAT", `[${provider}/${model}] ${credentials.lastError}`);
+          return offHoursResponse(credentials.lastError, credentials.retryAfter);
+        }
+        if (credentials?.allRateLimited) {
+          // A rate limit is a 429 with the exact time the first account frees,
+          // not a 503: clients (Claude Code) then wait and resend on their own.
+          log.warn("CHAT", `[${provider}/${model}] all accounts rate limited (${credentials.retryAfterHuman})`);
+          return rateLimitedResponse(provider, model, credentials.retryAfter, credentials.retryAfterHuman);
+        }
+        if (excludeConnectionIds.size === 0) {
+          log.warn("AUTH", `No active credentials for provider: ${provider}`);
+          return errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`);
+        }
+        log.warn("CHAT", "No more accounts available", { provider });
+        return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders);
+      }
+
+      // Account selection shown in the unified "▶" line (acc:...)
+      if (options.liveSession?.timing) options.liveSession.timing.attempts += 1;
+      const attemptStartedAt = Date.now();
+      const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
+
+      // Ensure real project ID is available for providers that need it (P0 fix: cold miss)
+      if (provider === "antigravity" && !refreshedCredentials.projectId) {
+        const pid = await getProjectIdForConnection(credentials.connectionId, refreshedCredentials.accessToken, provider);
+        if (pid) {
+          refreshedCredentials.projectId = pid;
+          // Persist to DB in background so subsequent requests have it immediately
+          updateProviderCredentials(credentials.connectionId, { projectId: pid }).catch(() => { });
+        }
+      }
+
+      // chatCore reports when this attempt's upstream call starts and ends.
+      let attemptStarted = false;
+      let attemptEnded = false;
+      let attemptSucceeded = false;
+
+      // Use shared chatCore
+      const chatSettings = await getSettings();
+      const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
+      const result = await handleChatCore({
+        body: { ...body, model: `${provider}/${model}` },
+        modelInfo: { provider, model, rule: modelInfo.rule || null },
+        requestedModel: options.clientRequestedModel || body.model || modelStr,
+        apiKeyThinking: options.apiKeyThinking,
+        keyPrompt: options.keyPrompt,
+        liveSession: options.liveSession,
+        clientSignal: request?.signal || null,
+        credentials: refreshedCredentials,
+        log,
+        clientRawRequest,
+        connectionId: credentials.connectionId,
+        onSlotStarted: () => { attemptStarted = true; },
+        onSlotReleased: () => {
+          attemptEnded = true;
+          // A failed attempt keeps the slot for the next account.
+          if (attemptSucceeded) slot.release();
+        },
+        userAgent,
+        apiKey,
+        ccFilterNaming: !!chatSettings.ccFilterNaming,
+        rtkEnabled: !!chatSettings.rtkEnabled,
+        headroomEnabled: !!chatSettings.headroomEnabled,
+        headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
+        headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
+        headroomTimeoutMs: chatSettings.headroomTimeoutMs,
+        headroomMaxPayloadBytes: chatSettings.headroomMaxPayloadBytes,
+        headroomCacheSafe: chatSettings.headroomCacheSafe !== false,
+        cavemanEnabled: !!chatSettings.cavemanEnabled,
+        cavemanLevel: chatSettings.cavemanLevel || "full",
+        ponytailEnabled: !!chatSettings.ponytailEnabled,
+        ponytailLevel: chatSettings.ponytailLevel || "full",
+        customPromptEnabled: !!chatSettings.customPromptEnabled,
+        customPrompt: chatSettings.customPrompt || "",
+        pxpipeEnabled: !!chatSettings.pxpipeEnabled,
+        pxpipeMinChars: chatSettings.pxpipeMinChars,
+        pxpipeTimeoutMs: chatSettings.pxpipeTimeoutMs,
+        // Lazily warms the in-process module on first use; null when not installed (fail-open)
+        pxpipeTransform: chatSettings.pxpipeEnabled ? await getPxpipeTransform() : null,
+        onPxpipeEvent: appendPxpipeEvent,
+        providerThinking,
+        // Per-provider user overrides (custom headers / connect timeout) from settings
+        providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
+        // Detect source format by endpoint + body
+        sourceFormatOverride: request?.url ? detectFormatByEndpoint(new URL(request.url).pathname, body) : null,
+        onCredentialsRefreshed: async (newCreds) => {
+          await updateProviderCredentials(credentials.connectionId, {
+            ...newCreds,
+            existingProviderSpecificData: credentials.providerSpecificData,
+            testStatus: "active"
+          });
+        },
+        // 401 retry in chatCore reads the freshest row here, so a token rotated
+        // by the quota ping since account selection is used instead of a refresh.
+        reloadCredentials: async () => {
+          if (!credentials.connectionId) return null;
+          const fresh = await getProviderConnectionById(credentials.connectionId).catch(() => null);
+          if (!fresh) return null;
+          return {
+            accessToken: fresh.accessToken,
+            refreshToken: fresh.refreshToken,
+            apiKey: fresh.apiKey,
+            idToken: fresh.idToken,
+            expiresAt: fresh.expiresAt || fresh.tokenExpiresAt,
+            lastRefreshAt: fresh.lastRefreshAt,
+          };
+        },
+        onRequestSuccess: async () => {
+          await clearAccountError(credentials.connectionId, credentials, model);
+          // "Consecutive" strikes: a success clears the breaker for this pair.
+          clearAntigravityStrikes(credentials.connectionId, model);
+        }
+      });
+
+      if (result.success) {
+        slotHandedOver = true;
+        attemptSucceeded = true;
+        // Already over (non-stream, aborted), or answered without an upstream call.
+        if (attemptEnded || !attemptStarted) slot.release();
+        return result.response;
+      }
+
+      // Client closed the request: nothing left to serve, no account to blame.
+      if (result.status === 499 || request?.signal?.aborted) return result.response;
+
+      // Antigravity 409/429: refresh live quota to get exact resetAt before locking
+      let quotaResetMs = null;
+      let resetsAtMs = result.resetsAtMs;
+      if (provider === "antigravity" && (result.status === 409 || result.status === 429)) {
+        quotaResetMs = await handleAntigravityQuotaError(
+          credentials.connectionId, result.status, model,
+          refreshedCredentials.accessToken, credentials.providerSpecificData
+        );
+        if (quotaResetMs) resetsAtMs = quotaResetMs;
+      }
+
+      // Exhausted Antigravity model is blocked only in RAM cache until upstream resetAt.
+      // Do not persist a modelLock_* for this path.
+      const shouldFallback = provider === "antigravity" && quotaResetMs
+        ? true
+        : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs, result.lockScope)).shouldFallback;
+
+      if (shouldFallback) {
+        log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
+        excludeConnectionIds.add(credentials.connectionId);
+        // Time lost on this account counts as waiting, not as router work.
+        if (options.liveSession?.timing) options.liveSession.timing.waitMs += Date.now() - attemptStartedAt;
+        lastError = result.error;
+        lastStatus = result.status;
+        lastHeaders = upstreamResponseHeaders(result.response?.headers);
         continue;
       }
+
+      return result.response;
     }
-
-    // All accounts unavailable — try a working provider so Claude Code / combos
-    // still answer when Gemini/Kimi/Grok/Cursor have no key or are quota'd.
-    if (!credentials || credentials.allRateLimited) {
-      const fallbackResponse = await fallbackToWorkingProvider();
-      if (fallbackResponse) return fallbackResponse;
-      const authLocked = authLockResponse(credentials, provider, model);
-      if (authLocked) {
-        log.warn("CHAT", `[${provider}/${model}] all accounts locked by authentication errors (lastErrorCode=${credentials.lastErrorCode})`);
-        return authLocked;
-      }
-      if (credentials?.offHours) {
-        log.warn("CHAT", `[${provider}/${model}] ${credentials.lastError}`);
-        return offHoursResponse(credentials.lastError, credentials.retryAfter);
-      }
-      if (credentials?.allRateLimited) {
-        // A rate limit is a 429 with the exact time the first account frees,
-        // not a 503: clients (Claude Code) then wait and resend on their own.
-        log.warn("CHAT", `[${provider}/${model}] all accounts rate limited (${credentials.retryAfterHuman})`);
-        return rateLimitedResponse(provider, model, credentials.retryAfter, credentials.retryAfterHuman);
-      }
-      if (excludeConnectionIds.size === 0) {
-        log.warn("AUTH", `No active credentials for provider: ${provider}`);
-        return errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`);
-      }
-      log.warn("CHAT", "No more accounts available", { provider });
-      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders);
-    }
-
-    // Account selection shown in the unified "▶" line (acc:...)
-    if (options.liveSession?.timing) options.liveSession.timing.attempts += 1;
-    const attemptStartedAt = Date.now();
-    const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
-
-    // Ensure real project ID is available for providers that need it (P0 fix: cold miss)
-    if (provider === "antigravity" && !refreshedCredentials.projectId) {
-      const pid = await getProjectIdForConnection(credentials.connectionId, refreshedCredentials.accessToken, provider);
-      if (pid) {
-        refreshedCredentials.projectId = pid;
-        // Persist to DB in background so subsequent requests have it immediately
-        updateProviderCredentials(credentials.connectionId, { projectId: pid }).catch(() => { });
-      }
-    }
-
-    // Use shared chatCore
-    const chatSettings = await getSettings();
-    const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
-    const result = await handleChatCore({
-      body: { ...body, model: `${provider}/${model}` },
-      modelInfo: { provider, model, rule: modelInfo.rule || null },
-      requestedModel: options.clientRequestedModel || body.model || modelStr,
-      apiKeyThinking: options.apiKeyThinking,
-      keyPrompt: options.keyPrompt,
-      liveSession: options.liveSession,
-      clientSignal: request?.signal || null,
-      credentials: refreshedCredentials,
-      log,
-      clientRawRequest,
-      connectionId: credentials.connectionId,
-      userAgent,
-      apiKey,
-      ccFilterNaming: !!chatSettings.ccFilterNaming,
-      rtkEnabled: !!chatSettings.rtkEnabled,
-      headroomEnabled: !!chatSettings.headroomEnabled,
-      headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
-      headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
-      headroomTimeoutMs: chatSettings.headroomTimeoutMs,
-      headroomMaxPayloadBytes: chatSettings.headroomMaxPayloadBytes,
-      headroomCacheSafe: chatSettings.headroomCacheSafe !== false,
-      cavemanEnabled: !!chatSettings.cavemanEnabled,
-      cavemanLevel: chatSettings.cavemanLevel || "full",
-      ponytailEnabled: !!chatSettings.ponytailEnabled,
-      ponytailLevel: chatSettings.ponytailLevel || "full",
-      customPromptEnabled: !!chatSettings.customPromptEnabled,
-      customPrompt: chatSettings.customPrompt || "",
-      pxpipeEnabled: !!chatSettings.pxpipeEnabled,
-      pxpipeMinChars: chatSettings.pxpipeMinChars,
-      pxpipeTimeoutMs: chatSettings.pxpipeTimeoutMs,
-      // Lazily warms the in-process module on first use; null when not installed (fail-open)
-      pxpipeTransform: chatSettings.pxpipeEnabled ? await getPxpipeTransform() : null,
-      onPxpipeEvent: appendPxpipeEvent,
-      providerThinking,
-      // Per-provider user overrides (custom headers / connect timeout) from settings
-      providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
-      // Detect source format by endpoint + body
-      sourceFormatOverride: request?.url ? detectFormatByEndpoint(new URL(request.url).pathname, body) : null,
-      onCredentialsRefreshed: async (newCreds) => {
-        await updateProviderCredentials(credentials.connectionId, {
-          ...newCreds,
-          existingProviderSpecificData: credentials.providerSpecificData,
-          testStatus: "active"
-        });
-      },
-      // 401 retry in chatCore reads the freshest row here, so a token rotated
-      // by the quota ping since account selection is used instead of a refresh.
-      reloadCredentials: async () => {
-        if (!credentials.connectionId) return null;
-        const fresh = await getProviderConnectionById(credentials.connectionId).catch(() => null);
-        if (!fresh) return null;
-        return {
-          accessToken: fresh.accessToken,
-          refreshToken: fresh.refreshToken,
-          apiKey: fresh.apiKey,
-          idToken: fresh.idToken,
-          expiresAt: fresh.expiresAt || fresh.tokenExpiresAt,
-          lastRefreshAt: fresh.lastRefreshAt,
-        };
-      },
-      onRequestSuccess: async () => {
-        await clearAccountError(credentials.connectionId, credentials, model);
-        // "Consecutive" strikes: a success clears the breaker for this pair.
-        clearAntigravityStrikes(credentials.connectionId, model);
-      }
-    });
-
-    if (result.success) return result.response;
-
-    // Client closed the request: nothing left to serve, no account to blame.
-    if (result.status === 499 || request?.signal?.aborted) return result.response;
-
-    // Antigravity 409/429: refresh live quota to get exact resetAt before locking
-    let quotaResetMs = null;
-    let resetsAtMs = result.resetsAtMs;
-    if (provider === "antigravity" && (result.status === 409 || result.status === 429)) {
-      quotaResetMs = await handleAntigravityQuotaError(
-        credentials.connectionId, result.status, model,
-        refreshedCredentials.accessToken, credentials.providerSpecificData
-      );
-      if (quotaResetMs) resetsAtMs = quotaResetMs;
-    }
-
-    // Exhausted Antigravity model is blocked only in RAM cache until upstream resetAt.
-    // Do not persist a modelLock_* for this path.
-    const shouldFallback = provider === "antigravity" && quotaResetMs
-      ? true
-      : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs, result.lockScope)).shouldFallback;
-
-    if (shouldFallback) {
-      log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
-      excludeConnectionIds.add(credentials.connectionId);
-      // Time lost on this account counts as waiting, not as router work.
-      if (options.liveSession?.timing) options.liveSession.timing.waitMs += Date.now() - attemptStartedAt;
-      lastError = result.error;
-      lastStatus = result.status;
-      lastHeaders = upstreamResponseHeaders(result.response?.headers);
-      continue;
-    }
-
-    return result.response;
+  } finally {
+    if (!slotHandedOver) slot.release();
   }
 }

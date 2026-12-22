@@ -96,6 +96,7 @@ docker run -d --name 420router -p 20128:20128 \
 - **Combos**: one model name for a chain of models, with fallback, round robin, smart routing or fusion
 - **Several accounts per provider**, with priorities, sticky sessions and automatic failover on rate limits
 - **Usage hours**: share an account with its owner by allowing it only on certain days and times, with a weekly reserve that respects the provider's reset
+- **Agent limits**: a maximum number of requests running at the same time, per provider and per model
 - **Usage caps** per account, so the router stops before a subscription limit does
 - **Format translation** between OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini and provider-specific protocols
 - **Proxy pools** per connection

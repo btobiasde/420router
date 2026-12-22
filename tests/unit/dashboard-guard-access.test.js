@@ -93,3 +93,16 @@ describe("dashboard sessions of disabled users", () => {
     expect(response).toBe(mocks.nextResponse);
   });
 });
+
+describe("agent limits route", () => {
+  it("is closed to non-admin users and open to admins", async () => {
+    mocks.getUserById.mockResolvedValue({ id: "u1", isActive: true, role: "user" });
+    mocks.getDashboardAuthSession.mockResolvedValue({ role: "user", userId: "u1" });
+    for (const method of ["GET", "PUT"]) {
+      const response = await proxy({ ...request("/api/providers/claude/agent-limits", {}, "jwt"), method });
+      expect(response.status).toBe(403);
+    }
+    mocks.getUserById.mockResolvedValue({ id: "a1", isActive: true, role: "admin" });
+    expect(await proxy(request("/api/providers/claude/agent-limits", {}, "jwt"))).toBe(mocks.nextResponse);
+  });
+});

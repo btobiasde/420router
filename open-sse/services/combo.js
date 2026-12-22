@@ -4,6 +4,7 @@
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
 import { unavailableResponse } from "../utils/error.js";
+import { AGENT_LIMIT_HEADER } from "../config/runtimeConfig.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { parseModel } from "./model.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
@@ -887,6 +888,8 @@ export async function handleFusionChat({ body, models, handleSingleModel, log, c
   // 3. Degrade gracefully when the panel is too thin to fuse.
   if (answers.length === 0) {
     log.warn("FUSION", "All panel models failed");
+    // Every panel model was at its agent limit: keep the 429 and its Retry-After.
+    if (settled.filter((r) => r?.headers?.get?.(AGENT_LIMIT_HEADER)).length === panel.length) return settled[0];
     return new Response(
       JSON.stringify({ error: { message: "All fusion panel models failed" } }),
       { status: 503, headers: { "Content-Type": "application/json" } }

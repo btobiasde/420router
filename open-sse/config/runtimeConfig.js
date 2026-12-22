@@ -162,3 +162,6 @@ export function resolveRetryEntry(entry) {
 export const SKIP_PATTERNS = [
   "Please write a 5-10 word title for the following conversation:"
 ];
+
+// Marks the 429 of a full agent limit, so fusion can tell it from other failures.
+export const AGENT_LIMIT_HEADER = "x-9r-agent-limit";

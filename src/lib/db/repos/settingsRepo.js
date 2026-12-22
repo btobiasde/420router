@@ -76,6 +76,8 @@ const DEFAULT_SETTINGS = {
   pxpipeTimeoutMs: 15000,
   // Per-provider user header overrides applied at dispatch: { [providerId]: { headers: {..} } }
   providerOverrides: {},
+  // { [providerId]: { max: number|null, models: { [modelId]: number } } }
+  agentLimits: {},
   // One Discord webhook for every Claude account. Compared against usage reads
   // the router already makes; it does not poll Anthropic on its own.
   claudeDiscordAlerts: {

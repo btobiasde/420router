@@ -18,6 +18,8 @@ import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
 import ConnectionRow from "./ConnectionRow";
 import CustomConfigCard from "./CustomConfigCard";
+import AgentLimitsCard from "./AgentLimitsCard";
+import { buildModelOptions } from "./agentLimitsForm";
 import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButton.js";
 import MinimaxLeaseButton from "../components/MinimaxLeaseButton.js";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
@@ -1820,6 +1822,22 @@ export default function ProviderDetailPage() {
           )}
         </Card>
       )}
+
+      <AgentLimitsCard
+        key={providerId}
+        providerId={providerId}
+        modelOptions={buildModelOptions([
+          ...(isCompatible ? [] : [...models, ...kiloFreeModels]),
+          ...getProviderCustomModelRows({
+            customModels,
+            modelAliases,
+            providerAlias: providerStorageAlias,
+            builtInModels: isCompatible ? [] : models,
+            type: null,
+          }),
+        ])}
+        modelPrefixes={[providerStorageAlias, providerDisplayAlias, providerId]}
+      />
 
       <Card title="MODELS" padding="md">
         {!isCompatible && (

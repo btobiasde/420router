@@ -68,7 +68,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null }) {
   const { provider, model } = modelInfo;
   const originalModel = requestedModel || clientRawRequest?.body?.model || body?.model;
   const requestStartTime = Date.now();
@@ -416,6 +416,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Every end path calls releaseSlot; only the first call counts, so a request can
   // never be released twice and free the slot of another request.
   trackPendingRequest(model, provider, connectionId, true, false, clientTool);
+  onSlotStarted?.();
   let slotHeld = true;
   let clientAbortListener = null;
   const slotLeakTimer = setTimeout(() => {
@@ -429,6 +430,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     clearTimeout(slotLeakTimer);
     if (clientAbortListener) clientSignal?.removeEventListener?.("abort", clientAbortListener);
     trackPendingRequest(model, provider, connectionId, false, error, clientTool);
+    onSlotReleased?.();
   }
   appendRequestLog({ model, provider, connectionId, status: "PENDING" }).catch(() => { });
   const sessionHandle = beginSessionRequest({

@@ -16,6 +16,7 @@ export default function Modal({
   closeOnOverlay = true,
   showTrafficLights = false,
   className,
+  initialFocusRef,
 }) {
   const panelRef = useRef(null);
   const [mounted, setMounted] = useState(false);
@@ -53,7 +54,7 @@ export default function Modal({
   };
 
   const active = isOpen && mounted;
-  useDialogBehavior({ isOpen: active, onClose, panelRef });
+  useDialogBehavior({ isOpen: active, onClose, panelRef, initialFocusRef });
 
   if (!visible || !mounted) return null;
 
