@@ -11,6 +11,9 @@ const DEFAULT_SETTINGS = {
   tunnelProvider: "cloudflare",
   tailscaleEnabled: false,
   tailscaleUrl: "",
+  netbirdEnabled: false,
+  netbirdUrl: "",
+  netbirdHostname: "",
   stickyRoundRobinLimit: 3,
   providerStrategies: {},
   quotaVisibility: {},
@@ -33,6 +36,10 @@ const DEFAULT_SETTINGS = {
   oidcClientSecret: "",
   oidcScopes: "openid profile email",
   oidcLoginLabel: "Sign in with OIDC",
+  discordEnabled: false,
+  discordClientId: "",
+  discordClientSecret: "",
+  discordAdminIds: [],
   samlEntryPoint: "",
   samlIssuer: "urn:9router:sp",
   samlCert: "",
@@ -54,6 +61,8 @@ const DEFAULT_SETTINGS = {
   headroomUrl: DEFAULT_HEADROOM_URL,
   headroomCompressUserMessages: false,
   headroomTimeoutMs: 3000,
+  headroomMaxPayloadBytes: 262144,
+  headroomCacheSafe: true,
   cavemanEnabled: false,
   cavemanLevel: "full",
   ponytailEnabled: false,
@@ -67,6 +76,21 @@ const DEFAULT_SETTINGS = {
   pxpipeTimeoutMs: 15000,
   // Per-provider user header overrides applied at dispatch: { [providerId]: { headers: {..} } }
   providerOverrides: {},
+  // One Discord webhook for every Claude account. Compared against usage reads
+  // the router already makes; it does not poll Anthropic on its own.
+  claudeDiscordAlerts: {
+    enabled: false,
+    webhookUrl: "",
+    roleIds: "",
+    content: "Claude limits just reset.\n{summary}",
+  },
+  // Same webhook as Claude unless its own URL is set; watches the Codex usage reads.
+  codexDiscordAlerts: {
+    enabled: false,
+    webhookUrl: "",
+    roleIds: "",
+    content: "Codex limits just reset early.\n{summary}",
+  },
 };
 
 async function readRaw() {

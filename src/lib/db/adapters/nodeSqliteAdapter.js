@@ -23,6 +23,7 @@ export async function createNodeSqliteAdapter(filePath) {
   db.exec(PRAGMA_SQL);
 
   const stmtCache = new Map();
+  let transactionDepth = 0;
   function prepare(sql) {
     let stmt = stmtCache.get(sql);
     if (!stmt) {
@@ -62,7 +63,25 @@ export async function createNodeSqliteAdapter(filePath) {
     },
     exec(sql) { return db.exec(sql); },
     transaction(fn) {
-      // node:sqlite has no transaction wrapper. Use SAVEPOINT for nested support.
+      // node:sqlite has no transaction wrapper. The outermost one takes the write
+      // lock up front: a transaction that reads first and then writes fails at
+      // once, ignoring busy_timeout, if another process wrote in between (two
+      // containers share the database during a deploy). Nested ones are savepoints.
+      // The depth is counted here because db.isTransaction needs Node 22.16.
+      if (transactionDepth === 0) {
+        db.exec("BEGIN IMMEDIATE");
+        transactionDepth = 1;
+        try {
+          const r = fn();
+          db.exec("COMMIT");
+          return r;
+        } catch (e) {
+          try { db.exec("ROLLBACK"); } catch {}
+          throw e;
+        } finally {
+          transactionDepth = 0;
+        }
+      }
       const sp = `sp_${Math.random().toString(36).slice(2)}`;
       db.exec(`SAVEPOINT ${sp}`);
       try {

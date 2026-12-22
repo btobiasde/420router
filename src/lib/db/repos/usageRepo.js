@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { EventEmitter } from "events";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
+import { ROLLUP_BUCKET_MS, bucketKey, rollupKeyToMs } from "./providerInsights.js";
+import { usageSource } from "./usageRollup.js";
 
 function maskApiKey(key) {
   if (!key || typeof key !== "string") return null;
@@ -11,7 +14,6 @@ function maskApiKey(key) {
   return trimmed.slice(0, 8) + "***" + trimmed.slice(-4);
 }
 
-const PENDING_TIMEOUT_MS = 60 * 1000;
 const RING_CAP = 50;
 const CONN_CACHE_TTL_MS = 30 * 1000;
 const PERIOD_MS = { "24h": 86400000, "7d": 604800000, "30d": 2592000000, "60d": 5184000000 };
@@ -34,6 +36,15 @@ const pendingTimers = global._pendingTimers;
 const recentRing = global._recentRing;
 const connCache = global._connectionMapCache;
 const statsEmitTimers = global._statsEmitTimers;
+// Live in-flight requests per connection (sum over models). Used by the quota
+// view and account selection for connections with a concurrency cap.
+export function getInFlightCount(connectionId) {
+  const models = pendingRequests.byAccount[connectionId];
+  if (!models) return 0;
+  let total = 0;
+  for (const count of Object.values(models)) total += count || 0;
+  return total;
+}
 
 export const statsEmitter = global._statsEmitter;
 
@@ -80,6 +91,7 @@ function aggregateEntryToDay(day, entry) {
   day.byAccount ||= {};
   day.byApiKey ||= {};
   day.byEndpoint ||= {};
+  day.byClient ||= {};
 
   if (entry.provider) addToCounter(day.byProvider, entry.provider, vals);
 
@@ -97,6 +109,11 @@ function aggregateEntryToDay(day, entry) {
   const endpoint = entry.endpoint || "Unknown";
   const epKey = `${endpoint}|${entry.model}|${entry.provider || "unknown"}`;
   addToCounter(day.byEndpoint, epKey, { ...vals, meta: { endpoint, rawModel: entry.model, provider: entry.provider } });
+
+  const clientIp = entry.meta?.clientIp || entry.clientIp || "no-ip";
+  const clientApiKey = entry.apiKey && typeof entry.apiKey === "string" ? entry.apiKey : "no-key";
+  const clKey = `${clientIp}|${clientApiKey}|${entry.model}|${entry.provider || "unknown"}`;
+  addToCounter(day.byClient, clKey, { ...vals, meta: { clientIp, apiKey: entry.apiKey || null, clientName: entry.meta?.clientName || null, rawModel: entry.model, provider: entry.provider } });
 }
 
 function pushToRing(entry) {
@@ -104,6 +121,35 @@ function pushToRing(entry) {
   if (recentRing.items.length > RING_CAP) {
     recentRing.items = recentRing.items.slice(-RING_CAP);
   }
+}
+
+function mapHistoryToRecentRequest(e) {
+  const t = e.tokens || {};
+  const meta = e.meta || {};
+  return {
+    timestamp: e.timestamp,
+    model: e.model,
+    provider: e.provider || meta.routedProvider || "",
+    promptTokens: t.prompt_tokens || t.input_tokens || 0,
+    completionTokens: t.completion_tokens || t.output_tokens || 0,
+    cachedTokens: t.cached_tokens || t.cache_read_input_tokens || 0,
+    status: e.status || "ok",
+    requestedModel: meta.requestedModel || null,
+    clientTool: meta.clientTool || null,
+    displayProvider: meta.displayProvider || null,
+  };
+}
+
+function dedupeRecentRequests(items) {
+  const seen = new Set();
+  return items.filter((e) => {
+    if (e.promptTokens === 0 && e.completionTokens === 0) return false;
+    const minute = e.timestamp ? e.timestamp.slice(0, 16) : "";
+    const key = `${e.model}|${e.provider}|${e.promptTokens}|${e.completionTokens}|${minute}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 20);
 }
 
 async function getConnectionMapCached() {
@@ -124,11 +170,12 @@ async function ensureRingInitialized() {
   recentRing.initialized = true;
   try {
     const db = await getAdapter();
-    const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ORDER BY id DESC LIMIT ?`, [RING_CAP]);
+    const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, meta FROM usageHistory ORDER BY id DESC LIMIT ?`, [RING_CAP]);
     recentRing.items = rows.reverse().map((r) => ({
       timestamp: r.timestamp, provider: r.provider, model: r.model, connectionId: r.connectionId,
       apiKey: r.apiKey, endpoint: r.endpoint, cost: r.cost, status: r.status,
       tokens: parseJson(r.tokens, {}),
+      meta: parseJson(r.meta, {}),
     }));
   } catch {}
 }
@@ -151,9 +198,10 @@ async function calculateCost(provider, model, tokens) {
   }
 }
 
-export function trackPendingRequest(model, provider, connectionId, started, error = false) {
+export function trackPendingRequest(model, provider, connectionId, started, error = false, clientTool = null) {
   const modelKey = provider ? `${model} (${provider})` : model;
   const timerKey = `${connectionId}|${modelKey}`;
+  if (!pendingRequests.byClient) pendingRequests.byClient = {};
 
   if (!pendingRequests.byModel[modelKey]) pendingRequests.byModel[modelKey] = 0;
   pendingRequests.byModel[modelKey] = Math.max(0, pendingRequests.byModel[modelKey] + (started ? 1 : -1));
@@ -171,17 +219,17 @@ export function trackPendingRequest(model, provider, connectionId, started, erro
     }
   }
 
-  if (started) {
-    clearTimeout(pendingTimers[timerKey]);
-    pendingTimers[timerKey] = setTimeout(() => {
-      delete pendingTimers[timerKey];
-      if (pendingRequests.byModel[modelKey] > 0) pendingRequests.byModel[modelKey] = 0;
-      if (connectionId && pendingRequests.byAccount[connectionId]?.[modelKey] > 0) {
-        pendingRequests.byAccount[connectionId][modelKey] = 0;
-      }
-      scheduleStatsEvent("pending");
-    }, PENDING_TIMEOUT_MS);
-  } else {
+  if (clientTool) {
+    const delta = started ? 1 : -1;
+    pendingRequests.byClient[clientTool] = Math.max(0, (pendingRequests.byClient[clientTool] || 0) + delta);
+    if (pendingRequests.byClient[clientTool] === 0) delete pendingRequests.byClient[clientTool];
+  }
+
+  // No timeout reset here: the old 60 s timer zeroed the counters of requests that
+  // were still streaming (every reasoning turn > 60 s), and their later release then
+  // took the slot of another request. Each request releases its own slot exactly
+  // once (chatCore releaseSlot, with its own last-resort timer).
+  if (pendingTimers[timerKey]) {
     clearTimeout(pendingTimers[timerKey]);
     delete pendingTimers[timerKey];
   }
@@ -207,34 +255,31 @@ export async function getActiveRequests() {
         activeRequests.push({
           model: match ? match[1] : modelKey,
           provider: match ? match[2] : "unknown",
+          clientTool: null,
           account: accountName, count,
         });
       }
     }
   }
 
+  for (const [tool, count] of Object.entries(pendingRequests.byClient || {})) {
+    if (count > 0) {
+      activeRequests.push({
+        model: tool,
+        provider: tool,
+        clientTool: tool,
+        account: "client",
+        count,
+      });
+    }
+  }
+
   await ensureRingInitialized();
-  const seen = new Set();
-  const recentRequests = [...recentRing.items]
-    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-    .map((e) => {
-      const t = e.tokens || {};
-      return {
-        timestamp: e.timestamp, model: e.model, provider: e.provider || "",
-        promptTokens: t.prompt_tokens || t.input_tokens || 0,
-        completionTokens: t.completion_tokens || t.output_tokens || 0,
-        status: e.status || "ok",
-      };
-    })
-    .filter((e) => {
-      if (e.promptTokens === 0 && e.completionTokens === 0) return false;
-      const minute = e.timestamp ? e.timestamp.slice(0, 16) : "";
-      const key = `${e.model}|${e.provider}|${e.promptTokens}|${e.completionTokens}|${minute}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, 20);
+  const recentRequests = dedupeRecentRequests(
+    [...recentRing.items]
+      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+      .map(mapHistoryToRecentRequest)
+  );
 
   const errorProvider = (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : "";
   return { activeRequests, recentRequests, errorProvider };
@@ -250,6 +295,8 @@ export async function saveRequestUsage(entry) {
     const tokens = entry.tokens || {};
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
+    const meta = entry.meta || {};
+    const clientIp = meta.clientIp || entry.clientIp || null;
 
     let inserted = false;
 
@@ -281,12 +328,12 @@ export async function saveRequestUsage(entry) {
       }
 
       db.run(
-        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, clientIp) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
-          stringifyJson(tokens), stringifyJson({}),
+          stringifyJson(tokens), stringifyJson(meta), clientIp,
         ]
       );
 
@@ -322,16 +369,18 @@ export async function getUsageHistory(filter = {}) {
 
   if (filter.provider) { conds.push("provider = ?"); params.push(filter.provider); }
   if (filter.model) { conds.push("model = ?"); params.push(filter.model); }
+  if (filter.apiKey) { conds.push("apiKey = ?"); params.push(filter.apiKey); }
+  if (filter.clientIp) { conds.push("clientIp = ?"); params.push(filter.clientIp); }
   if (filter.startDate) { conds.push("timestamp >= ?"); params.push(new Date(filter.startDate).toISOString()); }
   if (filter.endDate) { conds.push("timestamp <= ?"); params.push(new Date(filter.endDate).toISOString()); }
 
   const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-  const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ${where} ORDER BY id ASC`, params);
+  const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, clientIp FROM usageHistory ${where} ORDER BY id ASC`, params);
 
   return rows.map((r) => ({
     timestamp: r.timestamp, provider: r.provider, model: r.model,
     connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
-    cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
+    cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}), clientIp: r.clientIp || null,
   }));
 }
 
@@ -345,7 +394,64 @@ function loadDaysInRange(adapter, maxDays) {
   return adapter.all(`SELECT dateKey, data FROM usageDaily WHERE dateKey >= ? ORDER BY dateKey ASC`, [cutoffKey]);
 }
 
+// Stats are shared by every open dashboard tab and every SSE stream. Computing
+// them per caller on every finished request saturated the router's single
+// event loop, so callers within STATS_CACHE_MS get the same result and
+// concurrent callers share one in-flight computation.
+const STATS_CACHE_MS = 5000;
+if (!global._usageStatsCache) global._usageStatsCache = new Map();
+const statsCache = global._usageStatsCache;
+
+// Date.parse is cheap; `new Date()` is wrapped by Next.js at runtime and showed
+// up as ~20% of router CPU in these loops.
+function toMs(ts) {
+  if (!ts) return 0;
+  const n = Date.parse(ts);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function clearUsageStatsCache() {
+  statsCache.clear();
+}
+
 export async function getUsageStats(period = "all") {
+  const key = String(period || "all");
+  const hit = statsCache.get(key);
+  const now = Date.now();
+  if (hit?.value && now - hit.at < STATS_CACHE_MS) return withLiveFields(hit.value);
+  if (hit?.pending) return withLiveFields(await hit.pending);
+  const pending = computeUsageStats(key);
+  statsCache.set(key, { at: hit?.at || 0, value: hit?.value || null, pending });
+  try {
+    const value = await pending;
+    statsCache.set(key, { at: Date.now(), value, pending: null });
+    return withLiveFields(value);
+  } catch (error) {
+    statsCache.delete(key);
+    throw error;
+  }
+}
+
+// Pending/active requests and the error marker change between cache refreshes;
+// they are cheap, so they are always taken live.
+function withLiveFields(stats) {
+  return {
+    ...stats,
+    pending: pendingRequests,
+    errorProvider: (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : "",
+  };
+}
+
+// The buckets are grouped by the full API key. Callers get a hash instead, so a
+// stats response never contains a usable key.
+function withOpaqueIds(buckets) {
+  return Object.fromEntries(Object.entries(buckets).map(([id, value]) => [
+    id === "local-no-key" ? id : createHash("sha256").update(id).digest("hex").slice(0, 16),
+    value,
+  ]));
+}
+
+async function computeUsageStats(period) {
   const db = await getAdapter();
 
   const [{ getProviderConnections }, { getApiKeys }, { getProviderNodes }] = await Promise.all([
@@ -373,33 +479,20 @@ export async function getUsageStats(period = "all") {
   }
 
   // recentRequests from live history (last 100 entries enough for 20 deduped)
-  const recentRows = db.all(`SELECT timestamp, provider, model, tokens, status FROM usageHistory ORDER BY id DESC LIMIT 100`);
-  const seen = new Set();
-  const recentRequests = recentRows
-    .map((r) => {
-      const t = parseJson(r.tokens, {}) || {};
-      return {
-        timestamp: r.timestamp, model: r.model, provider: r.provider || "",
-        promptTokens: t.prompt_tokens || t.input_tokens || 0,
-        completionTokens: t.completion_tokens || t.output_tokens || 0,
-        cachedTokens: t.cached_tokens || t.cache_read_input_tokens || 0,
-        status: r.status || "ok",
-      };
-    })
-    .filter((e) => {
-      if (e.promptTokens === 0 && e.completionTokens === 0) return false;
-      const minute = e.timestamp ? e.timestamp.slice(0, 16) : "";
-      const key = `${e.model}|${e.provider}|${e.promptTokens}|${e.completionTokens}|${minute}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, 20);
+  const recentRows = db.all(`SELECT timestamp, provider, model, tokens, status, meta FROM usageHistory ORDER BY id DESC LIMIT 100`);
+  const recentRequests = dedupeRecentRequests(recentRows.map((r) => mapHistoryToRecentRequest({
+    timestamp: r.timestamp,
+    provider: r.provider,
+    model: r.model,
+    status: r.status,
+    tokens: parseJson(r.tokens, {}),
+    meta: parseJson(r.meta, {}),
+  })));
 
   const stats = {
     totalRequests: 0,
     totalPromptTokens: 0, totalCompletionTokens: 0, totalCachedTokens: 0, totalCost: 0,
-    byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {},
+    byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {}, byClient: {},
     last10Minutes: [],
     pending: pendingRequests,
     activeRequests: [],
@@ -437,7 +530,7 @@ export async function getUsageStats(period = "all") {
     [tenMinutesAgo.toISOString(), now.toISOString()]
   );
   for (const r of recent10) {
-    const tt = new Date(r.timestamp).getTime();
+    const tt = toMs(r.timestamp);
     const minuteStart = Math.floor(tt / 60000) * 60000;
     if (bucketMap[minuteStart]) {
       bucketMap[minuteStart].requests++;
@@ -539,6 +632,26 @@ export async function getUsageStats(period = "all") {
         stats.byEndpoint[epKey].cost += ep.cost || 0;
         if (dateKey > (stats.byEndpoint[epKey].lastUsed || "")) stats.byEndpoint[epKey].lastUsed = dateKey;
       }
+
+      for (const [clKey, cl] of Object.entries(day.byClient || {})) {
+        const clientIp = cl.clientIp || "no-ip";
+        const rawModel = cl.rawModel || "";
+        const provider = cl.provider || "";
+        const providerDisplayName = providerNodeNameMap[provider] || provider;
+        const apiKeyVal = cl.apiKey ? cl.apiKey.trim() : null;
+        const keyInfo = apiKeyVal ? apiKeyMap[apiKeyVal] : null;
+        const apiKeyMasked = maskApiKey(apiKeyVal);
+        const keyName = keyInfo?.name || (apiKeyVal ? (apiKeyMasked || apiKeyVal.slice(0, 8) + "...") : "Local (No API Key)");
+        if (!stats.byClient[clKey]) {
+          stats.byClient[clKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, clientIp, clientName: cl.clientName || null, rawModel, provider: providerDisplayName, apiKeyMasked, keyName, lastUsed: dateKey };
+        }
+        stats.byClient[clKey].requests += cl.requests || 0;
+        stats.byClient[clKey].promptTokens += cl.promptTokens || 0;
+        stats.byClient[clKey].completionTokens += cl.completionTokens || 0;
+        stats.byClient[clKey].cachedTokens += cl.cachedTokens || 0;
+        stats.byClient[clKey].cost += cl.cost || 0;
+        if (dateKey > (stats.byClient[clKey].lastUsed || "")) stats.byClient[clKey].lastUsed = dateKey;
+      }
     }
 
     // Overlay precise lastUsed timestamps from history.
@@ -550,29 +663,41 @@ export async function getUsageStats(period = "all") {
       maxDays ? Date.now() - maxDays * 86400000 : 0,
       Date.now() - OVERLAY_WINDOW_MS
     );
+    // One row per distinct key combination instead of every request in the
+    // window: the JS loop used to walk ~70k rows (and build 8 Dates each) on
+    // every stats refresh, which pinned the event loop under load.
+    const usage = usageSource(db, new Date(overlayCutoff).toISOString());
     const histRows = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint FROM usageHistory WHERE timestamp >= ?`,
-      [new Date(overlayCutoff).toISOString()]
+      `SELECT provider, model, connectionId, apiKey, endpoint, clientIp, MAX(lastAt) AS timestamp
+         FROM ${usage.sql}
+        GROUP BY 1, 2, 3, 4, 5, 6`,
+      usage.params
     );
+    const newer = (ts, prev) => !prev || toMs(ts) > toMs(prev);
     for (const e of histRows) {
       const ts = e.timestamp;
       const modelKey = e.provider ? `${e.model} (${e.provider})` : e.model;
-      if (stats.byModel[modelKey] && new Date(ts) > new Date(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = ts;
+      if (stats.byModel[modelKey] && newer(ts, stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = ts;
 
       if (e.connectionId) {
         const accountName = connectionMap[e.connectionId] || `Account ${e.connectionId.slice(0, 8)}...`;
         const accountKey = `${e.model} (${e.provider} - ${accountName})`;
-        if (stats.byAccount[accountKey] && new Date(ts) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = ts;
+        if (stats.byAccount[accountKey] && newer(ts, stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = ts;
       }
 
       const apiKeyKey = (e.apiKey && typeof e.apiKey === "string")
         ? `${e.apiKey}|${e.model}|${e.provider || "unknown"}`
         : "local-no-key";
-      if (stats.byApiKey[apiKeyKey] && new Date(ts) > new Date(stats.byApiKey[apiKeyKey].lastUsed)) stats.byApiKey[apiKeyKey].lastUsed = ts;
+      if (stats.byApiKey[apiKeyKey] && newer(ts, stats.byApiKey[apiKeyKey].lastUsed)) stats.byApiKey[apiKeyKey].lastUsed = ts;
 
       const endpoint = e.endpoint || "Unknown";
       const endpointKey = `${endpoint}|${e.model}|${e.provider || "unknown"}`;
-      if (stats.byEndpoint[endpointKey] && new Date(ts) > new Date(stats.byEndpoint[endpointKey].lastUsed)) stats.byEndpoint[endpointKey].lastUsed = ts;
+      if (stats.byEndpoint[endpointKey] && newer(ts, stats.byEndpoint[endpointKey].lastUsed)) stats.byEndpoint[endpointKey].lastUsed = ts;
+
+      if (e.clientIp) {
+        const clKey = `${e.clientIp}|${e.apiKey || "no-key"}|${e.model}|${e.provider || "unknown"}`;
+        if (stats.byClient[clKey] && newer(ts, stats.byClient[clKey].lastUsed)) stats.byClient[clKey].lastUsed = ts;
+      }
     }
   } else {
     // 24h / today: live history
@@ -584,16 +709,18 @@ export async function getUsageStats(period = "all") {
     } else {
       cutoff = new Date(Date.now() - PERIOD_MS["24h"]).toISOString();
     }
+    const usage = usageSource(db, cutoff);
     const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ?`,
-      [cutoff]
+      `SELECT provider, model, connectionId, apiKey, endpoint, clientIp,
+              SUM(requests) AS requests, SUM(promptTokens) AS promptTokens, SUM(completionTokens) AS completionTokens,
+              SUM(cachedTokens) AS cachedTokens, SUM(cost) AS cost, MAX(lastAt) AS timestamp
+         FROM ${usage.sql}
+        GROUP BY 1, 2, 3, 4, 5, 6`,
+      usage.params
     );
 
     for (const r of filtered) {
-      const tokens = parseJson(r.tokens, {}) || {};
-      const promptTokens = tokens.prompt_tokens || tokens.input_tokens || r.promptTokens || 0;
-      const completionTokens = tokens.completion_tokens || tokens.output_tokens || r.completionTokens || 0;
-      const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
+      const { promptTokens, completionTokens, cachedTokens } = r;
       const entryCost = r.cost || 0;
       const providerDisplayName = providerNodeNameMap[r.provider] || r.provider;
 
@@ -603,7 +730,7 @@ export async function getUsageStats(period = "all") {
       stats.totalCost += entryCost;
 
       if (!stats.byProvider[r.provider]) stats.byProvider[r.provider] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0 };
-      stats.byProvider[r.provider].requests++;
+      stats.byProvider[r.provider].requests += r.requests;
       stats.byProvider[r.provider].promptTokens += promptTokens;
       stats.byProvider[r.provider].completionTokens += completionTokens;
       stats.byProvider[r.provider].cachedTokens += cachedTokens;
@@ -613,12 +740,12 @@ export async function getUsageStats(period = "all") {
       if (!stats.byModel[modelKey]) {
         stats.byModel[modelKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, lastUsed: r.timestamp };
       }
-      stats.byModel[modelKey].requests++;
+      stats.byModel[modelKey].requests += r.requests;
       stats.byModel[modelKey].promptTokens += promptTokens;
       stats.byModel[modelKey].completionTokens += completionTokens;
       stats.byModel[modelKey].cachedTokens += cachedTokens;
       stats.byModel[modelKey].cost += entryCost;
-      if (new Date(r.timestamp) > new Date(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = r.timestamp;
+      if (toMs(r.timestamp) > toMs(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = r.timestamp;
 
       if (r.connectionId) {
         const accountName = connectionMap[r.connectionId] || `Account ${r.connectionId.slice(0, 8)}...`;
@@ -626,12 +753,12 @@ export async function getUsageStats(period = "all") {
         if (!stats.byAccount[accountKey]) {
           stats.byAccount[accountKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, connectionId: r.connectionId, accountName, lastUsed: r.timestamp };
         }
-        stats.byAccount[accountKey].requests++;
+        stats.byAccount[accountKey].requests += r.requests;
         stats.byAccount[accountKey].promptTokens += promptTokens;
         stats.byAccount[accountKey].completionTokens += completionTokens;
         stats.byAccount[accountKey].cachedTokens += cachedTokens;
         stats.byAccount[accountKey].cost += entryCost;
-        if (new Date(r.timestamp) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = r.timestamp;
+        if (toMs(r.timestamp) > toMs(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = r.timestamp;
       }
 
       if (r.apiKey && typeof r.apiKey === "string") {
@@ -646,15 +773,15 @@ export async function getUsageStats(period = "all") {
           stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
         }
         const ake = stats.byApiKey[akKey];
-        ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
-        if (new Date(r.timestamp) > new Date(ake.lastUsed)) ake.lastUsed = r.timestamp;
+        ake.requests += r.requests; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
+        if (toMs(r.timestamp) > toMs(ake.lastUsed)) ake.lastUsed = r.timestamp;
       } else {
         if (!stats.byApiKey["local-no-key"]) {
           stats.byApiKey["local-no-key"] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked: null, keyName: "Local (No API Key)", apiKeyKey: "local-no-key", lastUsed: r.timestamp };
         }
         const ake = stats.byApiKey["local-no-key"];
-        ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
-        if (new Date(r.timestamp) > new Date(ake.lastUsed)) ake.lastUsed = r.timestamp;
+        ake.requests += r.requests; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
+        if (toMs(r.timestamp) > toMs(ake.lastUsed)) ake.lastUsed = r.timestamp;
       }
 
       const endpoint = r.endpoint || "Unknown";
@@ -663,13 +790,42 @@ export async function getUsageStats(period = "all") {
         stats.byEndpoint[epKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, endpoint, rawModel: r.model, provider: providerDisplayName, lastUsed: r.timestamp };
       }
       const epe = stats.byEndpoint[epKey];
-      epe.requests++; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
-      if (new Date(r.timestamp) > new Date(epe.lastUsed)) epe.lastUsed = r.timestamp;
+      epe.requests += r.requests; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
+      if (toMs(r.timestamp) > toMs(epe.lastUsed)) epe.lastUsed = r.timestamp;
+
+      const clientIp = r.clientIp || "no-ip";
+      if (clientIp !== "no-ip") {
+        const apiKeyVal = r.apiKey && typeof r.apiKey === "string" ? r.apiKey.trim() : null;
+        const keyInfo = apiKeyVal ? apiKeyMap[apiKeyVal] : null;
+        const apiKeyMasked = maskApiKey(apiKeyVal);
+        const keyName = keyInfo?.name || (apiKeyVal ? (apiKeyMasked || apiKeyVal.slice(0, 8) + "...") : "Local (No API Key)");
+        const clKey = `${clientIp}|${r.apiKey || "no-key"}|${r.model}|${r.provider || "unknown"}`;
+        if (!stats.byClient[clKey]) {
+          stats.byClient[clKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, clientIp, clientName: null, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, lastUsed: r.timestamp };
+        }
+        const cle = stats.byClient[clKey];
+        cle.requests += r.requests; cle.promptTokens += promptTokens; cle.completionTokens += completionTokens; cle.cachedTokens += cachedTokens; cle.cost += entryCost;
+        if (toMs(r.timestamp) > toMs(cle.lastUsed)) cle.lastUsed = r.timestamp;
+      }
     }
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
+  stats.byApiKey = withOpaqueIds(stats.byApiKey);
+  stats.byClient = withOpaqueIds(stats.byClient);
   return stats;
+}
+
+// Usage since startMs, one row per 10-minute bucket.
+function usagePerBucket(db, startMs) {
+  const usage = usageSource(db, new Date(startMs).toISOString());
+  return db.all(
+    `SELECT bucket, SUM(requests) AS requests, SUM(promptTokens) AS promptTokens,
+            SUM(completionTokens) AS completionTokens, SUM(cost) AS cost
+       FROM ${usage.sql}
+      GROUP BY bucket`,
+    usage.params
+  );
 }
 
 export async function getChartData(period = "7d") {
@@ -686,18 +842,15 @@ export async function getChartData(period = "7d") {
     const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
     const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
 
-    const rows = db.all(
-      `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?`,
-      [new Date(startTime).toISOString()]
-    );
+    const rows = usagePerBucket(db, startTime);
     for (const r of rows) {
-      const t = new Date(r.timestamp).getTime();
+      const t = Math.max(startTime, rollupKeyToMs(r.bucket));
       if (t < startTime || t >= endTime) continue;
       const idx = Math.floor((t - startTime) / bucketMs);
       if (idx >= 0 && idx < bucketCount) {
         buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
         buckets[idx].cost += r.cost || 0;
-        buckets[idx].requests += 1;
+        buckets[idx].requests += r.requests;
       }
     }
     return buckets;
@@ -708,19 +861,19 @@ export async function getChartData(period = "7d") {
     const bucketMs = 3600000;
     const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
     const startTime = now - bucketCount * bucketMs;
-    const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
+    // Bars start on the 10-minute grid of the usage rollup. The oldest bar also
+    // takes the partial slot before it, so the bars add up to exactly 24 hours.
+    const gridStart = bucketKey(startTime, ROLLUP_BUCKET_MS) + ROLLUP_BUCKET_MS;
+    const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(gridStart + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
 
-    const rows = db.all(
-      `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?`,
-      [new Date(startTime).toISOString()]
-    );
+    const rows = usagePerBucket(db, startTime);
     for (const r of rows) {
-      const t = new Date(r.timestamp).getTime();
-      if (t < startTime || t > now) continue;
-      const idx = Math.min(Math.floor((t - startTime) / bucketMs), bucketCount - 1);
+      const t = rollupKeyToMs(r.bucket);
+      if (t > now) continue;
+      const idx = Math.max(0, Math.floor((t - gridStart) / bucketMs));
       buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
       buckets[idx].cost += r.cost || 0;
-      buckets[idx].requests += 1;
+      buckets[idx].requests += r.requests;
     }
     return buckets;
   }

@@ -32,6 +32,13 @@ function resetHealthStateOnActivation(existing, patch) {
   return normalized;
 }
 
+export async function listDistinctConnectionProviders() {
+  const db = await getAdapter();
+  return db
+    .all(`SELECT DISTINCT provider FROM providerConnections WHERE provider IS NOT NULL AND provider != ''`)
+    .map((row) => row.provider);
+}
+
 function rowToConn(row) {
   if (!row) return null;
   const extra = parseJson(row.data, {});
@@ -100,6 +107,15 @@ export async function getProviderConnections(filter = {}) {
   const list = rows.map(rowToConn);
   list.sort((a, b) => (a.priority || 999) - (b.priority || 999));
   return list;
+}
+
+export async function getConnectionNamesById(ids) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))];
+  if (list.length === 0) return new Map();
+  const db = await getAdapter();
+  const placeholders = list.map(() => "?").join(", ");
+  const rows = db.all(`SELECT id, name, email FROM providerConnections WHERE id IN (${placeholders})`, list);
+  return new Map((rows || []).map((row) => [row.id, { id: row.id, name: row.name, email: row.email }]));
 }
 
 export async function getProviderConnectionById(id) {

@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 11;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -83,12 +83,76 @@ export const TABLES = {
       machineId: "TEXT",
       isActive: "INTEGER DEFAULT 1",
       createdAt: "TEXT NOT NULL",
+      forceModel: "TEXT",
+      forceThinking: "TEXT",
+      forceRules: "TEXT",
+      ownerUserId: "TEXT",
       // Per-key access control. Additive columns, picked up by
       // syncSchemaFromTables() on boot; existing rows read as unrestricted (0).
       accessRestricted: "INTEGER DEFAULT 0",
       accessAllow: "TEXT",
+      // Per-key system instruction, injected after the global custom prompt.
+      customPrompt: "TEXT",
+      // Requests per minute. NULL means no request rate limit.
+      requestLimit: "INTEGER",
     },
-    indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)",
+      "CREATE INDEX IF NOT EXISTS idx_ak_owner ON apiKeys(ownerUserId)",
+    ],
+  },
+  plans: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      name: "TEXT NOT NULL UNIQUE",
+      tokenLimit: "INTEGER",
+      providerLimits: "TEXT NOT NULL",
+      // Spend limit template JSON (rules, blocked, allowOnly). Legacy token
+      // columns stay for old rows but are no longer used for enforcement.
+      limits: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+  },
+  users: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      username: "TEXT NOT NULL UNIQUE",
+      passwordHash: "TEXT NOT NULL",
+      role: "TEXT NOT NULL",
+      planId: "TEXT",
+      isActive: "INTEGER DEFAULT 1",
+      tokenLimit: "INTEGER",
+      providerLimits: "TEXT",
+      // Account (person) fields. loginEnabled=0 means dashboard login is off;
+      // passwordHash then holds an unusable random hash.
+      displayName: "TEXT",
+      note: "TEXT",
+      loginEnabled: "INTEGER DEFAULT 0",
+      limits: "TEXT",
+      discordId: "TEXT",
+      lastLoginAt: "TEXT",
+      sessionVersion: "INTEGER DEFAULT 0",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_discordId ON users(discordId)",
+    ],
+  },
+  access_audit: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      at: "TEXT NOT NULL",
+      actorUserId: "TEXT",
+      actorUsername: "TEXT",
+      targetUserId: "TEXT",
+      targetUsername: "TEXT",
+      action: "TEXT NOT NULL",
+      detail: "TEXT",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_access_audit_id ON access_audit(id DESC)"],
   },
   combos: {
     columns: {
@@ -125,12 +189,17 @@ export const TABLES = {
       status: "TEXT",
       tokens: "TEXT",
       meta: "TEXT",
+      clientIp: "TEXT",
     },
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_uh_ts ON usageHistory(timestamp DESC)",
       "CREATE INDEX IF NOT EXISTS idx_uh_provider ON usageHistory(provider)",
       "CREATE INDEX IF NOT EXISTS idx_uh_model ON usageHistory(model)",
+      "CREATE INDEX IF NOT EXISTS idx_uh_ts_provider_cost ON usageHistory(timestamp, provider, cost)",
+      "CREATE INDEX IF NOT EXISTS idx_uh_ts_model_provider_cost ON usageHistory(timestamp, model, provider, cost)",
       "CREATE INDEX IF NOT EXISTS idx_uh_conn ON usageHistory(connectionId)",
+      "CREATE INDEX IF NOT EXISTS idx_uh_apikey ON usageHistory(apiKey)",
+      "CREATE INDEX IF NOT EXISTS idx_uh_clientip ON usageHistory(clientIp)",
     ],
   },
   usageDaily: {
@@ -138,6 +207,39 @@ export const TABLES = {
       dateKey: "TEXT PRIMARY KEY",
       data: "TEXT NOT NULL",
     },
+  },
+  share_links: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      apiKeyId: "TEXT NOT NULL",
+      secretHash: "TEXT NOT NULL",
+      createdAt: "TEXT NOT NULL",
+      createdBy: "TEXT",
+      expiresAt: "TEXT",
+      revokedAt: "TEXT",
+      lastUsedAt: "TEXT",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_share_links_apiKeyId ON share_links(apiKeyId)"],
+  },
+  // Live sessions (one row per conversation, metrics only, no content).
+  // Written from memory every few seconds by open-sse/services/liveSessions.js.
+  sessions: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      lastSeenAt: "INTEGER NOT NULL",
+      data: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_sessions_seen ON sessions(lastSeenAt DESC)"],
+  },
+  // Operator messages to one session or to all ("*"), with the position each
+  // session received them at, so they replay byte-identically.
+  sessionInstructions: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      createdAt: "INTEGER NOT NULL",
+      data: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_si_created ON sessionInstructions(createdAt DESC)"],
   },
   requestDetails: {
     columns: {
@@ -156,7 +258,52 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_rd_conn ON requestDetails(connectionId)",
     ],
   },
+  // One row per failed upstream attempt (see repos/requestErrorsRepo.js). Added
+  // through the additive sync without a SCHEMA_VERSION bump: nothing existing
+  // changes, so the full safety backup on boot is not needed.
+  requestErrors: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      timestamp: "TEXT NOT NULL",
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      requestedModel: "TEXT",
+      connectionId: "TEXT NOT NULL DEFAULT ''",
+      keyHash: "TEXT",
+      clientTool: "TEXT",
+      status: "INTEGER NOT NULL",
+      message: "TEXT",
+      durationMs: "INTEGER",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_re_ts_dims ON requestErrors(timestamp, status, provider, model, connectionId)",
+    ],
+  },
+  probes: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      timestamp: "TEXT NOT NULL",
+      connectionId: "TEXT NOT NULL",
+      accountName: "TEXT NOT NULL DEFAULT ''",
+      model: "TEXT NOT NULL",
+      promptVersion: "INTEGER NOT NULL DEFAULT 1",
+      ok: "INTEGER NOT NULL DEFAULT 0",
+      ttftMs: "INTEGER",
+      genMs: "INTEGER",
+      totalMs: "INTEGER",
+      outputTokens: "INTEGER",
+      reasoningTokens: "INTEGER",
+      tps: "REAL",
+      status: "TEXT NOT NULL DEFAULT 'ok'",
+      error: "TEXT",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_probes_ts ON probes(timestamp DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_probes_conn_ts ON probes(connectionId, timestamp DESC)",
+    ],
+  },
 };
+
 
 export function buildCreateTableSql(name, def) {
   const cols = Object.entries(def.columns).map(([k, v]) => `${k} ${v}`);
