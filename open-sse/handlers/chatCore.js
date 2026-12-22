@@ -242,7 +242,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       }
     }
     // Normalize newer Cowork/CC beta shapes (adaptive thinking, mid-conversation system) the API rejects
-    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model);
+    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider);
     // A prepaid Console key must not carry Claude Code's subscription billing
     // block: Anthropic then answers "credit balance is too low" despite credits.
     if (provider === "claude" && credentials?.apiKey && !credentials?.accessToken) {
@@ -348,8 +348,11 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   if (rtkStats?.hits?.length) xf.push(`RTK:${rtkStats.hits.length}`);
 
+  // Injected prompts also go into compact requests: they sit in the system prefix,
+  // and a compact request without them misses the cache of the whole conversation.
+
   // Caveman: inject terse-style system prompt
-  if (compressEnabled && cavemanEnabled && cavemanLevel) {
+  if (tokenSaverEnabled && cavemanEnabled && cavemanLevel) {
     if (shouldApplyCavemanPrompt({ sourceFormat, provider, model })) {
       injectCaveman(translatedBody, finalFormat, cavemanLevel);
       xf.push(`CAVEMAN:${cavemanLevel}`);
@@ -359,7 +362,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   // Ponytail: inject lazy-senior-dev system prompt
-  if (compressEnabled && ponytailEnabled && ponytailLevel) {
+  if (tokenSaverEnabled && ponytailEnabled && ponytailLevel) {
     injectPonytail(translatedBody, finalFormat, ponytailLevel);
     xf.push(`PONYTAIL:${ponytailLevel}`);
   }

@@ -71,6 +71,9 @@ const ANTHROPIC_BETA_HEAVY_AGENT = ["advanced-tool-use-2025-11-20", "effort-2025
 // client explicitly requested with `thinking.display: "summarized"`.
 const ANTHROPIC_BETA_REDACT_THINKING = "redact-thinking-2026-02-12";
 
+// Effort set by a system message inside messages[] (keeps the prompt cache).
+const ANTHROPIC_BETA_MESSAGE_EFFORT = "mid-conversation-output-config-2026-07-01";
+
 export function wantsThinkingSummaries(body) {
   return body?.thinking?.display === "summarized";
 }
@@ -78,6 +81,7 @@ export function wantsThinkingSummaries(body) {
 export function selectAnthropicBeta(model = "", body = null) {
   const flags = ANTHROPIC_BETA_BASE.filter((flag) => flag !== ANTHROPIC_BETA_REDACT_THINKING || !wantsThinkingSummaries(body));
   if (/^claude-(opus|sonnet)/.test(model)) flags.push(...ANTHROPIC_BETA_HEAVY_AGENT);
+  if (body?.messages?.some?.((msg) => msg?.role === "system" && msg.output_config)) flags.push(ANTHROPIC_BETA_MESSAGE_EFFORT);
   return flags.join(",");
 }
 

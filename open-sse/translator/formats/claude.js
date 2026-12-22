@@ -256,7 +256,17 @@ function hasClearThinkingEdit(body) {
 // xhigh adaptive thinking on a full window outlives the client/proxy (~120s)
 // before message_stop, so the compact UI stays stuck. Keep thinking on
 // (clear_thinking 400s without it) but spend the window on the summary.
-function capCompactThinking(body, model = "") {
+//
+// On Anthropic the lower effort travels as a system message behind the summary
+// prompt. A changed top-level effort drops the whole messages cache, and a compact
+// request is the largest one of a conversation (800K-1M tokens written again).
+const PER_MESSAGE_EFFORT_MODELS = /claude-(?:(?:fable|mythos)-5[-.][12]|opus-5(?:[-.][56])?|sonnet-5[-.][56]|haiku-5[-.]5)(?!\d)/i;
+
+export function supportsPerMessageEffort(model = "", provider = null) {
+  return provider === "claude" && PER_MESSAGE_EFFORT_MODELS.test(model);
+}
+
+function capCompactThinking(body, model = "", provider = null) {
   if (!isClaudeCompactRequest(body)) return body;
   const name = model || body?.model || "";
   const thinkingOn = body.thinking?.type === "adaptive" || body.thinking?.type === "enabled";
@@ -270,10 +280,14 @@ function capCompactThinking(body, model = "") {
     }
   } else {
     if (!thinkingOn) body.thinking = { type: "adaptive" };
-    if (!body.output_config || typeof body.output_config !== "object" || Array.isArray(body.output_config)) {
-      body.output_config = {};
+    if (supportsPerMessageEffort(name, provider)) {
+      body.messages = [...body.messages, { role: ROLE.SYSTEM, content: [], output_config: { effort: "low" } }];
+    } else {
+      if (!body.output_config || typeof body.output_config !== "object" || Array.isArray(body.output_config)) {
+        body.output_config = {};
+      }
+      body.output_config.effort = "low";
     }
-    body.output_config.effort = "low";
   }
   console.log(`[COMPACT] effort=low model=${name || "unknown"}`);
   return body;
@@ -333,7 +347,7 @@ export function dropUnsupportedAssistantPrefill(body, model = "") {
 // 3. bare content-block objects (content: {block} instead of [{block}]) → wrapped first
 // 4. role "system" messages (mid-conversation-system beta) → only top-level system is allowed
 // 5. server_tool_use blocks carrying a foreign (non-srvtoolu_) id → rejected outright
-export function normalizeClaudePassthrough(body, model = "") {
+export function normalizeClaudePassthrough(body, model = "", provider = null) {
   if (!body || typeof body !== "object") return body;
 
   // 1. Downgrade adaptive thinking for models that don't support it
@@ -462,7 +476,7 @@ export function normalizeClaudePassthrough(body, model = "") {
   }
 
   dropUnsupportedAssistantPrefill(body, model || body.model);
-  capCompactThinking(body, model || body.model);
+  capCompactThinking(body, model || body.model, provider);
   return body;
 }
 
