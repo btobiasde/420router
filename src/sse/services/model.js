@@ -2,6 +2,8 @@
 import { getModelAliases, getComboByName, getProviderNodes, getProviderConnections } from "@/lib/localDb";
 import { parseModel as parseModelCore, resolveModelAliasFromMap, getModelInfoCore } from "open-sse/services/model.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
+import { remapCursorClientModel } from "open-sse/utils/cursorIdeModels.js";
+import { parseSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 
 // Local provider alias overrides (HMR-friendly, applied on top of open-sse map)
 const LOCAL_PROVIDER_ALIASES = {
@@ -33,10 +35,57 @@ export async function resolveModelAlias(alias) {
 }
 
 /**
+ * Apply a user rewrite rule for an exact model name, or null when none matches.
+ * Rules are "<from> -> <provider>/<model>". A rule pointing back at its own
+ * key would loop through getModelInfo, so the target is resolved as-is.
+ */
+export async function resolveUserRule(name) {
+  const key = String(name || "").trim();
+  if (!key) return null;
+  let aliases;
+  try {
+    aliases = await getModelAliases();
+  } catch {
+    return null;
+  }
+  if (!aliases || !Object.prototype.hasOwnProperty.call(aliases, key)) return null;
+  const hit = resolveModelAliasFromMap(key, aliases);
+  if (!hit?.provider || !hit?.model) return null;
+  return { ...hit, rule: key };
+}
+
+/**
  * Get full model info (parse or resolve)
  */
+export function comboLookupName(modelStr) {
+  let name = String(modelStr || "").trim();
+  if (name.toLowerCase().startsWith("9router/")) name = name.slice("9router/".length);
+  const { cleanModel } = parseSuffix(name);
+  return cleanModel || name;
+}
+
 export async function getModelInfo(modelStr) {
-  const parsed = parseModel(modelStr);
+  const { cleanModel: stripped } = parseSuffix(String(modelStr || "").trim());
+  const raw = stripped || String(modelStr || "").trim();
+  const comboName = comboLookupName(raw);
+  if (comboName && !comboName.includes("/")) {
+    const combo = await getComboByName(comboName);
+    if (combo) return { provider: null, model: comboName };
+  }
+
+  // User rewrite rules (kv scope `modelAliases`) run BEFORE the built-in client
+  // remap, otherwise the hardcoded table catches a name before the user's own
+  // rule is ever consulted (e.g. `claude-opus-5` could not be lifted to
+  // `claude-opus-5-5`). Matching is exact on the requested name: a prefixed
+  // id like `cc/claude-opus-5` is only rewritten by a rule for that exact key,
+  // so pinning an old version on purpose stays possible.
+  const ruled = await resolveUserRule(raw);
+  if (ruled) return ruled;
+
+  const remapped = remapCursorClientModel(raw);
+  if (remapped) return remapped;
+
+  const parsed = parseModel(raw);
 
   if (!parsed.isAlias) {
     // Provider-node prefixes are user-defined. They must not override built-in
@@ -83,10 +132,11 @@ export async function getModelInfo(modelStr) {
  * @returns {Promise<string[]|null>} Array of models or null if not a combo
  */
 export async function getComboModels(modelStr) {
+  const name = comboLookupName(modelStr);
   // Only check if it's not in provider/model format
-  if (modelStr.includes("/")) return null;
+  if (!name || name.includes("/")) return null;
 
-  const combo = await getComboByName(modelStr);
+  const combo = await getComboByName(name);
   if (combo && combo.models && combo.models.length > 0) {
     return combo.models;
   }

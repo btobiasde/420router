@@ -4,6 +4,7 @@ import {
   clearAccountError,
   extractApiKey,
   isValidApiKey,
+  accessLimitResponse,
 } from "../services/auth.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
@@ -42,6 +43,12 @@ export async function handleSystemone(request) {
   } else {
     log.debug("AUTH", "No API key provided (local mode)");
   }
+
+  // Account lock and plan caps - the same check the middleware runs for every
+  // /v1 request. This route is reachable as /systemone too, so it must not rely
+  // on the middleware alone.
+  const accessLimited = await accessLimitResponse(request);
+  if (accessLimited) return accessLimited;
 
   // Enforce API key if enabled in settings
   const settings = await getSettings();

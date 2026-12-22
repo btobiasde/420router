@@ -89,6 +89,9 @@ async function refreshOne(connection) {
  */
 export async function runBackgroundTokenRefreshTick(deps = {}) {
   if (tickRunning) return;
+  // A draining router hands over to its successor: one refresher at a time,
+  // or both would rotate the same refresh token.
+  if (globalThis.__liveSessions?.draining) return;
   tickRunning = true;
   try {
     const load = deps.loadConnections || loadActiveConnections;

@@ -217,6 +217,41 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
 // ─── Local-specific: proactive token refresh ─────────────────────────────────
 
 /**
+ * Adopt the newest tokens stored in localDb for this connection.
+ * Any deviation from the snapshot wins, not only a newer lastRefreshAt: the
+ * quota-ping refresh path may have rotated the tokens without stamping
+ * lastRefreshAt (older rows), and refreshing with the spent token revokes
+ * the session upstream.
+ */
+async function adoptLatestDbTokens(creds) {
+  if (!creds?.connectionId) return creds;
+  const latest = await getProviderConnectionById(creds.connectionId).catch(() => null);
+  if (!latest) return creds;
+
+  const tokensDiffer =
+    (!!latest.refreshToken && latest.refreshToken !== creds.refreshToken)
+    || (!!latest.accessToken && latest.accessToken !== creds.accessToken);
+  const latestRefreshMs = Date.parse(latest.lastRefreshAt || "");
+  const credsRefreshMs = Date.parse(creds.lastRefreshAt || "");
+  const dbIsNewer = Number.isFinite(latestRefreshMs)
+    && (!Number.isFinite(credsRefreshMs) || latestRefreshMs > credsRefreshMs);
+
+  if (!tokensDiffer && !dbIsNewer) return creds;
+
+  return {
+    ...creds,
+    refreshToken: latest.refreshToken || creds.refreshToken,
+    accessToken: latest.accessToken || creds.accessToken,
+    idToken: latest.idToken || creds.idToken,
+    expiresAt: latest.expiresAt || latest.tokenExpiresAt || creds.expiresAt,
+    lastRefreshAt: latest.lastRefreshAt || creds.lastRefreshAt,
+    providerSpecificData: latest.providerSpecificData
+      ? { ...(creds.providerSpecificData || {}), ...latest.providerSpecificData }
+      : creds.providerSpecificData,
+  };
+}
+
+/**
  * Check whether the provider token (and, for GitHub, the Copilot token) is
  * about to expire and refresh it proactively.
  *
@@ -234,27 +269,22 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
 
   // Adopt latest DB tokens: OpenAI rotates the refresh token on every refresh, and
   // refreshing with a stale snapshot (reuse) revokes the whole session → account logout.
-  if (creds.connectionId) {
-    const latest = await getProviderConnectionById(creds.connectionId).catch(() => null);
-    const latestRefreshMs = Date.parse(latest?.lastRefreshAt || "");
-    const credsRefreshMs = Date.parse(creds.lastRefreshAt || "");
-    const dbIsNewer = Number.isFinite(latestRefreshMs)
-      && (!Number.isFinite(credsRefreshMs) || latestRefreshMs > credsRefreshMs);
-    if (dbIsNewer && latest.refreshToken && latest.refreshToken !== creds.refreshToken) {
-      creds = {
-        ...creds,
-        refreshToken: latest.refreshToken,
-        accessToken: latest.accessToken || creds.accessToken,
-        expiresAt: latest.expiresAt || latest.tokenExpiresAt || creds.expiresAt,
-        lastRefreshAt: latest.lastRefreshAt || creds.lastRefreshAt,
-      };
-    }
-  }
+  creds = await adoptLatestDbTokens(creds);
 
   const force = options?.force === true;
 
   // ── 1. Regular access-token expiry ────────────────────────────────────────
   if (force || _shouldRefreshCredentials(provider, creds)) {
+    // Re-read right before spending the refresh token: another path may have
+    // refreshed after the snapshot above. Adopting its tokens can make this
+    // refresh unnecessary entirely.
+    creds = await adoptLatestDbTokens(creds);
+    if (!force && !_shouldRefreshCredentials(provider, creds)) {
+      log.info("TOKEN_REFRESH", "Skipping refresh - DB already holds fresh tokens", {
+        provider,
+        connectionId: creds.connectionId,
+      });
+    } else {
     const expiresAt = creds.expiresAt ? new Date(creds.expiresAt).getTime() : null;
     const remaining = expiresAt ? expiresAt - Date.now() : null;
     const refreshLead = _getRefreshLeadMs(provider);
@@ -289,6 +319,7 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
 
       // Non-blocking: refresh projectId with the new access token
       _refreshProjectId(provider, creds.connectionId, creds.accessToken);
+    }
     }
   }
 

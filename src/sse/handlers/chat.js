@@ -6,28 +6,67 @@ import {
   clearAccountError,
   extractApiKey,
   isValidApiKey,
+  accessLimitResponse,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
-import { getSettings } from "@/lib/localDb";
-import { getModelInfo, getComboModels } from "../services/model.js";
+import { getSettings, getProviderConnectionById } from "@/lib/localDb";
+import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
+import { getModelInfo, getComboModels, comboLookupName } from "../services/model.js";
+import { getExhaustedProviderFallback } from "open-sse/utils/cursorIdeModels.js";
+import { matchApiKeyEffort, migrateLegacyForceRules } from "open-sse/utils/apiKeyForce.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
-import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
+import { errorResponse, unavailableResponse, rateLimitedResponse, offHoursResponse } from "open-sse/utils/error.js";
+import { inlineWaitMs, waitOrAbort } from "open-sse/services/rateLimitWait.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
-import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
+import { resolveSessionIdentity, clientSessionIdOf } from "open-sse/utils/sessionManager.js";
+import { detectClientTool } from "open-sse/utils/clientDetector.js";
+import { sessionKeyFor } from "open-sse/services/liveSessions.js";
+import { ensureSessionStore } from "@/lib/db/repos/sessionsRepo.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
+import { getCodexConnectionLabel, resolveCodexGatewayConnection } from "../services/codexGateway.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
+
+/**
+ * A lock from a 401/403 is an auth failure, not a rate limit: answering 429
+ * "rate limited" sends clients into a backoff for a credential problem and
+ * hides that the account needs attention. 429s from the provider keep the
+ * rate-limited answer untouched.
+ */
+function authLockResponse(credentials, provider, model) {
+  const authLocked = Boolean(credentials?.allRateLimited)
+    && (credentials.lastErrorCode === HTTP_STATUS.UNAUTHORIZED || credentials.lastErrorCode === HTTP_STATUS.FORBIDDEN);
+  if (!authLocked) return null;
+  const detail = credentials.lastError ? ` Last error: ${credentials.lastError}` : "";
+  return errorResponse(
+    HTTP_STATUS.SERVICE_UNAVAILABLE,
+    `All ${provider} accounts failed authentication for ${model} (401/403) - no usable credential. Re-authorize the account.${detail}`
+  );
+}
+
+// nginx stamps the time it received the request header ($msec) as
+// X-Request-Start: t=<seconds.millis>. Request start -> router start is the
+// body upload plus proxy hop; absent header -> null.
+const MAX_UPLOAD_MS = 10 * 60 * 1000;
+function uploadMsFrom(request, receivedAt) {
+  const raw = request?.headers?.get?.("x-request-start") || "";
+  const m = raw.match(/t=(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const startMs = Number(m[1]) * 1000;
+  const diff = receivedAt - startMs;
+  return Number.isFinite(diff) && diff >= 0 && diff < MAX_UPLOAD_MS ? Math.round(diff) : null;
+}
 
 /**
  * Handle chat completion request
@@ -35,6 +74,7 @@ import { resolveSmartChoice } from "../services/systemoneRouter.js";
  * Format detection and translation handled by translator
  */
 export async function handleChat(request, clientRawRequest = null) {
+  const receivedAt = Date.now();
   let body;
   try {
     body = await request.json();
@@ -55,9 +95,10 @@ export async function handleChat(request, clientRawRequest = null) {
   // Claude Code marks a 1M-context request as `<model>[1m]`; the marker matches
   // no combo, alias or provider/model pair, so it must not reach resolution.
   // The capability travels in the anthropic-beta header, forwarded as-is.
-  const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
-  if (contextMarker) body.model = modelStr;
+  const { model: strippedModel, contextMarker } = stripModelContextMarker(body.model);
+  if (contextMarker) body.model = strippedModel;
 
+  const clientRequestedModel = body.model;
   const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
   const sessionId = session?.sessionId || null;
 
@@ -87,6 +128,38 @@ export async function handleChat(request, clientRawRequest = null) {
     }
   }
 
+  const limited = await accessLimitResponse(request);
+  if (limited) return limited;
+
+  const keyRecord = apiKey ? await getApiKeyByKey(apiKey) : null;
+  let modelStr = clientRequestedModel;
+  if (keyRecord?.forceModel?.trim()) {
+    modelStr = keyRecord.forceModel.trim();
+    body = { ...body, model: modelStr };
+    log.info("ROUTING", `API key "${keyRecord.name || keyRecord.id}" force model ${clientRequestedModel || "(none)"} → ${modelStr}`);
+  }
+  const apiKeyThinking = matchApiKeyEffort(
+    migrateLegacyForceRules(keyRecord || {}),
+    clientRequestedModel,
+    modelStr,
+  );
+
+  // Live session for the dashboard and session instructions. Never blocks or
+  // fails the request.
+  await ensureSessionStore();
+  const liveClientTool = detectClientTool(clientRawRequest?.headers || {}, body, clientRequestedModel);
+  const liveClientSessionId = clientSessionIdOf(clientRawRequest?.headers, body);
+  const liveSession = {
+    id: sessionKeyFor({ apiKeyId: keyRecord?.id, clientTool: liveClientTool, clientSessionId: liveClientSessionId, body }),
+    apiKeyId: keyRecord?.id || null,
+    apiKeyName: keyRecord?.name || null,
+    clientSessionId: liveClientSessionId,
+    // Shared by every account attempt of this request, so the final attempt
+    // reports the time spent waiting and on failed accounts before it.
+    timing: { receivedAt, waitMs: 0, attempts: 0, uploadMs: uploadMsFrom(request, receivedAt) },
+  };
+  const keyPrompt = keyRecord?.customPrompt || "";
+
   if (!modelStr) {
     log.warn("CHAT", "Missing model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
@@ -107,11 +180,12 @@ export async function handleChat(request, clientRawRequest = null) {
   const requiredCapabilities = detectRequiredCapabilities(body);
 
   // Check if model is a combo (has multiple models with fallback)
-  const comboModels = await getComboModels(modelStr);
+  const comboKey = comboLookupName(modelStr);
+  const comboModels = await getComboModels(comboKey);
   if (comboModels) {
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
-    const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
+    const comboSpecificStrategy = comboStrategies[comboKey]?.fallbackStrategy || comboStrategies[modelStr]?.fallbackStrategy;
     const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
     const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
@@ -127,27 +201,39 @@ export async function handleChat(request, clientRawRequest = null) {
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey);
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, 0, {
+            skipCrossProviderFallback: true,
+            apiKeyThinking,
+            keyPrompt,
+            liveSession,
+            clientRequestedModel,
+          });
         },
         log,
-        comboName: modelStr,
-        judgeModel: comboStrategies[modelStr]?.judgeModel,
-        tuning: comboStrategies[modelStr]?.fusionTuning,
+        comboName: comboKey,
+        judgeModel: comboStrategies[comboKey]?.judgeModel || comboStrategies[modelStr]?.judgeModel,
+        tuning: comboStrategies[comboKey]?.fusionTuning || comboStrategies[modelStr]?.fusionTuning,
       });
     }
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
-    const comboCfg = comboStrategies[modelStr] || {};
-    log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+    const comboCfg = comboStrategies[comboKey] || comboStrategies[modelStr] || {};
+    log.info("CHAT", `Combo "${comboKey}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
     return handleComboChat({
       body,
       models: augmentedModels,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+          skipCrossProviderFallback: true,
+          apiKeyThinking,
+          keyPrompt,
+          liveSession,
+          clientRequestedModel,
+        }),
         adapterAdded
       ),
       log,
-      comboName: modelStr,
+      comboName: comboKey,
       comboStrategy,
       comboStickyLimit,
       sessionId,
@@ -175,7 +261,13 @@ export async function handleChat(request, clientRawRequest = null) {
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+          skipCrossProviderFallback: true,
+          apiKeyThinking,
+          keyPrompt,
+          liveSession,
+          clientRequestedModel,
+        }),
         adapterAdded
       ),
       log,
@@ -184,13 +276,19 @@ export async function handleChat(request, clientRawRequest = null) {
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, 0, {
+    apiKeyThinking,
+    keyPrompt,
+    liveSession,
+    clientRequestedModel,
+    requestedModel: contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null,
+  });
 }
 
 /**
  * Handle single model chat request
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, fallbackDepth = 0, options = {}) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -220,7 +318,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey);
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, 0, {
+              skipCrossProviderFallback: true,
+              apiKeyThinking: options.apiKeyThinking,
+              keyPrompt: options.keyPrompt,
+              liveSession: options.liveSession,
+              clientRequestedModel: options.clientRequestedModel,
+            });
           },
           log,
           comboName: modelStr,
@@ -238,7 +342,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         body,
         models: augmentedModels,
         handleSingleModel: withCapacityAdapterStripping(
-          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+            skipCrossProviderFallback: true,
+            apiKeyThinking: options.apiKeyThinking,
+            keyPrompt: options.keyPrompt,
+            liveSession: options.liveSession,
+            clientRequestedModel: options.clientRequestedModel,
+          }),
           adapterAdded
         ),
         log,
@@ -264,6 +374,21 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+  // Spend limits: provider/model-scoped rules and blocked models need the
+  // resolved target. Combo members run through here one by one, so a blocked
+  // member falls through to the next member like any other member error.
+  const modelLimited = await accessLimitResponse(request, { provider, model });
+  if (modelLimited) return modelLimited;
+  const gateway = modelInfo.gateway || null;
+
+  const fallbackToWorkingProvider = () => {
+    if (options.skipCrossProviderFallback || fallbackDepth >= 2) return null;
+    const fb = getExhaustedProviderFallback(provider, model);
+    if (!fb || (fb.provider === provider && fb.model === model)) return null;
+    const next = `${fb.provider}/${fb.model}`;
+    log.warn("ROUTING", `provider fallback ${provider}/${model} → ${next}`);
+    return handleSingleModelChat(body, next, clientRawRequest, request, apiKey, fallbackDepth + 1, { ...options, requestedModel: null });
+  };
 
   // Routing shown in the unified "▶" line (client model → provider/model)
 
@@ -274,18 +399,60 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
+  const credentialOptions = {};
+
+  if (gateway && provider === "codex" && (gateway.mode === "original" || gateway.mode === "account")) {
+    const pinnedConnection = await resolveCodexGatewayConnection(gateway);
+    if (!pinnedConnection) {
+      const ref = gateway.mode === "account" ? `account "${gateway.accountRef}"` : "original Codex account";
+      log.warn("AUTH", `Codex gateway could not resolve ${ref}`);
+      return errorResponse(HTTP_STATUS.NOT_FOUND, `Codex gateway could not resolve ${ref}`);
+    }
+    credentialOptions.preferredConnectionId = pinnedConnection.id;
+    credentialOptions.strictPreferred = !!gateway.strictAccount;
+    log.info("ROUTING", `Codex gateway ${gateway.mode} pinned to ${getCodexConnectionLabel(pinnedConnection)}`);
+  }
   let lastHeaders = null;
+  let inlineWaitedMs = 0;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { ...credentialOptions, requestedModel: options.requestedModel || model });
 
-    // All accounts unavailable
+    // Every account is locked, but the earliest frees within seconds (a key's
+    // per-minute limit): wait here and try again instead of failing the
+    // request. Accounts tried in this request are given another chance.
+    if (credentials?.allRateLimited && !authLockResponse(credentials, provider, model)) {
+      const waitMs = inlineWaitMs(credentials.retryAfter, inlineWaitedMs);
+      if (waitMs > 0) {
+        log.info("CHAT", `[${provider}/${model}] all accounts limited, waiting ${Math.ceil(waitMs / 1000)}s for the earliest reset`);
+        const stillThere = await waitOrAbort(waitMs, request?.signal);
+        if (!stillThere) return errorResponse(499, "Client closed request");
+        inlineWaitedMs += waitMs;
+        if (options.liveSession?.timing) options.liveSession.timing.waitMs += waitMs;
+        excludeConnectionIds.clear();
+        continue;
+      }
+    }
+
+    // All accounts unavailable — try a working provider so Claude Code / combos
+    // still answer when Gemini/Kimi/Grok/Cursor have no key or are quota'd.
     if (!credentials || credentials.allRateLimited) {
+      const fallbackResponse = await fallbackToWorkingProvider();
+      if (fallbackResponse) return fallbackResponse;
+      const authLocked = authLockResponse(credentials, provider, model);
+      if (authLocked) {
+        log.warn("CHAT", `[${provider}/${model}] all accounts locked by authentication errors (lastErrorCode=${credentials.lastErrorCode})`);
+        return authLocked;
+      }
+      if (credentials?.offHours) {
+        log.warn("CHAT", `[${provider}/${model}] ${credentials.lastError}`);
+        return offHoursResponse(credentials.lastError, credentials.retryAfter);
+      }
       if (credentials?.allRateLimited) {
-        const errorMsg = lastError || credentials.lastError || "Unavailable";
-        const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
-        log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
-        return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
+        // A rate limit is a 429 with the exact time the first account frees,
+        // not a 503: clients (Claude Code) then wait and resend on their own.
+        log.warn("CHAT", `[${provider}/${model}] all accounts rate limited (${credentials.retryAfterHuman})`);
+        return rateLimitedResponse(provider, model, credentials.retryAfter, credentials.retryAfterHuman);
       }
       if (excludeConnectionIds.size === 0) {
         log.warn("AUTH", `No active credentials for provider: ${provider}`);
@@ -296,10 +463,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     }
 
     // Account selection shown in the unified "▶" line (acc:...)
+    if (options.liveSession?.timing) options.liveSession.timing.attempts += 1;
+    const attemptStartedAt = Date.now();
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
 
     // Ensure real project ID is available for providers that need it (P0 fix: cold miss)
-    if ((provider === "antigravity" || provider === "gemini-cli") && !refreshedCredentials.projectId) {
+    if (provider === "antigravity" && !refreshedCredentials.projectId) {
       const pid = await getProjectIdForConnection(credentials.connectionId, refreshedCredentials.accessToken, provider);
       if (pid) {
         refreshedCredentials.projectId = pid;
@@ -313,7 +482,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
-      modelInfo: { provider, model },
+      modelInfo: { provider, model, rule: modelInfo.rule || null },
+      requestedModel: options.clientRequestedModel || body.model || modelStr,
+      apiKeyThinking: options.apiKeyThinking,
+      keyPrompt: options.keyPrompt,
+      liveSession: options.liveSession,
+      clientSignal: request?.signal || null,
       credentials: refreshedCredentials,
       log,
       clientRawRequest,
@@ -326,6 +500,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
       headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
       headroomTimeoutMs: chatSettings.headroomTimeoutMs,
+      headroomMaxPayloadBytes: chatSettings.headroomMaxPayloadBytes,
+      headroomCacheSafe: chatSettings.headroomCacheSafe !== false,
       cavemanEnabled: !!chatSettings.cavemanEnabled,
       cavemanLevel: chatSettings.cavemanLevel || "full",
       ponytailEnabled: !!chatSettings.ponytailEnabled,
@@ -350,6 +526,21 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
           testStatus: "active"
         });
       },
+      // 401 retry in chatCore reads the freshest row here, so a token rotated
+      // by the quota ping since account selection is used instead of a refresh.
+      reloadCredentials: async () => {
+        if (!credentials.connectionId) return null;
+        const fresh = await getProviderConnectionById(credentials.connectionId).catch(() => null);
+        if (!fresh) return null;
+        return {
+          accessToken: fresh.accessToken,
+          refreshToken: fresh.refreshToken,
+          apiKey: fresh.apiKey,
+          idToken: fresh.idToken,
+          expiresAt: fresh.expiresAt || fresh.tokenExpiresAt,
+          lastRefreshAt: fresh.lastRefreshAt,
+        };
+      },
       onRequestSuccess: async () => {
         await clearAccountError(credentials.connectionId, credentials, model);
         // "Consecutive" strikes: a success clears the breaker for this pair.
@@ -358,6 +549,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     });
 
     if (result.success) return result.response;
+
+    // Client closed the request: nothing left to serve, no account to blame.
+    if (result.status === 499 || request?.signal?.aborted) return result.response;
 
     // Antigravity 409/429: refresh live quota to get exact resetAt before locking
     let quotaResetMs = null;
@@ -374,11 +568,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // Do not persist a modelLock_* for this path.
     const shouldFallback = provider === "antigravity" && quotaResetMs
       ? true
-      : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs)).shouldFallback;
+      : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs, result.lockScope)).shouldFallback;
 
     if (shouldFallback) {
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
+      // Time lost on this account counts as waiting, not as router work.
+      if (options.liveSession?.timing) options.liveSession.timing.waitMs += Date.now() - attemptStartedAt;
       lastError = result.error;
       lastStatus = result.status;
       lastHeaders = upstreamResponseHeaders(result.response?.headers);

@@ -4,6 +4,7 @@ import {
   clearAccountError,
   extractApiKey,
   isValidApiKey,
+  accessLimitResponse,
 } from "../services/auth.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
@@ -65,6 +66,9 @@ export async function handleEmbeddings(request) {
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
     }
   }
+
+  const limited = await accessLimitResponse(request);
+  if (limited) return limited;
 
   if (!modelStr) {
     log.warn("EMBEDDINGS", "Missing model");
