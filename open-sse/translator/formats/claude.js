@@ -652,7 +652,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   }
 
   // Models whose API rejects thinking "disabled" and forced tool use with a 400
-  // (Sonnet 5.5). Runs on every Claude-bound body, so OpenAI clients, native
+  // (Claude 5.5 and 5.6). Runs on every Claude-bound body, so OpenAI clients, native
   // passthrough and the provider-level "off" override are all covered.
   const modelCaps = getCapabilitiesForModel(provider, body.model);
   if (modelCaps.thinkingOffType && body.thinking?.type === "disabled") {
@@ -660,6 +660,10 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
     // between_tools only accepts effort up to high.
     const effort = body.output_config?.effort;
     if (effort === "xhigh" || effort === "max") body.output_config.effort = "high";
+  } else if (modelCaps.thinkingCanDisable === false && body.thinking?.type === "disabled" && /claude/i.test(body.model || "")) {
+    // Always-on Claude models (Opus 5.5/5.6, Sonnet 5.6): the closest to "off" is low effort.
+    delete body.thinking;
+    if (!body.output_config?.effort) body.output_config = { ...body.output_config, effort: "low" };
   }
   if (modelCaps.forcedToolChoice === false && (body.tool_choice?.type === "any" || body.tool_choice?.type === "tool")) {
     const { disable_parallel_tool_use } = body.tool_choice;
