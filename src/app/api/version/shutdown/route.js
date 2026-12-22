@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
-import { killAppProcesses } from "@/lib/appUpdater";
 
-// Shutdown app to release file locks for manual update
+// Shutdown-for-update is not supported for this build: deployments rebuild
+// the container instead of killing the process. The route stays as a
+// tombstone so old clients get a clear answer.
 export async function POST() {
-  try {
-    await killAppProcesses();
-  } catch { /* best effort */ }
-
-  const response = NextResponse.json({ success: true, message: "Shutting down for manual update..." });
-
-  setTimeout(() => process.exit(0), 500);
-
-  return response;
+  return NextResponse.json(
+    {
+      success: false,
+      message: "Shutdown-for-update is disabled for this build. Rebuild the container instead of killing the process.",
+    },
+    { status: 403 },
+  );
 }

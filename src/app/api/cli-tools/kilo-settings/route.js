@@ -9,8 +9,11 @@ import os from "os";
 
 const execAsync = promisify(exec);
 
-const getDataDir = () => path.join(os.homedir(), ".local", "share", "kilo");
-const getAuthPath = () => path.join(getDataDir(), "auth.json");
+const getLegacyDataDir = () => path.join(os.homedir(), ".local", "share", "kilo");
+const getLegacyAuthPath = () => path.join(getLegacyDataDir(), "auth.json");
+const getKiloConfigDir = () => path.join(os.homedir(), ".config", "kilo");
+const getKiloJsoncPath = () => path.join(getKiloConfigDir(), "kilo.jsonc");
+const getKiloJsonPath = () => path.join(getKiloConfigDir(), "kilo.json");
 const getVscodeSettingsPath = () => path.join(os.homedir(), ".config", "Code", "User", "settings.json");
 
 const checkInstalled = async () => {
@@ -24,10 +27,15 @@ const checkInstalled = async () => {
     return true;
   } catch {
     try {
-      await fs.access(getAuthPath());
+      await fs.access(getKiloJsoncPath());
       return true;
     } catch {
-      return false;
+      try {
+        await fs.access(getLegacyAuthPath());
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
 };
@@ -35,35 +43,63 @@ const checkInstalled = async () => {
 const readJson = async (filePath) => {
   try {
     const content = await fs.readFile(filePath, "utf-8");
-    // Tolerate JSONC (trailing commas) and treat unparseable files as "no config"
-    // rather than throwing a 500 that the UI misreads as "tool not installed".
     const stripped = content.replace(/,(\s*[}\]])/g, "$1");
     return JSON.parse(stripped);
-  } catch (error) {
+  } catch {
     return null;
   }
 };
 
-const has9RouterConfig = (auth) => {
-  if (!auth) return false;
-  const entry = auth["openai-compatible"] || auth["9router"];
-  if (!entry) return false;
-  const baseUrl = entry.baseUrl || entry.baseURL || "";
-  return baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1") || baseUrl.includes("9router");
+const looksLike9Router = (value) => {
+  const text = typeof value === "string" ? value : JSON.stringify(value || "");
+  return text.includes("localhost") || text.includes("127.0.0.1") || text.includes("9router");
 };
+
+const has9RouterConfig = (auth, kiloConfig) => {
+  if (auth) {
+    const entry = auth["openai-compatible"] || auth["9router"];
+    const baseUrl = entry?.baseUrl || entry?.baseURL || "";
+    if (looksLike9Router(baseUrl)) return true;
+  }
+  if (kiloConfig?.provider) {
+    for (const entry of Object.values(kiloConfig.provider)) {
+      const baseUrl = entry?.options?.baseURL || entry?.options?.baseUrl || "";
+      if (looksLike9Router(baseUrl)) return true;
+    }
+  }
+  return false;
+};
+
+function buildKiloJsonc({ baseUrl, apiKey, model }) {
+  const modelId = String(model || "kc/kilo-auto/free").replace(/^9router\//, "");
+  return {
+    $schema: "https://app.kilo.ai/config.json",
+    model: `9router/${modelId}`,
+    provider: {
+      "9router": {
+        npm: "@ai-sdk/openai-compatible",
+        name: "420router",
+        options: {
+          apiKey,
+          baseURL: baseUrl,
+        },
+      },
+    },
+  };
+}
 
 export async function GET() {
   try {
     const installed = await checkInstalled();
-    if (!installed) {
-      return NextResponse.json({ installed: false, settings: null, message: "Kilo Code CLI is not installed" });
-    }
-    const auth = await readJson(getAuthPath());
+    const auth = await readJson(getLegacyAuthPath());
+    const kiloConfig = (await readJson(getKiloJsoncPath())) || (await readJson(getKiloJsonPath()));
     return NextResponse.json({
-      installed: true,
+      installed,
       settings: { auth: auth ? Object.keys(auth) : [] },
-      has9Router: has9RouterConfig(auth),
-      authPath: getAuthPath(),
+      has9Router: has9RouterConfig(auth, kiloConfig),
+      authPath: getLegacyAuthPath(),
+      configPath: getKiloJsoncPath(),
+      message: installed ? undefined : "Kilo Code CLI is not installed",
     });
   } catch (error) {
     console.log("Error checking kilo settings:", error);
@@ -78,28 +114,36 @@ export async function POST(request) {
       return NextResponse.json({ error: "baseUrl, apiKey and model are required" }, { status: 400 });
     }
 
-    await fs.mkdir(getDataDir(), { recursive: true });
-
     const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
+    const kiloConfig = buildKiloJsonc({ baseUrl: normalizedBaseUrl, apiKey, model });
 
-    const auth = (await readJson(getAuthPath())) || {};
+    await fs.mkdir(getKiloConfigDir(), { recursive: true });
+    await fs.writeFile(getKiloJsoncPath(), `${JSON.stringify(kiloConfig, null, 2)}\n`);
+
+    await fs.mkdir(getLegacyDataDir(), { recursive: true });
+    const auth = (await readJson(getLegacyAuthPath())) || {};
     auth["openai-compatible"] = {
       type: "api-key",
       apiKey,
       baseUrl: normalizedBaseUrl,
       model,
     };
-    await fs.writeFile(getAuthPath(), JSON.stringify(auth, null, 2));
+    auth["9router"] = auth["openai-compatible"];
+    await fs.writeFile(getLegacyAuthPath(), JSON.stringify(auth, null, 2));
 
-    // Best-effort: update VS Code extension settings
     try {
       const vscode = (await readJson(getVscodeSettingsPath())) || {};
-      vscode["kilocode.customProvider"] = { name: "9Router", baseURL: normalizedBaseUrl, apiKey };
+      vscode["kilocode.customProvider"] = { name: "420router", baseURL: normalizedBaseUrl, apiKey };
       vscode["kilocode.defaultModel"] = model;
       await fs.writeFile(getVscodeSettingsPath(), JSON.stringify(vscode, null, 2));
     } catch { /* VS Code settings not writable */ }
 
-    return NextResponse.json({ success: true, message: "Kilo Code settings applied successfully!", authPath: getAuthPath() });
+    return NextResponse.json({
+      success: true,
+      message: "Kilo Code settings applied successfully!",
+      configPath: getKiloJsoncPath(),
+      authPath: getLegacyAuthPath(),
+    });
   } catch (error) {
     console.log("Error updating kilo settings:", error);
     return NextResponse.json({ error: "Failed to update kilo settings" }, { status: 500 });
@@ -108,13 +152,21 @@ export async function POST(request) {
 
 export async function DELETE() {
   try {
-    const auth = await readJson(getAuthPath());
-    if (!auth) {
-      return NextResponse.json({ success: true, message: "No settings file to reset" });
+    const auth = await readJson(getLegacyAuthPath());
+    if (auth) {
+      delete auth["openai-compatible"];
+      delete auth["9router"];
+      await fs.writeFile(getLegacyAuthPath(), JSON.stringify(auth, null, 2));
     }
-    delete auth["openai-compatible"];
-    delete auth["9router"];
-    await fs.writeFile(getAuthPath(), JSON.stringify(auth, null, 2));
+
+    const kiloConfig = (await readJson(getKiloJsoncPath())) || (await readJson(getKiloJsonPath()));
+    if (kiloConfig?.provider?.["9router"]) {
+      delete kiloConfig.provider["9router"];
+      if (typeof kiloConfig.model === "string" && kiloConfig.model.startsWith("9router/")) {
+        delete kiloConfig.model;
+      }
+      await fs.writeFile(getKiloJsoncPath(), `${JSON.stringify(kiloConfig, null, 2)}\n`);
+    }
 
     try {
       const vscode = await readJson(getVscodeSettingsPath());
@@ -125,7 +177,7 @@ export async function DELETE() {
       }
     } catch { /* ignore */ }
 
-    return NextResponse.json({ success: true, message: "9Router settings removed from Kilo Code" });
+    return NextResponse.json({ success: true, message: "420router settings removed from Kilo Code" });
   } catch (error) {
     console.log("Error resetting kilo settings:", error);
     return NextResponse.json({ error: "Failed to reset kilo settings" }, { status: 500 });

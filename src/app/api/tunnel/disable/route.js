@@ -12,6 +12,6 @@ export async function POST() {
     return NextResponse.json(result);
   } catch (error) {
     console.error("Tunnel disable error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Failed to disable tunnel" }, { status: 500 });
   }
 }

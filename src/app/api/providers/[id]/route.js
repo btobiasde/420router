@@ -5,7 +5,8 @@ import {
   updateProviderConnection,
   deleteProviderConnection,
 } from "@/models";
-import { toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
+import { toProviderConnectionResponse, usesAwsCredentialForm, isSensitiveProviderDataKey } from "@/lib/providerConnectionResponse";
+import { validateUsageCaps } from "open-sse/services/usageCaps.js";
 
 function normalizeProxyConfig(body = {}) {
   const hasAnyProxyField =
@@ -100,6 +101,18 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
+    if (providerSpecificData && typeof providerSpecificData === "object" && Object.prototype.hasOwnProperty.call(providerSpecificData, "usageCaps")) {
+      const validatedCaps = validateUsageCaps(providerSpecificData.usageCaps);
+      if (!validatedCaps.ok) {
+        return NextResponse.json({ error: "Invalid usage caps" }, { status: 400 });
+      }
+      providerSpecificData.usageCaps = validatedCaps.value;
+    }
+    if (providerSpecificData && typeof providerSpecificData === "object" && Object.prototype.hasOwnProperty.call(providerSpecificData, "maxAgents")) {
+      const parsedMaxAgents = Number(providerSpecificData.maxAgents);
+      providerSpecificData.maxAgents = Number.isFinite(parsedMaxAgents) && parsedMaxAgents > 0 ? Math.floor(parsedMaxAgents) : null;
+    }
+
     const proxyConfig = normalizeProxyConfig(body);
     if (proxyConfig.error) {
       return NextResponse.json({ error: proxyConfig.error }, { status: 400 });
@@ -131,17 +144,21 @@ export async function PUT(request, { params }) {
     ) {
       const incomingProviderSpecificData = { ...(providerSpecificData || {}) };
       const isAwsCredential = usesAwsCredentialForm(existing.provider);
-      // The edit form cannot read the stored token back. An empty password field means
-      // keep the saved credential; null explicitly removes it.
-      if (isAwsCredential && incomingProviderSpecificData.sessionToken === "") {
-        delete incomingProviderSpecificData.sessionToken;
+      // The edit form cannot read the stored token back. An empty password field or a
+      // missing field means keep the saved credential; null explicitly removes it.
+      for (const [key, value] of Object.entries(incomingProviderSpecificData)) {
+        if (isSensitiveProviderDataKey(key) && typeof value === "string" && value.trim() === "") {
+          delete incomingProviderSpecificData[key];
+        }
       }
       updateData.providerSpecificData = {
         ...(existing.providerSpecificData || {}),
         ...incomingProviderSpecificData,
       };
-      if (isAwsCredential && incomingProviderSpecificData.sessionToken === null) {
-        delete updateData.providerSpecificData.sessionToken;
+      for (const [key, value] of Object.entries(incomingProviderSpecificData)) {
+        if ((isAwsCredential || isSensitiveProviderDataKey(key)) && value === null) {
+          delete updateData.providerSpecificData[key];
+        }
       }
 
       if (proxyConfig.hasAnyProxyField) {

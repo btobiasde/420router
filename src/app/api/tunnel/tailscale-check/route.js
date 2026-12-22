@@ -49,6 +49,7 @@ export async function GET() {
     const hasCachedPassword = !!(getCachedPassword() || await loadEncryptedPassword());
     return NextResponse.json({ installed, loggedIn, platform, brewAvailable, daemonRunning, customDaemonRunning, systemDaemonRunning, hasCachedPassword });
   } catch (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Tailscale check error:", error);
+    return NextResponse.json({ error: "Failed to check Tailscale" }, { status: 500 });
   }
 }

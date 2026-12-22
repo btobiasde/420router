@@ -1,7 +1,8 @@
+import { scheduleFields } from "@/lib/accountSchedule/state.js";
 import { NextResponse } from "next/server";
 import { getProviderConnections } from "@/lib/localDb";
 import { backfillCodexEmails } from "@/lib/oauth/providers";
-import { USAGE_APIKEY_PROVIDERS, USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
+import { USAGE_APIKEY_PROVIDERS, USAGE_SUPPORTED_PROVIDERS, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 
 const SAFE_FIELDS = [
@@ -19,6 +20,8 @@ const SAFE_PSD_FIELDS = [
   "githubLogin", "githubName", "githubEmail", "githubUserId",
   "username", "firstName", "lastName", "authMethod", "authKind",
   "profileArn",
+  "maxAgents",
+  "nodeName",
 ];
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -41,13 +44,18 @@ function sanitize(c) {
     }
     safe.providerSpecificData = psd;
   }
-  return safe;
+  return { ...safe, ...scheduleFields(c) };
 }
 
 function isUsageEligible(connection) {
-  return USAGE_SUPPORTED_PROVIDERS.includes(connection.provider) && (
-    connection.authType === "oauth" || isLeaseConnection(connection) || USAGE_APIKEY_PROVIDERS.includes(connection.provider)
-  );
+  const auth = connection.authType;
+  if (auth === "oauth" || isLeaseConnection(connection)) return true;
+  if ((auth === "apikey" || auth === "api_key") && (
+    USAGE_APIKEY_PROVIDERS.includes(connection.provider) ||
+    USAGE_SUPPORTED_PROVIDERS.includes(connection.provider)
+  )) return true;
+  if (isOpenAICompatibleProvider(connection.provider) && Number(connection.providerSpecificData?.maxAgents) > 0) return true;
+  return false;
 }
 
 function parsePositiveInt(value, fallback) {

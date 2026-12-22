@@ -30,6 +30,23 @@ export const FILTERS = {
       .filter((m) => typeof m?.id === "string")
       .map((m) => ({ id: m.id, name: m.id })),
 
+  kilocode: (models) => {
+    const seen = new Set();
+    const out = [];
+    const push = (m) => {
+      if (!m?.id || seen.has(m.id)) return;
+      seen.add(m.id);
+      out.push({ id: m.id, name: m.name || m.id, isFree: m.isFree === true, contextLength: m.context_length });
+    };
+    for (const m of models) if (String(m.id).startsWith("kilo-auto/")) push(m);
+    for (const m of models) if (m.isFree === true) push(m);
+    for (const m of models) {
+      if (out.length >= 48) break;
+      push(m);
+    }
+    return out;
+  },
+
   // models.dev returns a large catalog; keep only mimo models
   "mimo-free": (models) =>
     (Array.isArray(models) ? models : [])

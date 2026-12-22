@@ -7,7 +7,9 @@ import {
   isAnthropicCompatibleProvider,
   isOpenAICompatibleProvider,
 } from "@/shared/constants/providers";
-import { getProviderConnections, getCombos, getCustomModels, getModelAliases } from "@/lib/localDb";
+import { getProviderConnections, getCombos, getCustomModels, getModelAliases, getApiKeyBySecret } from "@/lib/localDb";
+import { catalogEntriesForApiKey } from "open-sse/utils/apiKeyForce.js";
+import { fetchKiloGatewayModels, pickKiloCatalog } from "open-sse/utils/kiloModels.js";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
@@ -54,11 +56,36 @@ const ALIAS_TO_PROVIDER_ID = {
   ...ALIAS_TO_ID,
 };
 
-function comboSeatCapabilities(seat) {
+function comboSeatCapabilities(seat, customCapsBySeat) {
   const slash = seat.indexOf("/");
   if (slash <= 0) return null;
   const alias = seat.slice(0, slash);
-  return getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, seat.slice(slash + 1));
+  const base = getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, seat.slice(slash + 1));
+  const extra = customCapsBySeat?.get?.(seat);
+  return extra ? { ...base, ...extra } : base;
+}
+
+// Custom-model caps are stored on the node id (`providerAlias/id`). Combo seats
+// and /v1/models rows are published under the connection prefix (`tc/fable`).
+// Index both so a hand-set context window wins over the 200k/64k name fallback.
+function indexCustomCaps(customModels, connections) {
+  const bySeat = new Map();
+  const prefixByProvider = new Map();
+  for (const conn of connections || []) {
+    const prefix = conn?.providerSpecificData?.prefix;
+    if (conn?.provider && typeof prefix === "string" && prefix.trim()) {
+      prefixByProvider.set(conn.provider, prefix.trim());
+    }
+  }
+  for (const model of customModels || []) {
+    if (!model?.caps || typeof model.caps !== "object" || !model.id || !model.providerAlias) continue;
+    const id = String(model.id).trim();
+    if (!id) continue;
+    bySeat.set(`${model.providerAlias}/${id}`, model.caps);
+    const prefix = prefixByProvider.get(model.providerAlias);
+    if (prefix) bySeat.set(`${prefix}/${id}`, model.caps);
+  }
+  return bySeat;
 }
 
 // Per-provider live model resolvers. Each receives a connection record and
@@ -72,6 +99,15 @@ const LIVE_MODEL_RESOLVERS = {
       providerSpecificData: conn.providerSpecificData || {}
     }, { log: console });
     return result?.models?.length ? { models: result.models } : null;
+  },
+  kilocode: async () => {
+    try {
+      const all = await fetchKiloGatewayModels();
+      const models = pickKiloCatalog(all);
+      return models.length ? { models } : null;
+    } catch {
+      return null;
+    }
   },
   qoder: async (conn) => resolveQoderLiveModels(conn, "qoder"),
   "qoder-cn": async (conn) => resolveQoderLiveModels(conn, "qoder-cn"),
@@ -287,7 +323,7 @@ function comboMatchesKinds(combo, kindFilter) {
 // treated as a literal model and publishes the 200k floor. Expand nested
 // names (cycle-guarded) so the published window is the true min across the
 // whole chain.
-function comboSeatLimits(combo, combosByName, visiting = new Set()) {
+function comboSeatLimits(combo, combosByName, visiting = new Set(), customCapsBySeat) {
   const name = typeof combo?.name === "string" ? combo.name : null;
   if (name) {
     if (visiting.has(name)) return { contextWindow: undefined, maxOutput: undefined };
@@ -303,13 +339,13 @@ function comboSeatLimits(combo, combosByName, visiting = new Set()) {
       if (slash <= 0) {
         const nested = combosByName.get(seat);
         if (nested) {
-          const nestedLimits = comboSeatLimits(nested, combosByName, visiting);
+          const nestedLimits = comboSeatLimits(nested, combosByName, visiting, customCapsBySeat);
           if (Number.isFinite(nestedLimits.contextWindow)) contextWindow = Math.min(contextWindow, nestedLimits.contextWindow);
           if (Number.isFinite(nestedLimits.maxOutput)) maxOutput = Math.min(maxOutput, nestedLimits.maxOutput);
           continue;
         }
       }
-      const caps = comboSeatCapabilities(seat) || getCapabilitiesForModel(null, seat);
+      const caps = comboSeatCapabilities(seat, customCapsBySeat) || getCapabilitiesForModel(null, seat);
       if (Number.isFinite(caps?.contextWindow)) contextWindow = Math.min(contextWindow, caps.contextWindow);
       if (Number.isFinite(caps?.maxOutput)) maxOutput = Math.min(maxOutput, caps.maxOutput);
     }
@@ -327,9 +363,20 @@ function comboSeatLimits(combo, combosByName, visiting = new Set()) {
  * Build OpenAI-format models list filtered by service kinds.
  * @param {string[]} kindFilter - List of service kinds to include (e.g. ["llm"], ["webSearch","webFetch"]).
  */
+async function resolveApiKeyRecord(request) {
+  const auth = request?.headers?.get("authorization") || request?.headers?.get("Authorization") || "";
+  const token = auth.replace(/^Bearer\s+/i, "").trim() || request?.headers?.get("x-api-key") || "";
+  if (!token) return null;
+  try {
+    return await getApiKeyBySecret(token);
+  } catch {
+    return null;
+  }
+}
+
 export async function buildModelsList(kindFilter, options = {}) {
   // When this header is present, the /v1/models request came from another
-  // 9router instance's fetchCompatibleModelIds — skip dynamic fetch to break
+  // 9router instance's fetchCompatibleModelIds â€” skip dynamic fetch to break
   // cross-instance recursive loops.
   const skipDynamicFetch = options.skipDynamicFetch === true;
   let connections = [];
@@ -391,9 +438,15 @@ export async function buildModelsList(kindFilter, options = {}) {
   const combosByName = new Map(
     combos.filter((c) => typeof c?.name === "string").map((c) => [c.name, c]),
   );
+  const customCapsBySeat = indexCustomCaps(customModels, connections);
 
   // Lookup map so aggregateComboCapabilities can recursively resolve nested combos
   const comboByName = Object.fromEntries(combos.map((c) => [c.name, c.models]));
+  const resolveSeatCaps = (seat) => comboSeatCapabilities(seat, customCapsBySeat);
+
+  if (kindFilter.includes(LLM_KIND) && options.keyRecord) {
+    models.push(...catalogEntriesForApiKey(options.keyRecord));
+  }
 
   // Combos first (filtered by kind). Web combos expose `kind` so AI knows search vs fetch.
   for (const combo of combos) {
@@ -406,17 +459,35 @@ export async function buildModelsList(kindFilter, options = {}) {
     if (combo.kind === "webSearch" || combo.kind === "webFetch") {
       entry.kind = combo.kind;
     } else {
-      const comboCaps = aggregateComboCapabilities(combo.models, comboByName, comboSeatCapabilities);
+      const comboCaps = aggregateComboCapabilities(combo.models, comboByName, resolveSeatCaps);
       if (comboCaps) entry.capabilities = comboCaps;
       // Any seat can serve the request, so the only window a combo can promise is
       // its smallest. Combo entries were the only models on this endpoint that
       // published no limits at all, which leaves a client to guess from the name —
       // and it guesses high (see the snake_case note on the per-provider path).
-      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName);
+      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName, undefined, customCapsBySeat);
       if (Number.isFinite(contextWindow)) entry.context_length = contextWindow;
       if (Number.isFinite(maxOutput)) entry.max_completion_tokens = maxOutput;
     }
     models.push(entry);
+  }
+
+  // Claude Code / Cursor send unprefixed aliases ("sonnet", "claude-4.5-sonnet").
+  // Expose them in the catalog so GET /v1/models and model pickers see dotted ids.
+  if (kindFilter.includes(LLM_KIND) && activeConnectionByProvider.has("claude")) {
+    for (const id of ["sonnet", "opus", "haiku", "claude-sonnet-5", "claude-opus-5", "claude-4.5-sonnet", "claude-4.5-opus"]) {
+      models.push({ id, object: "model", owned_by: "claude" });
+    }
+  }
+  if (kindFilter.includes(LLM_KIND) && activeConnectionByProvider.has("gemini")) {
+    for (const id of ["gemini-3.8-flash", "gemini-3.7-flash"]) {
+      models.push({ id, object: "model", owned_by: "gemini" });
+    }
+  }
+  if (kindFilter.includes(LLM_KIND) && (activeConnectionByProvider.has("cursor") || activeConnectionByProvider.has("codex"))) {
+    for (const id of ["composer-2.5", "kimi-k2.5", "kimi-k3", "grok-4.6", "cursor-grok-4.6", "gpt-5.6-sol"]) {
+      models.push({ id, object: "model", owned_by: activeConnectionByProvider.has("cursor") ? "cu" : "cx" });
+    }
   }
 
   if (connections.length === 0) {
@@ -594,7 +665,12 @@ export async function buildModelsList(kindFilter, options = {}) {
         // dynamically-discovered LLM models still surface vision/reasoning/search/tools.
         const liveCaps = liveCapabilitiesById.get(modelId);
         const serviceCaps = capabilitiesFromServiceKind(customKind || liveKind);
-        const caps = liveCaps || serviceCaps || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId) : null);
+        const heuristic = getCapabilitiesForModel(providerId, modelId);
+        const storedCaps = customCapsBySeat.get(`${providerId}/${modelId}`)
+          || customCapsBySeat.get(`${outputAlias}/${modelId}`)
+          || customCapsBySeat.get(`${staticAlias}/${modelId}`);
+        const baseCaps = liveCaps || serviceCaps || (kind === LLM_KIND ? heuristic : null);
+        const caps = storedCaps ? { ...(baseCaps || heuristic), ...storedCaps } : baseCaps;
         if (caps) model.capabilities = caps;
         // Token limits under the snake_case names the OpenAI/OpenRouter
         // convention uses. `capabilities.contextWindow` is camelCase and nested,
@@ -678,9 +754,10 @@ export async function GET(request) {
   try {
     // Detect cross-instance recursive /models fetch (another 9router fetching our /models)
     const skipDynamicFetch = request?.headers?.get(INTERNAL_MODELS_FETCH_HEADER) === "1";
+    const keyRecord = await resolveApiKeyRecord(request);
     const data = await filterModelsListForKey(
       await getKeyAccessContext(request),
-      await buildModelsList([LLM_KIND], { skipDynamicFetch })
+      await buildModelsList([LLM_KIND], { skipDynamicFetch, keyRecord })
     );
     return Response.json({ object: "list", data }, {
       headers: { "Access-Control-Allow-Origin": "*" },

@@ -1,14 +1,40 @@
 import { NextResponse } from "next/server";
 import { getPricing, updatePricing, resetPricing, resetAllPricing } from "@/lib/localDb.js";
+import { getPricingForModel, getUserPricing } from "@/lib/db/repos/pricingRepo.js";
+import { getAdapter } from "@/lib/db/driver.js";
+import { usageSource } from "@/lib/db/repos/usageRollup.js";
+import { loadDisplayNames } from "@/lib/overview/names.js";
 import { getDefaultPricing } from "open-sse/providers/pricing.js";
+
+const IN_USE_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Models that had traffic lately, with the rates the cost calculation applies.
+async function modelsInUse() {
+  const [db, names] = await Promise.all([getAdapter(), loadDisplayNames()]);
+  const source = usageSource(db, new Date(Date.now() - IN_USE_MS).toISOString());
+  const rows = db.all(
+    `SELECT provider, model, SUM(requests) AS requests FROM ${source.sql} WHERE model != '' GROUP BY provider, model ORDER BY requests DESC`,
+    source.params
+  );
+  return Promise.all(rows.map(async (r) => ({
+    provider: r.provider, providerName: names.provider(r.provider), model: r.model, requests: r.requests,
+    rates: await getPricingForModel(r.provider, r.model),
+  })));
+}
 
 /**
  * GET /api/pricing
  * Get current pricing configuration (merged user + defaults)
+ * With ?overrides=1 the stored overrides and the models in use are returned next to the merged map.
  */
-export async function GET() {
+export async function GET(request) {
   try {
     const pricing = await getPricing();
+    const searchParams = request?.url ? new URL(request.url).searchParams : null;
+    if (searchParams?.get("overrides") === "1") {
+      const [overrides, inUse] = await Promise.all([getUserPricing(), modelsInUse()]);
+      return NextResponse.json({ pricing, overrides, inUse });
+    }
     return NextResponse.json(pricing);
   } catch (error) {
     console.error("Error fetching pricing:", error);

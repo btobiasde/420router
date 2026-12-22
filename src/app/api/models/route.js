@@ -5,6 +5,31 @@ import { AI_MODELS } from "@/shared/constants/config";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 
+// Resolving capabilities matches every model against the pattern tables, which
+// blocked the process for ~200 ms per call. They only change with the catalog
+// sync, so they are reused for a minute. Aliases and disabled models stay live.
+const CAPS_TTL_MS = 60 * 1000;
+const capsCache = { at: 0, byModel: new Map() };
+
+function builtinCaps(provider, model) {
+  if (Date.now() - capsCache.at > CAPS_TTL_MS) {
+    capsCache.byModel.clear();
+    capsCache.at = Date.now();
+  }
+  const key = `${provider}/${model}`;
+  if (!capsCache.byModel.has(key)) {
+    const c = getCapabilitiesForModel(provider, model);
+    capsCache.byModel.set(key, {
+      vision: c.vision,
+      search: c.search,
+      reasoning: c.reasoning,
+      contextWindow: c.contextWindow,
+      maxOutput: c.maxOutput,
+    });
+  }
+  return capsCache.byModel.get(key);
+}
+
 // GET /api/models - Get models with aliases
 export async function GET() {
   try {
@@ -21,19 +46,12 @@ export async function GET() {
         const fullModel = `${m.provider}/${m.model}`;
         const providerAlias = getProviderAlias(m.provider) || m.provider;
         const routedModel = `${providerAlias}/${m.model}`;
-        const c = getCapabilitiesForModel(m.provider, m.model);
         return {
           ...m,
           fullModel,
           routedModel,
           alias: modelAliases[fullModel] || m.model,
-          caps: {
-            vision: c.vision,
-            search: c.search,
-            reasoning: c.reasoning,
-            contextWindow: c.contextWindow,
-            maxOutput: c.maxOutput,
-          },
+          caps: builtinCaps(m.provider, m.model),
         };
       });
 

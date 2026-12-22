@@ -31,14 +31,18 @@ const readConfig = async () => {
   }
 };
 
+// Entries written before the rename are named "9Router"; both are ours.
+const ROUTER_ENTRY_NAMES = new Set(["420router", "9Router"]);
+const isRouterEntry = (entry) => ROUTER_ENTRY_NAMES.has(entry?.name);
+
 const has9RouterConfig = (config) => {
   if (!Array.isArray(config)) return false;
-  return config.some((entry) => entry.name === "9Router");
+  return config.some(isRouterEntry);
 };
 
 const get9RouterEntry = (config) => {
   if (!Array.isArray(config)) return null;
-  return config.find((entry) => entry.name === "9Router") || null;
+  return config.find(isRouterEntry) || null;
 };
 
 // GET - Read current copilot config
@@ -85,7 +89,7 @@ export async function POST(request) {
     const keyToUse = await resolveCliApiKey(apiKey);
 
     const newEntry = {
-      name: "9Router",
+      name: "420router",
       vendor: "azure",
       apiKey: keyToUse,
       models: models.map((id) => ({
@@ -100,7 +104,7 @@ export async function POST(request) {
     };
 
     // Replace existing 9Router entry or append
-    const idx = config.findIndex((e) => e.name === "9Router");
+    const idx = config.findIndex(isRouterEntry);
     if (idx >= 0) {
       config[idx] = newEntry;
     } else {
@@ -137,12 +141,12 @@ export async function DELETE() {
       throw error;
     }
 
-    config = config.filter((e) => e.name !== "9Router");
+    config = config.filter((e) => !isRouterEntry(e));
     await fs.writeFile(configPath, JSON.stringify(config, null, 2));
 
     return NextResponse.json({
       success: true,
-      message: "9Router removed from Copilot config",
+      message: "420router removed from Copilot config",
     });
   } catch (error) {
     console.log("Error resetting copilot settings:", error);

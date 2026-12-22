@@ -52,11 +52,14 @@ async function getInternalHeaders() {
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
   headers["x-9r-cli-token"] = await getConsistentMachineId(CLI_TOKEN_SALT);
-  return headers;
+  return { headers, apiKey };
 }
 
 export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
-  const headers = await getInternalHeaders();
+  const { headers, apiKey } = await getInternalHeaders();
+  if (!apiKey) {
+    return { ok: false, latencyMs: 0, error: "No active 420router API key. Create one under Endpoint & Key, then retry the model test." };
+  }
   const start = Date.now();
 
   if (kind === "embedding") {

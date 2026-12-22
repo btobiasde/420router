@@ -13,6 +13,7 @@ import {
   initDbHooks,
 } from "@/mitm/manager";
 import { getSettings, updateSettings } from "@/lib/localDb";
+import { isDockerRuntime } from "@/lib/runtimeEnv";
 
 initDbHooks(getSettings, updateSettings);
 
@@ -70,6 +71,7 @@ export async function GET() {
     const status = await getMitmStatus();
     const settings = await getSettings();
     const hasCachedPassword = !!getCachedPassword() || !!(await loadEncryptedPassword());
+    const docker = isDockerRuntime();
     return NextResponse.json({
       running: status.running,
       pid: status.pid || null,
@@ -78,6 +80,7 @@ export async function GET() {
       dnsStatus: status.dnsStatus || {},
       hasCachedPassword,
       isWin,
+      docker,
       needsSudoPassword: !isWin && !hasCachedPassword && isSudoPasswordRequired(),
       isAdmin: checkIsAdmin(),
       mitmRouterBaseUrl:
@@ -96,6 +99,16 @@ export async function POST(request) {
     const { apiKey, sudoPassword, mitmRouterBaseUrl, forceKillPort443 } = await request.json();
     const pwd = getPassword(sudoPassword) || await loadEncryptedPassword() || "";
 
+    if (isDockerRuntime()) {
+      return NextResponse.json(
+        {
+          error: "MITM cannot intercept the host IDE from inside Docker. Point Antigravity/Cursor at this 420router /v1 endpoint instead, or run 420router on the same machine as the IDE.",
+          code: "DOCKER_MITM_UNSUPPORTED",
+        },
+        { status: 409 },
+      );
+    }
+
     if (!apiKey || requiresSudoPassword(pwd)) {
       return NextResponse.json(
         { error: !apiKey ? "Missing apiKey" : "Missing sudoPassword" },
@@ -105,7 +118,7 @@ export async function POST(request) {
 
     if (!checkPrivilege(pwd)) {
       return NextResponse.json(
-        { error: isWin ? "Administrator required — restart 9Router as Administrator" : "Root or sudo password required to start MITM" },
+        { error: isWin ? "Administrator required — restart 420router as Administrator" : "Root or sudo password required to start MITM" },
         { status: 403 }
       );
     }
@@ -173,7 +186,7 @@ export async function PATCH(request) {
     }
     if (!checkPrivilege(pwd)) {
       return NextResponse.json(
-        { error: isWin ? "Administrator required — restart 9Router as Administrator" : "Root or sudo password required to modify DNS" },
+        { error: isWin ? "Administrator required — restart 420router as Administrator" : "Root or sudo password required to modify DNS" },
         { status: 403 }
       );
     }

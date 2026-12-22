@@ -12,6 +12,7 @@ import { GET as clineGet } from "../cline-settings/route";
 import { GET as kiloGet } from "../kilo-settings/route";
 import { GET as deepseekTuiGet } from "../deepseek-tui-settings/route";
 import { GET as jcodeGet } from "../jcode-settings/route";
+import { GET as grokGet } from "../grok-settings/route";
 import { GET as grokBuildGet } from "../grok-build-settings/route";
 import { GET as devinGet } from "../devin-settings/route";
 import { GET as piGet } from "../pi-settings/route";
@@ -23,6 +24,7 @@ import { GET as codewhaleGet } from "../codewhale-settings/route";
 
 const STATUS_GETTERS = {
   claude: claudeGet,
+  grok: grokGet,
   codex: codexGet,
   opencode: opencodeGet,
   droid: droidGet,
@@ -43,8 +45,18 @@ const STATUS_GETTERS = {
   codewhale: codewhaleGet,
 };
 
+// Every getter hits the local filesystem (and some shell out to `which`), so the
+// page's first paint waited ~0.5 s on this one request. Statuses only change when
+// the user edits a tool config, so a short shared cache is safe.
+const STATUS_CACHE_MS = 15000;
+const statusCache = (globalThis.__cliToolsStatusCache ??= new Map());
+
 // Batch endpoint: gather all CLI tool statuses in one round-trip
 export async function GET() {
+  const hit = statusCache.get("all");
+  if (hit && Date.now() - hit.at < STATUS_CACHE_MS) {
+    return NextResponse.json(hit.value);
+  }
   const entries = await Promise.all(
     Object.entries(STATUS_GETTERS).map(async ([toolId, getter]) => {
       try {
@@ -56,5 +68,7 @@ export async function GET() {
       }
     })
   );
-  return NextResponse.json(Object.fromEntries(entries));
+  const value = Object.fromEntries(entries);
+  statusCache.set("all", { at: Date.now(), value });
+  return NextResponse.json(value);
 }

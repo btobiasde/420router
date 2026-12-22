@@ -10,6 +10,8 @@ import { APIKEY_PROVIDERS } from "@/shared/constants/config";
 import { AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
+import { scheduleFields } from "@/lib/accountSchedule/state.js";
+import { getKeyBudget } from "@/lib/keyBudget";
 
 export const dynamic = "force-dynamic";
 
@@ -62,16 +64,19 @@ export async function GET() {
     } catch { }
 
     // Hide sensitive fields, enrich name for compatible providers
-    const safeConnections = connections.map(c => {
+    const safeConnections = await Promise.all(connections.map(async (c) => {
       const isCompatible = isOpenAICompatibleProvider(c.provider) || isAnthropicCompatibleProvider(c.provider);
       const name = isCompatible
         ? (c.name || nodeNameMap[c.provider] || c.providerSpecificData?.nodeName || c.provider)
         : c.name;
+      const budget = c.authType === "apikey" ? await getKeyBudget(c).catch(() => null) : null;
       return {
         ...toProviderConnectionResponse(c),
+        ...scheduleFields(c),
         name,
+        ...(budget ? { budget } : {}),
       };
-    });
+    }));
 
     return NextResponse.json({ connections: safeConnections });
   } catch (error) {

@@ -12,6 +12,6 @@ export async function POST() {
     return NextResponse.json(result);
   } catch (error) {
     console.error("Tailscale disable error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Failed to disable Tailscale" }, { status: 500 });
   }
 }

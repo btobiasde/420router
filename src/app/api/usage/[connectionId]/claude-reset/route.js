@@ -11,6 +11,12 @@ export async function POST(request, { params }) {
   try {
     const { connectionId } = await params;
     const { grantId } = await request.json().catch(() => ({}));
+    // The caller picks the grant. There are several (full reset, model-launch
+    // resets, tenure resets) with different scopes, so silently falling back
+    // to "the next one" could burn a reset the user did not mean to spend.
+    if (typeof grantId !== "string" || !grantId.trim()) {
+      return Response.json({ error: "Choose which reset to use (grantId is required)." }, { status: 400 });
+    }
 
     let connection = await getProviderConnectionById(connectionId);
     if (!connection) return Response.json({ error: "Connection not found" }, { status: 404 });

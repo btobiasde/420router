@@ -4,6 +4,8 @@ import { homedir } from "os";
 import { join } from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { createRequire } from "node:module";
+import { isDockerRuntime } from "@/lib/runtimeEnv";
 
 const execFileAsync = promisify(execFile);
 
@@ -77,9 +79,9 @@ const normalize = (value) => {
  * This is the preferred strategy — no external CLI required.
  */
 function extractTokensViaBetterSqlite(dbPath) {
-  // Dynamic require so the route stays importable even if native bindings fail
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const Database = require("better-sqlite3");
+  const requireFromHere = createRequire(import.meta.url);
+  const mod = requireFromHere(["better", "sqlite3"].join("-"));
+  const Database = mod.default || mod;
   const db = new Database(dbPath, { readonly: true, fileMustExist: true });
 
   const query = (key) => {
@@ -191,9 +193,14 @@ export async function GET() {
     }
 
     if (!dbPath) {
+      const docker = isDockerRuntime();
       return NextResponse.json({
         found: false,
-        error: `Cursor database not found. Checked locations:\n${candidates.join("\n")}\n\nMake sure Cursor IDE is installed and opened at least once.`,
+        docker,
+        error: docker
+          ? "420router is running in Docker, so it cannot read Cursor on your desktop. Paste the access token and machine ID from this machine's Cursor DB (see paths below)."
+          : `Cursor database not found. Checked locations:\n${candidates.join("\n")}\n\nMake sure Cursor IDE is installed and opened at least once.`,
+        candidates,
       });
     }
 

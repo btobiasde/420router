@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import path from "path";
+import os from "os";
 import { NextResponse } from "next/server";
 import {
   getProvider,
@@ -11,6 +13,7 @@ import { createProviderConnection } from "@/models";
 import { getProviderConnections } from "@/lib/localDb";
 import { requestLease, requestStatus, resolveLeaseEndpoint, resolveMcodeDataDir, AuthLeaseError } from "open-sse/services/minimaxCodeLease.js";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
+import { DATA_DIR } from "@/lib/dataDir";
 import {
   startCodexProxy,
   stopCodexProxy,
@@ -45,6 +48,23 @@ import {
 } from "@/lib/oauth/utils/server";
 import { detectIdeInstalled } from "@/lib/oauth/utils/ideDetect";
 import { ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
+
+// A lease request reads the broker capability file out of the given MiniMax
+// desktop data dir, so the override is confined to the roots this feature
+// legitimately uses (the app data dir and the user's home) - an arbitrary
+// server path must never be reachable.
+function assertAllowedMcodeDataDir(dataDir) {
+  const resolved = path.resolve(dataDir);
+  const roots = [path.resolve(DATA_DIR), path.resolve(os.homedir())];
+  const allowed = roots.some((root) => {
+    const rel = path.relative(root, resolved);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  });
+  if (!allowed) {
+    throw new AuthLeaseError("INVALID_REQUEST", "dataDir must be inside the app data or user home directory.");
+  }
+  return resolved;
+}
 
 async function completeXaiManualCode(code, state) {
   const session = state ? getXaiSessionStatus(state) : null;
@@ -295,7 +315,12 @@ export async function GET(request, { params }) {
         return NextResponse.json({ error: "lease-status only supported for minimax-code/minimax-code-global" }, { status: 400 });
       }
       const override = searchParams.get("data_dir");
-      const dataDir = override ? String(override).trim() : resolveMcodeDataDir(null);
+      let dataDir;
+      try {
+        dataDir = override ? assertAllowedMcodeDataDir(String(override).trim()) : resolveMcodeDataDir(null);
+      } catch (error) {
+        return NextResponse.json({ error: error.message, code: error.code }, { status: 400 });
+      }
       try {
         const status = await requestStatus(dataDir);
         return NextResponse.json({ found: true, dataDir, ...status });
@@ -332,7 +357,12 @@ export async function POST(request, { params }) {
       if (!MCODE_LEASE_PROVIDERS.includes(provider)) {
         return NextResponse.json({ error: "lease-connect only supported for minimax-code/minimax-code-global" }, { status: 400 });
       }
-      const dataDir = body?.dataDir ? String(body.dataDir).trim() : resolveMcodeDataDir(null);
+      let dataDir;
+      try {
+        dataDir = body?.dataDir ? assertAllowedMcodeDataDir(String(body.dataDir).trim()) : resolveMcodeDataDir(null);
+      } catch (error) {
+        return NextResponse.json({ error: error.message, code: error.code }, { status: 400 });
+      }
       try {
         // Validate availability up front so the user gets the broker's exact
         // failure reason instead of a dead connection.

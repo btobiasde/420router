@@ -6,8 +6,11 @@ import { getUsageForProvider } from "open-sse/services/usage.js";
 import { isUnrecoverableRefreshError } from "open-sse/services/tokenRefresh.js";
 import { getExecutor } from "open-sse/executors/index.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
-import { USAGE_APIKEY_PROVIDERS } from "@/shared/constants/providers";
+import { USAGE_APIKEY_PROVIDERS, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
+import { evaluateUsageCapState, getLiveClaudeUtilization, mergeClaudeUsage, normalizeUsageCaps } from "open-sse/services/usageCaps.js";
+import "@/shared/services/claudeDiscordAlerts.js";
+import "@/shared/services/codexDiscordAlerts.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -51,11 +54,30 @@ export async function refreshAndUpdateCredentials(connection, force = false, pro
     return { connection, refreshed: false };
   }
 
-  // Use executor's refreshCredentials method (with optional proxy)
+  // Use executor's refreshCredentials method (with optional proxy). Since the
+  // shared dedup, this is the same single refresh the request path joins.
   const refreshResult = await executor.refreshCredentials(credentials, console, proxyOptions);
 
-  // Refresh token reused/invalidated — token family is revoked; do not continue with the dead token.
-  if (refreshResult && isUnrecoverableRefreshError(refreshResult)) {
+  // Refresh token reused/invalidated - but another path may have just stored
+  // fresh tokens. Adopt those instead of failing with the spent token.
+  if (isUnrecoverableRefreshError(refreshResult)) {
+    const fresh = connection.id ? await getProviderConnectionById(connection.id).catch(() => null) : null;
+    if (
+      fresh?.accessToken
+      && (fresh.refreshToken !== credentials.refreshToken || fresh.accessToken !== credentials.accessToken)
+    ) {
+      return {
+        connection: {
+          ...connection,
+          accessToken: fresh.accessToken,
+          refreshToken: fresh.refreshToken || connection.refreshToken,
+          idToken: fresh.idToken || connection.idToken,
+          expiresAt: fresh.expiresAt || connection.expiresAt,
+          lastRefreshAt: fresh.lastRefreshAt || connection.lastRefreshAt,
+        },
+        refreshed: true,
+      };
+    }
     throw new Error("Refresh token invalid or reused. Please re-authorize the connection.");
   }
 
@@ -87,9 +109,9 @@ export async function refreshAndUpdateCredentials(connection, force = false, pro
     updateData.idToken = refreshResult.idToken;
   }
 
-  if (refreshResult.lastRefreshAt) {
-    updateData.lastRefreshAt = refreshResult.lastRefreshAt;
-  }
+  // Every successful refresh stamps lastRefreshAt: other paths compare it to
+  // adopt the newest tokens, and a missing stamp selects a spent token.
+  updateData.lastRefreshAt = refreshResult.lastRefreshAt || now;
 
   // Update token expiry
   if (refreshResult.expiresIn) {
@@ -154,8 +176,12 @@ export async function GET(request, { params }) {
       isApikeyAuth && USAGE_APIKEY_PROVIDERS.includes(connection.provider);
     // Lease connections borrow the desktop app's token inside the usage handler.
     const isLease = isLeaseConnection(connection);
+    // OpenAI-compatible nodes with a per-account concurrency cap report live
+    // agent slots (in-flight requests) against maxAgents as their quota.
+    const hasAgentsCap = isOpenAICompatibleProvider(connection.provider)
+      && Number(connection.providerSpecificData?.maxAgents) > 0;
 
-    if (!isOAuth && !isApikeyEligible && !isLease) {
+    if (!isOAuth && !isApikeyEligible && !isLease && !hasAgentsCap) {
       return Response.json({ message: "Usage not available for this connection" });
     }
 
@@ -195,6 +221,13 @@ export async function GET(request, { params }) {
       } catch (retryError) {
         console.warn(`[Usage] ${connection.provider}: force refresh failed: ${retryError.message}`);
       }
+    }
+
+    if (connection.provider === "claude") {
+      const usageCaps = normalizeUsageCaps(connection.providerSpecificData?.usageCaps);
+      const capUsage = mergeClaudeUsage(getLiveClaudeUtilization(connection.id), usage?.quotas);
+      const usageCapState = evaluateUsageCapState(usageCaps, capUsage, Date.now());
+      return Response.json({ ...usage, usageCaps, usageCapState });
     }
 
     return Response.json(usage);

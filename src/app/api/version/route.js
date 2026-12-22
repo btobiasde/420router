@@ -1,5 +1,6 @@
 import https from "https";
 import pkg from "../../../../package.json" with { type: "json" };
+import { compareLooseVersions, isDockerRuntime, managedUpdateDisabled } from "@/lib/runtimeEnv";
 
 const NPM_PACKAGE_NAME = "9router";
 const VERSION_CACHE_TTL_MS = 3600000; // cache npm latest lookup for 1h
@@ -7,7 +8,6 @@ const VERSION_CACHE_TTL_MS = 3600000; // cache npm latest lookup for 1h
 // Survive hot reload; one cache per process
 const versionCache = (global.__npmVersionCache ??= { value: null, fetchedAt: 0 });
 
-// Fetch latest version from npm registry
 function fetchLatestVersion() {
   return new Promise((resolve) => {
     const req = https.get(
@@ -30,16 +30,6 @@ function fetchLatestVersion() {
   });
 }
 
-function compareVersions(a, b) {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] > pb[i]) return 1;
-    if (pa[i] < pb[i]) return -1;
-  }
-  return 0;
-}
-
 async function getLatestVersionCached() {
   if (versionCache.value && Date.now() - versionCache.fetchedAt < VERSION_CACHE_TTL_MS) {
     return versionCache.value;
@@ -53,9 +43,25 @@ async function getLatestVersionCached() {
 }
 
 export async function GET() {
-  const latestVersion = await getLatestVersionCached();
   const currentVersion = pkg.version;
-  const hasUpdate = latestVersion ? compareVersions(latestVersion, currentVersion) > 0 : false;
+  const docker = isDockerRuntime();
+  const updateDisabled = managedUpdateDisabled();
 
-  return Response.json({ currentVersion, latestVersion, hasUpdate });
+  if (updateDisabled) {
+    return Response.json({
+      currentVersion,
+      latestVersion: currentVersion,
+      hasUpdate: false,
+      updateDisabled: true,
+      docker,
+      reason: docker
+        ? "Docker deployments are updated by rebuilding the image, not npm."
+        : "This build is not updated from the public npm package.",
+    });
+  }
+
+  const latestVersion = await getLatestVersionCached();
+  const hasUpdate = latestVersion ? compareLooseVersions(latestVersion, currentVersion) > 0 : false;
+
+  return Response.json({ currentVersion, latestVersion, hasUpdate, updateDisabled: false, docker });
 }

@@ -10,6 +10,7 @@ import { promisify } from "util";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
+import { buildOpenCodeConfig, listedOpenCodeModels, toOpenCodeModelKey } from "@/shared/utils/opencodeConfig";
 
 const execAsync = promisify(exec);
 
@@ -89,18 +90,20 @@ export async function GET() {
 
     const config = await readConfig();
     const providerConfig = config?.provider?.["9router"];
-    const modelMap = providerConfig?.models || {};
+    const listed = listedOpenCodeModels(providerConfig);
+    const activeRaw = config?.model?.startsWith("9router/") ? config.model.replace(/^9router\//, "") : null;
+    const activeModel = listed.find((id) => toOpenCodeModelKey(id) === activeRaw) || activeRaw;
 
     return NextResponse.json({
       installed: true,
       config,
       has9Router: has9RouterConfig(config),
       configPath: getConfigPath(),
-        opencode: {
-          models: Object.keys(modelMap),
-          activeModel: config?.model?.startsWith("9router/") ? config.model.replace(/^9router\//, "") : null,
-          baseURL: providerConfig?.options?.baseURL || null,
-        },
+      opencode: {
+        models: listed,
+        activeModel,
+        baseURL: providerConfig?.options?.baseURL || null,
+      },
     });
   } catch (error) {
     console.log("Error checking opencode settings:", error);
@@ -132,57 +135,44 @@ export async function POST(request) {
       config = JSON.parse(existing);
     } catch { /* No existing config */ }
 
-    const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
     const keyToUse = await resolveCliApiKey(apiKey);
-    const effectiveSubagentModel = subagentModel || modelsArray[0];
-
-    // Ensure provider object
-    if (!config.provider) config.provider = {};
-
-    // Preserve any existing 9router provider entry and its models
-    const existingProvider = config.provider["9router"] || { npm: "@ai-sdk/openai-compatible", options: {}, models: {} };
-
-    // Merge options (overwrite baseURL/apiKey)
-    existingProvider.options = {
-      ...existingProvider.options,
-      baseURL: normalizedBaseUrl,
+    const generated = buildOpenCodeConfig({
+      baseUrl,
       apiKey: keyToUse,
-    };
+      models: modelsArray,
+      activeModel: activeModel === "" ? "" : (activeModel || modelsArray[0]),
+      subagentModel: subagentModel || modelsArray[0],
+    });
 
-    // Ensure models map exists
-    existingProvider.models = existingProvider.models || {};
-
-    // Add or update entries for all requested models
-    for (const m of modelsArray) {
-      if (!m || typeof m !== "string") continue;
-      const entry = { name: m, modalities: { input: ["text", "image"], output: ["text"] } };
-      // Keep variants the user already tuned; only generate them when absent.
-      const variants = existingProvider.models[m]?.variants || buildEffortVariants(m);
+    // Effort variants per model; keep variants the user already tuned.
+    const existingModels = config.provider?.["9router"]?.models || {};
+    for (const [modelKey, entry] of Object.entries(generated.provider["9router"].models)) {
+      const variants = existingModels[modelKey]?.variants || buildEffortVariants(entry.id);
       if (variants) entry.variants = variants;
-      existingProvider.models[m] = entry;
     }
 
-    // Save merged provider back
-    config.provider["9router"] = existingProvider;
+    if (!config.provider) config.provider = {};
+    const existingProvider = config.provider["9router"] || {};
+    config.provider["9router"] = {
+      ...existingProvider,
+      ...generated.provider["9router"],
+      options: {
+        ...(existingProvider.options || {}),
+        ...generated.provider["9router"].options,
+      },
+      models: generated.provider["9router"].models,
+    };
+    if (!config.$schema) config.$schema = generated.$schema;
 
-    // Set the active model: prefer explicit activeModel, else first of modelsArray
-    // If activeModel is explicitly empty string, clear the model
     if (activeModel === "") {
       config.model = "";
-    } else {
-      const finalActive = activeModel || modelsArray[0];
-      if (finalActive) {
-        config.model = `9router/${finalActive}`;
-      }
+    } else if (generated.model) {
+      config.model = generated.model;
     }
 
-    // Add subagent configuration
-    if (!config.agent) config.agent = {};
-    config.agent.explorer = {
-      description: "Fast explorer subagent for codebase exploration",
-      mode: "subagent",
-      model: `9router/${effectiveSubagentModel}`,
-    };
+    if (generated.agent) {
+      config.agent = { ...(config.agent || {}), ...generated.agent };
+    }
 
     await fs.writeFile(configPath, JSON.stringify(config, null, 2));
 
@@ -281,7 +271,7 @@ export async function DELETE(request) {
 
     return NextResponse.json({
       success: true,
-      message: modelToRemove ? `Model "${modelToRemove}" removed` : "9Router settings removed from OpenCode",
+      message: modelToRemove ? `Model "${modelToRemove}" removed` : "420router settings removed from OpenCode",
     });
   } catch (error) {
     console.log("Error resetting opencode settings:", error);

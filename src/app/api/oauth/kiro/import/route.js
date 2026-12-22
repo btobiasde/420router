@@ -1,63 +1,78 @@
 import { NextResponse } from "next/server";
-import { KiroService } from "@/lib/oauth/services/kiro";
-import { createProviderConnection } from "@/models";
+import { validateAndSaveKiroImportedToken } from "@/lib/oauth/services/kiroConnections";
 
 /**
  * POST /api/oauth/kiro/import
- * Import and validate refresh token from Kiro IDE.
- * For IDC (organization) tokens, accepts clientId/clientSecret/region so the
- * token can be refreshed via the regional AWS OIDC endpoint.
+ * Import and validate Kiro credentials.
+ * Supported today:
+ * - single/bulk refresh token import
+ * - IDC (organization) tokens: clientId/clientSecret/region are accepted so the
+ *   token can be refreshed via the regional AWS OIDC endpoint
  */
 export async function POST(request) {
   try {
-    const { refreshToken, clientId, clientSecret, region, authMethod, profileArn } = await request.json();
+    const body = await request.json();
+    const singleRefreshToken = typeof body?.refreshToken === "string"
+      ? body.refreshToken.trim()
+      : "";
+    const bulkRefreshTokens = Array.isArray(body?.refreshTokens)
+      ? body.refreshTokens.map((token) => String(token || "").trim()).filter(Boolean)
+      : [];
+    const refreshTokens = bulkRefreshTokens.length > 0
+      ? bulkRefreshTokens
+      : (singleRefreshToken ? [singleRefreshToken] : []);
 
-    if (!refreshToken || typeof refreshToken !== "string") {
+    if (!refreshTokens.length) {
       return NextResponse.json(
         { error: "Refresh token is required" },
         { status: 400 }
       );
     }
 
-    const kiroService = new KiroService();
-    const isIdc = !!(clientId && clientSecret);
+    const idcOptions = {
+      clientId: body?.clientId,
+      clientSecret: body?.clientSecret,
+      region: body?.region,
+      profileArn: body?.profileArn,
+    };
 
-    // For IDC tokens, refresh via the regional OIDC endpoint with client credentials.
-    // For social/builder-id tokens, use the standard social refresh endpoint.
-    const providerSpecificData = isIdc
-      ? { clientId, clientSecret, region: region || "us-east-1", authMethod: "idc" }
-      : {};
+    const importedConnections = [];
+    const failed = [];
 
-    const tokenData = await kiroService.refreshToken(refreshToken.trim(), providerSpecificData);
+    for (let index = 0; index < refreshTokens.length; index += 1) {
+      const refreshToken = refreshTokens[index];
 
-    const email = kiroService.extractEmailFromJWT(tokenData.accessToken);
-    const resolvedAuthMethod = isIdc ? "idc" : "imported";
-    const providerLabel = isIdc ? "Enterprise" : "Imported";
-    const resolvedProfileArn = profileArn || tokenData.profileArn || null;
+      try {
+        const { connection } = await validateAndSaveKiroImportedToken(refreshToken, idcOptions);
+        importedConnections.push(connection);
+      } catch (error) {
+        failed.push({
+          line: bulkRefreshTokens.length > 0 ? index + 1 : 1,
+          error: error.message,
+        });
+      }
+    }
 
-    const connection = await createProviderConnection({
-      provider: "kiro",
-      authType: "oauth",
-      accessToken: tokenData.accessToken,
-      refreshToken: tokenData.refreshToken || refreshToken.trim(),
-      expiresAt: new Date(Date.now() + (tokenData.expiresIn || 3600) * 1000).toISOString(),
-      email: email || null,
-      providerSpecificData: {
-        profileArn: resolvedProfileArn,
-        authMethod: resolvedAuthMethod,
-        provider: providerLabel,
-        ...(isIdc ? { clientId, clientSecret, region: region || "us-east-1" } : {}),
-      },
-      testStatus: "active",
-    });
+    if (!importedConnections.length) {
+      return NextResponse.json(
+        { error: failed[0]?.error || "Import failed", failed },
+        { status: 400 }
+      );
+    }
+
+    if (bulkRefreshTokens.length > 0) {
+      return NextResponse.json({
+        success: true,
+        imported: importedConnections.length,
+        failed: failed.length,
+        connections: importedConnections,
+        failures: failed,
+      });
+    }
 
     return NextResponse.json({
       success: true,
-      connection: {
-        id: connection.id,
-        provider: connection.provider,
-        email: connection.email,
-      },
+      connection: importedConnections[0],
     });
   } catch (error) {
     console.log("Kiro import token error:", error);
