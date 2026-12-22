@@ -2,20 +2,27 @@
 
 # 420router
 
-**One self-hosted endpoint for every AI provider, with fallback, quotas, spend limits and live observability.**
+**One endpoint for every AI provider. Your accounts, your limits, your data.**
+
+Self-hosted gateway for Claude Code, Codex, Cursor and every OpenAI or Anthropic client,<br>with fallback, spend limits, reset tracking and live statistics.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-34e2a0.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-22%2B-34e2a0.svg)
 ![Providers](https://img.shields.io/badge/providers-150%2B-34e2a0.svg)
-![Tests](https://img.shields.io/badge/tests-5%2C300%2B-34e2a0.svg)
+![Tests](https://img.shields.io/badge/tests-5%2C500%2B-34e2a0.svg)
 
-[Quick start](#quick-start) · [Features](#features) · [Architecture](#architecture) · [Configuration](#configuration) · [Origin](#origin-and-credits)
+[Quick start](#quick-start) · [Highlights](#highlights) · [All features](#all-features) · [Architecture](#architecture) · [Configuration](#configuration) · [Origin](#origin-and-credits)
 
 <img src="docs/screenshots/overview.png" alt="420router overview page" width="900">
 
 </div>
 
-Point Claude Code, Codex, Cursor or any OpenAI or Anthropic client at one URL. 420router picks the account, translates the format, keeps the prompt cache warm, falls back when something breaks and shows you what it cost.
+## Why 420router
+
+- **Work goes on.** When an account is rate limited or a provider is down, the next account or model answers.
+- **No surprise bills.** Dollar limits per team, provider and model, checked before every request.
+- **Get everything out of your subscriptions.** See weekly limits, early resets and reset tokens of all Claude and Codex accounts in one place.
+- **Nothing to operate.** One process and one SQLite file, no external database, queue or cache.
 
 ## In production
 
@@ -88,36 +95,97 @@ docker run -d --name 420router -p 20128:20128 \
 
 </details>
 
-## Features
+## Highlights
+
+### Limits on every level
+
+Set dollar limits per day, week or month for everything, one provider or one model. Limit how many agents run at the same time. Keep a share of a borrowed subscription for its owner. When a provider or model reaches its limit, a combo moves on to its next model, so the client still gets an answer.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/spend-limits.png" alt="Dollar limits of an account by month and by model"></td>
+<td width="50%"><img src="docs/screenshots/agent-limits.png" alt="Agent limits for a provider and its models"></td>
+</tr>
+</table>
+
+| Limit | Applies to | Example |
+| --- | --- | --- |
+| Spend | person, team or project | $150 per month, but $15 per day for Opus |
+| Agents | provider and model | 8 requests at once, 4 of them for Opus |
+| Usage cap | Claude account | stop at 80 % of the weekly limit |
+| Usage hours | borrowed account | weekends only, keep 60 % for the owner |
+| Key rules | API key | 60 requests per minute, selected models only |
+
+[Read more about limits](docs/limits.md)
+
+### Claude and Codex resets
+
+420router notices when a weekly limit is reset, also when that happens days early, and when an account receives a reset token. You see the next reset of every account, redeem tokens with a click and get early resets as Discord alerts on as many as 10 webhooks.
+
+<img src="docs/screenshots/events.png" alt="Events page with next resets, early resets and reset tokens" width="900">
+
+[Read more about resets and events](docs/resets.md)
+
+### Every new model, ready to copy
+
+The Models page lists the main models of your accounts with the exact id to copy. New releases appear on their own, with a note whether your router can use them right away.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/models.png" alt="Main models with copy buttons, prices and context size"></td>
+<td width="50%"><img src="docs/screenshots/releases.png" alt="New releases with their status"></td>
+</tr>
+</table>
+
+### Prices that know the time
+
+DeepSeek and others charge double at peak hours. 420router bills each request with the rate of its time, and you can set peak hours for any model yourself.
+
+<img src="docs/screenshots/peak-pricing.png" alt="Pricing page with peak and off-peak rates" width="900">
+
+[Read more about peak prices](docs/pricing.md)
+
+### Measure speed yourself
+
+Probe tasks send a short prompt on a schedule and record the time to the first token and the tokens per second, for any chat provider and account.
+
+<img src="docs/screenshots/probes.png" alt="Probe tasks with tokens per second" width="900">
+
+## All features
 
 ### Routing
 
 - **150+ providers** through API keys, OAuth accounts or any OpenAI or Anthropic compatible URL
 - **Combos**: one model name for a chain of models, with fallback, round robin, smart routing or fusion
 - **Several accounts per provider**, with priorities, sticky sessions and automatic failover on rate limits
-- **Usage hours**: share an account with its owner by allowing it only on certain days and times, with a weekly reserve that respects the provider's reset
-- **Agent limits**: a maximum number of requests running at the same time, per provider and per model
-- **Usage caps** per account, so the router stops before a subscription limit does
 - **Format translation** between OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini and provider-specific protocols
-- **Proxy pools** per connection
+- **Media**: images, video, speech, transcription, embeddings, web search and page fetch
+- **Proxy pools** per account
+
+### Limits and access
+
+- **Spend limits** in dollars by day, week or month, for everything, a provider or a model
+- **Agent limits** per provider and per model
+- **Usage caps** and **usage hours** per account, with an owner's share and exceptions
+- **Key rules**: requests per minute, allowed models, forced model, reasoning effort and an extra prompt
+- **Accounts and templates**, share links for a key's usage and an audit log
+- **Login** with password, OIDC, SAML or Discord
+
+### Subscriptions
+
+- **Events** for regular and early resets, reset tokens and reached weekly limits of Claude and Codex
+- **Limits page** with the quota of all accounts, where you can redeem reset tokens
+- **Discord alerts** for early resets and new tokens, to several webhooks
+- **Auto-ping** that starts the 5-hour window right after a reset or at fixed times
 
 ### Observability
 
 - **Overview** with cost, cache hit rate, error rate and everything that needs attention
 - **Live view and sessions**: running requests, tokens per second, history per coding session
+- **Usage** by provider, model, key and client, still fast with hundreds of thousands of requests
 - **Errors**: every failed upstream attempt, even if a fallback answered the request
-- **Models page**: copy the exact id of every model, and see new releases and whether the router can use them yet
-- **Events**: regular and early limit resets and reset tokens of Claude and Codex accounts
-- **Probe tasks** you manage in the dashboard, measuring real tokens per second for any chat provider
-- **Limits** of all subscriptions in one place, with Discord alerts for early resets to one or several webhooks
-- **Peak and off-peak prices**: requests are billed with the rate valid at their time, built in for DeepSeek, OpenCode Go and others, editable for every model
-
-### Access control
-
-- **Accounts and templates** with their own keys, allowed models and monthly USD limits
-- **Key rules**: forced model, reasoning effort and request limits
-- **Login** with password, OIDC, SAML or Discord
-- **Share links** for a key's usage, and an audit log
+- **Probe tasks** and the **Models page** with new releases
+- **Peak and off-peak prices**, editable for every model
 
 ### Token savings
 
@@ -136,7 +204,7 @@ docker run -d --name 420router -p 20128:20128 \
 </tr>
 </table>
 
-<sub>The screenshots show invented demo data.</sub>
+<sub>All screenshots show invented demo data.</sub>
 
 ## Architecture
 
@@ -154,8 +222,6 @@ client ── /v1/* ──► auth, limits ──► combo ──► account ─
 | `src/lib/db` | SQLite storage, migrations and usage rollups |
 | `cli` | Optional command line launcher |
 | `tests` | Vitest suite |
-
-Everything runs in one process with one SQLite file. There is no external database, queue or cache to operate.
 
 ### API
 
@@ -202,7 +268,7 @@ LIVE_TESTS=1 npx vitest run                       # also tests that call real pr
 
 420router started as a fork of [9Router](https://github.com/decolua/9router) by decolua and its contributors, whose full commit history is part of this repository. It also contains work from [9router_wyx0](https://github.com/Wisyam/9router_wyx0) by Wisyam.
 
-Since then it has been heavily edited and partly rewritten: a new dashboard, accounts and spend limits, usage hours and caps, sessions, probes, error tracking, usage rollups and many fixes in the routing engine. It is maintained independently and is not affiliated with 9Router. Some internal names, such as the `~/.9router` data folder, are unchanged so that existing installations keep working.
+Since then it has been heavily edited and partly rewritten: a new dashboard, accounts and spend limits, agent limits, usage hours and caps, reset events, peak pricing, sessions, probes, error tracking, usage rollups and many fixes in the routing engine. It is maintained independently and is not affiliated with 9Router. Some internal names, such as the `~/.9router` data folder, are unchanged so that existing installations keep working.
 
 ## License
 
