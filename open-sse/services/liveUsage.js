@@ -78,6 +78,7 @@ function rowCost(row, pricingCache = null) {
       completion_tokens: row.outTokens || 0,
     },
     pricing,
+    row.at,
   );
 }
 

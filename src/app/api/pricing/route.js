@@ -5,6 +5,7 @@ import { getAdapter } from "@/lib/db/driver.js";
 import { usageSource } from "@/lib/db/repos/usageRollup.js";
 import { loadDisplayNames } from "@/lib/overview/names.js";
 import { getDefaultPricing } from "open-sse/providers/pricing.js";
+import { validatePeak } from "open-sse/providers/peakPricing.js";
 
 const IN_USE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -48,7 +49,7 @@ export async function GET(request) {
 /**
  * PATCH /api/pricing
  * Update pricing configuration
- * Body: { provider: { model: { input: number, output: number, cached: number, ... } } }
+ * Body: { provider: { model: { input: number, output: number, cached: number, ..., peak?: object | null } } }
  */
 export async function PATCH(request) {
   try {
@@ -82,6 +83,21 @@ export async function PATCH(request) {
         // Validate pricing fields
         const validFields = ["input", "output", "cached", "reasoning", "cache_creation"];
         for (const [key, value] of Object.entries(pricing)) {
+          if (key === "peak") {
+            if (value === null) {
+              delete pricing.peak;
+              continue;
+            }
+            const checked = validatePeak(value);
+            if (!checked.ok) {
+              return NextResponse.json(
+                { error: `${checked.message} (${provider}/${model})` },
+                { status: 400 }
+              );
+            }
+            pricing.peak = checked.value;
+            continue;
+          }
           if (!validFields.includes(key)) {
             return NextResponse.json(
               { error: `Invalid pricing field: ${key} for ${provider}/${model}` },

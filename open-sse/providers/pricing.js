@@ -5,6 +5,10 @@
 //   2. FREE_MODEL_NAMESPACES               — upstream bills these at $0
 //   3. MODEL_PRICING[model]               — canonical model price (provider-agnostic)
 //   4. PATTERN_PRICING                    — glob pattern match (e.g. "codex-*")
+//
+// An entry may carry `peak` for time-of-day rates, see peakPricing.js.
+
+import { deepseekPeakPricing, effectiveRates } from "./peakPricing.js";
 
 /**
  * Namespaces upstream meters at $0. A free model must never inherit a paid
@@ -215,8 +219,47 @@ const minimaxApiPricing = {
   "MiniMax-M4": { input: 0.80, output: 3.10, cached: 0.05, reasoning: 3.10 },
 };
 
+// Time-of-day entries, USD per 1M tokens, read 22 Dec 2026. Arguments are the off-peak rates.
+// https://api-docs.deepseek.com/quick_start/pricing
+const deepseekFlash = deepseekPeakPricing({ input: 0.15, output: 0.60, cached: 0.003 });
+const deepseekPro = deepseekPeakPricing({ input: 0.66, output: 1.98, cached: 0.022 });
+// https://www.alibabacloud.com/help/en/model-studio/model-pricing (cache: .../context-cache)
+const alibabaFlash0731 = deepseekPeakPricing({ input: 0.22, output: 0.66, cached: 0.022 });
+const alibabaPro0813 = deepseekPeakPricing({ input: 0.66, output: 1.98, cached: 0.066 });
+// https://opencode.ai/inference/go/v1/models (cost.multipliers), no holiday exception.
+const opencodeGoPeak = (rates) => deepseekPeakPricing(rates, { holidays: null });
+
 export const PROVIDER_PRICING = {
-  minimax: minimaxApiPricing,
+  deepseek: {
+    "deepseek-flash": deepseekFlash,
+    "deepseek-v4.1-flash": deepseekFlash,
+    "deepseek-v4-flash": deepseekFlash,
+    "deepseek-v4-flash-vision-exp": deepseekFlash,
+    "deepseek-v4-pro": deepseekPro,
+    "deepseek-v4-pro-max": deepseekPro,
+    "deepseek-v4-pro-none": deepseekPro,
+  },
+  "alims-intl": {
+    "deepseek-v4.1-flash": deepseekFlash,
+    "deepseek-v4.1-flash-1017": deepseekFlash,
+    "deepseek-v4.1-flash-1214": deepseekFlash,
+    "deepseek-v4-pro-0813": alibabaPro0813,
+    "deepseek-v4-flash-0731": alibabaFlash0731,
+  },
+  openrouter: {
+    "deepseek/deepseek-v4.1-flash-1214": deepseekFlash,
+    "deepseek/deepseek-v4-pro-0813": deepseekPro,
+  },
+  "opencode-go": {
+    "deepseek-v4.1-flash": opencodeGoPeak({ input: 0.15, output: 0.60, cached: 0.003 }),
+    "deepseek-v4.1-flash-fast": opencodeGoPeak({ input: 0.30, output: 1.20, cached: 0.006 }),
+    "deepseek-v4-pro": opencodeGoPeak({ input: 0.66, output: 1.98, cached: 0.022 }),
+  },
+  minimax: {
+    ...minimaxApiPricing,
+    // Flat on the official page, no time-of-day rate.
+    "MiniMax-M3.1-Flash": { input: 0.15, output: 0.60, cached: 0.015, reasoning: 0.60 },
+  },
   "minimax-cn": minimaxApiPricing,
   // GitHub Copilot (gh) — explicit override, matches canonical gpt-5.3-codex rate
   gh: {
@@ -360,6 +403,11 @@ export const PATTERN_PRICING = [
   { pattern: "*-codex",         pricing: { input: 1.75,  output: 14.00, cached: 0.175, reasoning: 14.00,  cache_creation: 1.75  } },
 
   // --- Claude ---
+  // Before the family patterns: 5.6 is cheaper than the older models of its family.
+  { pattern: "claude-opus-5-6*",   pricing: { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  } },
+  { pattern: "claude-opus-5.6*",   pricing: { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  } },
+  { pattern: "claude-sonnet-5-6*", pricing: { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  } },
+  { pattern: "claude-sonnet-5.6*", pricing: { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  } },
   { pattern: "claude-opus-*",   pricing: { input: 5.00,  output: 25.00, cached: 0.50,  reasoning: 25.00,  cache_creation: 6.25  } },
   { pattern: "claude-sonnet-*", pricing: { input: 3.00,  output: 15.00, cached: 0.30,  reasoning: 15.00,  cache_creation: 3.75  } },
   { pattern: "claude-haiku-*",  pricing: { input: 1.00,  output: 5.00,  cached: 0.10,  reasoning: 5.00,   cache_creation: 1.25  } },
@@ -499,9 +547,10 @@ export function formatCost(cost) {
  * Calculate cost from tokens and pricing
  * @param {object} tokens
  * @param {object} pricing
+ * @param {number} [atMs] time of the request, selects the peak or off-peak rates
  * @returns {number} cost in dollars
  */
-export function calculateCostFromTokens(tokens, pricing) {
+export function calculateCostFromTokens(tokens, pricing, atMs = Date.now()) {
   if (!tokens || !pricing) return 0;
 
   let cost = 0;
@@ -515,10 +564,11 @@ export function calculateCostFromTokens(tokens, pricing) {
 
   // Long-context tier: a request whose cache-inclusive prompt exceeds the
   // threshold bills every rate at the tier price (e.g. Claude Haiku 5.5 > 100K).
-  const longContext = pricing.long_context;
+  const effective = effectiveRates(pricing, atMs);
+  const longContext = effective.long_context;
   const rates = longContext && inputTokens > longContext.threshold
-    ? { ...pricing, ...longContext }
-    : pricing;
+    ? { ...effective, ...longContext }
+    : effective;
 
   cost += nonCachedInput * (rates.input / 1000000);
 

@@ -7,6 +7,7 @@
 // cache-inclusive, cached_tokens and cache_creation_input_tokens are subsets.
 
 import { RTK_BYTES_PER_TOKEN } from "open-sse/handlers/chatCore/savingsContext.js";
+import { effectiveRates } from "open-sse/providers/peakPricing.js";
 
 const PER_M = 1_000_000;
 
@@ -133,6 +134,8 @@ function bucketKeyFor(timestamp, bucket) {
  * A row is one request, or a group of requests that share every field: then
  * `requests` is the group size, `buckets` replaces `tokens` with the summed
  * split and `lastAt` is the newest timestamp. All cost math is linear.
+ * Time-of-day prices use `at` (ms) or else `timestamp`, so a group must not
+ * span a rate change.
  *
  * @param {Array} rows   { timestamp, provider, model, connectionId, apiKey, endpoint, status, tokens, meta }
  * @param {Function} priceFor  (provider, model) => pricing | null
@@ -158,7 +161,8 @@ export function aggregateInsights(rows, priceFor, opts = {}) {
     const meta = row.meta || {};
     const requests = row.requests || 1;
     const b = row.buckets || tokenBuckets(row.tokens);
-    const routed = price(row.provider, row.model);
+    const atMs = row.at ?? Date.parse(row.timestamp);
+    const routed = effectiveRates(price(row.provider, row.model), atMs);
     if (!routed) totals.unpriced += requests;
 
     const requested = meta.requestedModel ? bareModel(meta.requestedModel) : null;
@@ -168,7 +172,7 @@ export function aggregateInsights(rows, priceFor, opts = {}) {
     // built-in remap (e.g. claude-opus-5-5 served as claude-opus-5) and combo
     // names stay visible in the audit, but are not credited or debited here.
     const ruleRewrite = !!(rule && isRewrite);
-    const requestedPricing = ruleRewrite ? price(row.provider, requested) : null;
+    const requestedPricing = ruleRewrite ? effectiveRates(price(row.provider, requested), atMs) : null;
 
     const comp = compressionSavings(meta.savings, routed);
     const parts = {

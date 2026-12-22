@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { getDefaultPricing } from "open-sse/providers/pricing.js";
 import Modal, { ConfirmModal } from "./Modal";
 import Button from "./Button";
+import Badge from "./Badge";
 import { useNotificationStore } from "@/store/notificationStore";
 
 export default function PricingModal({ isOpen, onClose, onSave }) {
@@ -133,6 +134,7 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
             <p className="text-muted">
               All rates are in <strong>dollars per million tokens</strong> ($/1M tokens).
               Example: Input rate of 2.50 means $2.50 per 1,000,000 input tokens.
+              For models marked Peak these are the off-peak rates; their peak hours are kept as they are.
             </p>
           </div>
 
@@ -158,13 +160,17 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
                     <tbody>
                       {models.map(model => (
                         <tr key={model}>
-                          <td className="font-mono text-[12px] text-w-70">{model}</td>
+                          <td className="font-mono text-[12px] text-w-70">
+                            {model}
+                            {pricingData[provider][model].peak && <Badge variant="neutral" size="sm" className="ml-2">Peak</Badge>}
+                          </td>
                           {pricingFields.map(field => (
                             <td key={field}>
                               <input
                                 type="number"
                                 step="0.01"
                                 min="0"
+                                aria-label={`${provider} ${model} ${field.replace("_", " ")} rate`}
                                 value={pricingData[provider][model][field] || 0}
                                 onChange={(e) => handlePricingChange(provider, model, field, e.target.value)}
                                 className="w-20 rounded-none border border-w-10 bg-well px-2 py-1 text-right text-[13px] text-foreground focus:outline-none hover:border-w-16 focus:border-w-40"

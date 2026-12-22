@@ -8,7 +8,7 @@ import { usageSource } from "@/lib/db/repos/usageRollup.js";
 import { getUserPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getProviderConnections } from "@/lib/db/repos/connectionsRepo.js";
 import { getModelAliases } from "@/lib/db/repos/aliasRepo.js";
-import { getPricingForModel as builtinPricing } from "open-sse/providers/pricing.js";
+import { PROVIDER_PRICING, getPricingForModel as builtinPricing } from "open-sse/providers/pricing.js";
 import { aggregateInsights } from "./compute.js";
 
 export const INSIGHT_PERIODS = {
@@ -34,16 +34,25 @@ function priceResolver(userPricing) {
 
 // Length of the ISO prefix that identifies a series bucket.
 const BUCKET_PREFIX = { hour: 13, day: 10 };
+// The rollup key up to the minute (10-minute buckets).
+const ROLLUP_PREFIX = 16;
 
-function readRows(db, sinceIso, filter, bucket) {
+// Providers with time-of-day prices keep the 10-minute resolution, so every
+// group is priced with the rate of its own time. All others stay coarse.
+function peakProviders(userPricing) {
+  return [...new Set([PROVIDER_PRICING, userPricing || {}].flatMap((table) =>
+    Object.entries(table).filter(([, models]) => Object.values(models || {}).some((p) => p?.peak)).map(([provider]) => provider)))];
+}
+
+function readRows(db, sinceIso, filter, bucket, timed) {
   const usage = usageSource(db, sinceIso);
   const where = [];
-  const params = [...usage.params];
+  const params = [...timed, ...usage.params];
   for (const column of ["provider", "connectionId", "model"]) {
     if (filter[column]) { where.push(`${column} = ?`); params.push(filter[column]); }
   }
   const rows = db.all(
-    `SELECT substr(bucket, 1, ${BUCKET_PREFIX[bucket]}) AS timestamp, provider, model, endpoint,
+    `SELECT substr(bucket, 1, CASE WHEN provider IN (${timed.map(() => "?").join(",")}) THEN ${ROLLUP_PREFIX} ELSE ${BUCKET_PREFIX[bucket]} END) AS timestamp, provider, model, endpoint,
             requestedModel, routedModel, rule, savers, MAX(lastAt) AS lastAt,
             SUM(requests) AS requests, SUM(uncachedTokens) AS uncached, SUM(cachedTokens) AS cacheRead,
             SUM(cacheWriteTokens) AS cacheWrite, SUM(completionTokens) AS output,
@@ -54,6 +63,7 @@ function readRows(db, sinceIso, filter, bucket) {
   );
   return rows.map((r) => ({
     timestamp: r.timestamp,
+    at: r.timestamp.length === ROLLUP_PREFIX ? Date.parse(`${r.timestamp}:00.000Z`) : null,
     lastAt: r.lastAt,
     provider: r.provider,
     model: r.model,
@@ -95,7 +105,7 @@ export async function getInsights(q = {}) {
     getProviderConnections().catch(() => []),
   ]);
 
-  const rows = readRows(db, since, filter, bucket);
+  const rows = readRows(db, since, filter, bucket, peakProviders(userPricing));
   const agg = aggregateInsights(rows, priceResolver(userPricing), { bucket });
 
   const names = Object.fromEntries(connections.map((c) => [c.id, c.name || c.email || c.id.slice(0, 8)]));

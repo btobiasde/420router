@@ -22,9 +22,12 @@ import PricingModal from "@/shared/components/PricingModal";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { formatUsd, formatInt } from "@/shared/utils/format.js";
+import { applyPeak, effectiveRates, isPeak } from "open-sse/providers/peakPricing.js";
+import {
+  RATE_FIELDS, PeakBadge, PeakEditor, PeakHoursCard, PeakRates, PeakToggle, checkPeak, parseRates, peakForm, rateLabel, useNow,
+} from "./components/PeakHours";
 
 const PAGE_SIZE = 25;
-const RATE_FIELDS = ["input", "output", "cached", "reasoning", "cache_creation"];
 
 const SORT_COLUMNS = [
   { key: "provider", label: "Provider", numeric: false },
@@ -45,7 +48,21 @@ function rateText(value) {
   return `$${n.toFixed(n > 0 && n < 0.1 ? 4 : 2)}`;
 }
 
+function RateCell({ row, field, now }) {
+  const peakNow = isPeak(row.rates.peak, now);
+  const peakRates = row.rates.peak ? applyPeak(row.rates) : null;
+  const value = rateValue(peakNow ? peakRates : row.rates, field);
+  const other = peakRates ? rateValue(peakNow ? row.rates : peakRates, field) : null;
+  return (
+    <td className="text-right font-mono text-[12px] text-w-90 tabular-nums whitespace-nowrap" title={formatUsd(value)}>
+      {rateText(value)}
+      {peakRates && <span className="block text-[11px] text-muted">{peakNow ? "off-peak" : "peak"} {rateText(other)}</span>}
+    </td>
+  );
+}
+
 export default function PricingSettingsPage() {
+  const now = useNow();
   const [showModal, setShowModal] = useState(false);
   const [pricing, setPricing] = useState(null);
   const [overrides, setOverrides] = useState({});
@@ -131,7 +148,7 @@ export default function PricingSettingsPage() {
     const dir = sortDir === "desc" ? -1 : 1;
     return list.sort((a, b) => {
       if (column.numeric) {
-        const diff = rateValue(a.rates, column.key) - rateValue(b.rates, column.key);
+        const diff = rateValue(effectiveRates(a.rates, now), column.key) - rateValue(effectiveRates(b.rates, now), column.key);
         if (diff !== 0) return diff * dir;
       } else {
         const av = column.key === "provider" ? a.provider : a.model;
@@ -141,7 +158,7 @@ export default function PricingSettingsPage() {
       }
       return a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model);
     });
-  }, [rows, query, scope, providerFilter, sortKey, sortDir]);
+  }, [rows, query, scope, providerFilter, sortKey, sortDir, now]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -173,6 +190,8 @@ export default function PricingSettingsPage() {
       existingOverride: row.custom,
       values: Object.fromEntries(RATE_FIELDS.map((field) => [field, String(rateValue(row.rates, field))])),
       original: Object.fromEntries(RATE_FIELDS.map((field) => [field, rateValue(row.rates, field)])),
+      ...peakForm(row.rates, rateValue),
+      originalPeak: JSON.stringify(checkPeak(peakForm(row.rates, rateValue)).value),
     });
   };
 
@@ -180,23 +199,32 @@ export default function PricingSettingsPage() {
     setEdit((prev) => (prev ? { ...prev, values: { ...prev.values, [field]: value } } : prev));
   };
 
+  const updateEdit = (patch) => {
+    setEditError("");
+    setEdit((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  const setPeakField = (field, value) => {
+    setEdit((prev) => (prev ? { ...prev, peakValues: { ...prev.peakValues, [field]: value } } : prev));
+  };
+
   const handleSaveEdit = async () => {
     if (!edit) return;
-    const parsed = {};
-    for (const field of RATE_FIELDS) {
-      const raw = String(edit.values[field] ?? "").trim();
-      const num = raw === "" ? NaN : Number(raw);
-      if (!Number.isFinite(num) || num < 0) {
-        setEditError("Enter a non-negative number for every rate.");
-        return;
-      }
-      parsed[field] = num;
+    const parsed = parseRates(edit.values);
+    if (!parsed) {
+      setEditError("Enter a non-negative number for every rate.");
+      return;
     }
-    if (RATE_FIELDS.every((field) => parsed[field] === edit.original[field])) {
+    const peak = checkPeak(edit);
+    if (!peak.ok) {
+      setEditError(peak.message);
+      return;
+    }
+    if (RATE_FIELDS.every((field) => parsed[field] === edit.original[field]) && JSON.stringify(peak.value) === edit.originalPeak) {
       setEdit(null);
       return;
     }
-    const payload = { [edit.provider]: { [edit.model]: parsed } };
+    const payload = { [edit.provider]: { [edit.model]: { ...parsed, peak: peak.value } } };
 
     setSaving(true);
     setEditError("");
@@ -311,6 +339,9 @@ export default function PricingSettingsPage() {
               <li><strong className="text-foreground">Reasoning:</strong> reasoning tokens (fall back to the output rate)</li>
             </ul>
             <p>
+              <strong className="text-foreground">Peak hours:</strong> some models cost more at certain times. The rate that applies is the one valid when the request finished and was recorded. Stored costs are not recalculated.
+            </p>
+            <p>
               Models marked <Badge variant="highlight" size="sm" dot>Custom</Badge> use rates you set yourself. Reset a model to restore the built-in rates.
             </p>
           </div>
@@ -406,14 +437,12 @@ export default function PricingSettingsPage() {
                       <td>
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="truncate font-mono text-[12px] text-foreground" title={row.model}>{row.model}</span>
+                          {row.rates.peak && <PeakBadge peak={row.rates.peak} now={now} />}
                           {row.custom && <Badge variant="highlight" size="sm" dot>Custom</Badge>}
                           {row.noRates && <Badge variant="warning" size="sm">No price</Badge>}
                         </div>
                       </td>
-                      <td className="text-right font-mono text-[12px] text-w-90 tabular-nums whitespace-nowrap" title={formatUsd(rateValue(row.rates, "input"))}>{rateText(rateValue(row.rates, "input"))}</td>
-                      <td className="text-right font-mono text-[12px] text-w-90 tabular-nums whitespace-nowrap" title={formatUsd(rateValue(row.rates, "output"))}>{rateText(rateValue(row.rates, "output"))}</td>
-                      <td className="text-right font-mono text-[12px] text-w-90 tabular-nums whitespace-nowrap" title={formatUsd(rateValue(row.rates, "cached"))}>{rateText(rateValue(row.rates, "cached"))}</td>
-                      <td className="text-right font-mono text-[12px] text-w-90 tabular-nums whitespace-nowrap" title={formatUsd(rateValue(row.rates, "cache_creation"))}>{rateText(rateValue(row.rates, "cache_creation"))}</td>
+                      {["input", "output", "cached", "cache_creation"].map((field) => <RateCell key={field} row={row} field={field} now={now} />)}
                       <td className="text-right">
                         <div className="relative inline-block">
                           <Button
@@ -460,6 +489,8 @@ export default function PricingSettingsPage() {
         )}
       </Card>
 
+      {!loading && pricing && <PeakHoursCard rows={rows} names={names} now={now} />}
+
       <Drawer
         isOpen={Boolean(edit)}
         onClose={() => { if (!saving) setEdit(null); }}
@@ -469,21 +500,29 @@ export default function PricingSettingsPage() {
         {edit && (
           <div className="flex flex-col gap-4">
             <p className="text-[13px] text-w-70">Rates in dollars per 1M tokens.</p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {RATE_FIELDS.map((field) => (
-                <Input
-                  key={field}
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  label={field === "cache_creation" ? "Cache write" : field.charAt(0).toUpperCase() + field.slice(1)}
-                  value={edit.values[field]}
-                  onChange={(e) => setEditField(field, e.target.value)}
-                  disabled={saving}
-                  inputClassName="font-mono text-right"
-                />
-              ))}
-            </div>
+            <PeakToggle checked={edit.peakOn} onChange={(peakOn) => updateEdit({ peakOn })} />
+            {edit.peakOn ? (
+              <>
+                <PeakRates values={edit.values} peakValues={edit.peakValues} onBase={setEditField} onPeak={setPeakField} disabled={saving} />
+                <PeakEditor form={edit} onChange={updateEdit} disabled={saving} now={now} />
+              </>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {RATE_FIELDS.map((field) => (
+                  <Input
+                    key={field}
+                    type="number"
+                    min="0"
+                    step="0.0001"
+                    label={rateLabel(field)}
+                    value={edit.values[field]}
+                    onChange={(e) => setEditField(field, e.target.value)}
+                    disabled={saving}
+                    inputClassName="font-mono text-right"
+                  />
+                ))}
+              </div>
+            )}
             {editError && <p className="text-[12px] text-danger" role="alert">{editError}</p>}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button variant="secondary" onClick={() => setEdit(null)} disabled={saving}>

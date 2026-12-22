@@ -27,9 +27,9 @@ export async function getPricing() {
     merged[provider] = { ...models };
     if (userPricing[provider]) {
       for (const [model, pricing] of Object.entries(userPricing[provider])) {
-        merged[provider][model] = merged[provider][model]
-          ? { ...merged[provider][model], ...pricing }
-          : pricing;
+        // An override without `peak` is flat: the built-in schedule must not survive.
+        const { peak, ...builtin } = merged[provider][model] || {};
+        merged[provider][model] = { ...builtin, ...pricing };
       }
     }
   }

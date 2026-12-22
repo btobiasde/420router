@@ -10,6 +10,7 @@ import { getPricingForModel, calculateCostFromTokens } from "open-sse/providers/
 
 export const dynamic = "force-dynamic";
 
+// Sessions only keep token totals, so time-of-day rates follow the latest request.
 function costOf(s) {
   const pricing = getPricingForModel(s.provider, s.model);
   if (!pricing) return null;
@@ -18,7 +19,7 @@ function costOf(s) {
     cached_tokens: s.cacheReadTokens,
     cache_creation_input_tokens: s.cacheWriteTokens,
     completion_tokens: s.outputTokens,
-  }, pricing);
+  }, pricing, s.lastSeenAt);
 }
 
 // Every open sessions tab polls this every 5 s and seven days hold tens of
