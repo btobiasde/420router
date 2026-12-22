@@ -378,8 +378,9 @@ function usageFilterSql(filter) {
   }
   if (filter?.model) {
     const suffix = `/${filter.model}`;
-    where.push("(model = ? OR (length(model) > ? AND substr(model, -?) = ?))");
-    params.push(filter.model, suffix.length, suffix.length, suffix);
+    const route = filter.route;
+    where.push(`(model = ? OR (length(model) > ? AND substr(model, -?) = ?)${route ? " OR (provider = ? AND model = ?)" : ""})`);
+    params.push(filter.model, suffix.length, suffix.length, suffix, ...(route ? [route.provider, route.model] : []));
   }
   return { where, params };
 }

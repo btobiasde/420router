@@ -139,8 +139,12 @@ export function resetInLabel(resetsAtIso, nowMs = Date.now()) {
   return `resets in ${minutes}m`;
 }
 
-export function modelMatches(model, target) {
+// `routes` maps a target written as a router id ("cc/claude-opus-5-6") to the
+// provider and model it stands for, see enforce.js.
+export function modelMatches(model, target, { provider, routes } = {}) {
   if (typeof model !== "string" || typeof target !== "string" || !target) return false;
+  const route = routes?.get(target);
+  if (route && route.model === model && normalizedProvider(route.provider) === normalizedProvider(provider)) return true;
   if (model === target) return true;
   return model.endsWith(`/${target}`);
 }
@@ -153,7 +157,7 @@ export function ruleUsageKey(rule) {
   return `${rule.period}|${rule.scope}|${rule.target || ""}`;
 }
 
-export function ruleAppliesToRequest(rule, { provider, model } = {}) {
+export function ruleAppliesToRequest(rule, { provider, model, routes } = {}) {
   if (!rule) return false;
   if (rule.scope === "all") return true;
   if (rule.scope === "provider") {
@@ -161,12 +165,12 @@ export function ruleAppliesToRequest(rule, { provider, model } = {}) {
     return !!p && p === normalizedProvider(rule.target);
   }
   if (rule.scope === "model") {
-    return !!model && modelMatches(model, rule.target);
+    return !!model && modelMatches(model, rule.target, { provider, routes });
   }
   return false;
 }
 
-export function restrictionDenial(limits, { provider, model } = {}) {
+export function restrictionDenial(limits, { provider, model, routes } = {}) {
   const normalized = normalizeLimits(limits);
   const p = normalizedProvider(provider);
   const blocked = normalized.blocked;
@@ -175,13 +179,13 @@ export function restrictionDenial(limits, { provider, model } = {}) {
   if (p && blocked.providers.includes(p)) {
     return { status: 403, message: "Model not allowed for this account" };
   }
-  if (model && blocked.models.some((target) => modelMatches(model, target))) {
+  if (model && blocked.models.some((target) => modelMatches(model, target, { provider, routes }))) {
     return { status: 403, message: "Model not allowed for this account" };
   }
   if (allowOnly.providers.length && p && !allowOnly.providers.includes(p)) {
     return { status: 403, message: "Model not allowed for this account" };
   }
-  if (allowOnly.models.length && model && !allowOnly.models.some((target) => modelMatches(model, target))) {
+  if (allowOnly.models.length && model && !allowOnly.models.some((target) => modelMatches(model, target, { provider, routes }))) {
     return { status: 403, message: "Model not allowed for this account" };
   }
   return null;
@@ -202,14 +206,14 @@ export function ruleDenialMessage(rule, now = new Date()) {
 
 // usedForKey(rule) returns USD spent in the rule's current window.
 // When provider/model are omitted (early guard phase) only "all" rules apply.
-export function denialForLimits({ limits, provider, model, usedForKey = () => 0, now = new Date() }) {
+export function denialForLimits({ limits, provider, model, routes, usedForKey = () => 0, now = new Date() }) {
   const normalized = normalizeLimits(limits);
   if (provider || model) {
-    const restriction = restrictionDenial(normalized, { provider, model });
+    const restriction = restrictionDenial(normalized, { provider, model, routes });
     if (restriction) return restriction;
   }
   for (const rule of normalized.rules) {
-    if (!ruleAppliesToRequest(rule, { provider, model })) continue;
+    if (!ruleAppliesToRequest(rule, { provider, model, routes })) continue;
     const used = Number(usedForKey(rule)) || 0;
     if (used >= rule.amount) {
       return { status: 429, message: ruleDenialMessage(rule, now), rule };

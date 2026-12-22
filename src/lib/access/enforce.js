@@ -1,4 +1,6 @@
+import { parseModel } from "open-sse/services/model.js";
 import { getApiKeyBySecret } from "../db/repos/apiKeysRepo.js";
+import { getProviderNodes } from "../db/repos/nodesRepo.js";
 import {
   getUserById,
   listKeySecretsForUser,
@@ -41,7 +43,26 @@ function cacheWrite(key, value, nowMs) {
   usageCache.set(key, { value, expiresAt: nowMs + USAGE_CACHE_TTL_MS });
 }
 
-async function usageFor({ userId, keys, period, scope, target, nowDate, nowMs }) {
+// Model targets may be router ids as shown on the Models page. Resolves their
+// prefix (built-in alias or the prefix of a custom provider).
+async function targetRoutes(limits) {
+  const targets = [
+    ...limits.rules.filter((rule) => rule.scope === "model").map((rule) => rule.target),
+    ...limits.blocked.models,
+    ...limits.allowOnly.models,
+  ].filter((target) => target.includes("/"));
+  const routes = new Map();
+  if (!targets.length) return routes;
+  const nodes = await getProviderNodes();
+  for (const target of targets) {
+    const { provider, model, providerAlias } = parseModel(target);
+    const node = provider === providerAlias ? nodes.find((n) => n.prefix === providerAlias) : null;
+    routes.set(target, { provider: node?.id || provider, model });
+  }
+  return routes;
+}
+
+async function usageFor({ userId, keys, period, scope, target, routes, nowDate, nowMs }) {
   if (!keys?.length) return 0;
   const since = windowStartIso(period, nowDate);
   const cacheKey = `${userId}|${since}|${scope}|${target || ""}`;
@@ -50,7 +71,7 @@ async function usageFor({ userId, keys, period, scope, target, nowDate, nowMs })
   const filter = scope === "provider"
     ? { provider: target }
     : scope === "model"
-      ? { model: target }
+      ? { model: target, ...(routes?.has(target) ? { route: routes.get(target) } : {}) }
       : {};
   const value = await sumCostForKeys(keys, since, filter);
   cacheWrite(cacheKey, value, nowMs);
@@ -73,13 +94,14 @@ export async function accessDenialForRecord(record, options = {}) {
   const nowDate = toDate(options.now);
   const nowMs = nowDate.getTime();
   const limits = normalizeLimits(user.limits);
+  const routes = await targetRoutes(limits);
 
   if (provider || model) {
-    const restriction = restrictionDenial(limits, { provider, model });
+    const restriction = restrictionDenial(limits, { provider, model, routes });
     if (restriction) return restriction;
   }
 
-  const applicable = limits.rules.filter((rule) => ruleAppliesToRequest(rule, { provider, model }));
+  const applicable = limits.rules.filter((rule) => ruleAppliesToRequest(rule, { provider, model, routes }));
   if (!applicable.length) return null;
 
   const keys = await listKeySecretsForUser(user.id);
@@ -97,6 +119,7 @@ export async function accessDenialForRecord(record, options = {}) {
         period: rule.period,
         scope: rule.scope,
         target: rule.target,
+        routes,
         nowDate,
         nowMs,
       });
@@ -108,6 +131,7 @@ export async function accessDenialForRecord(record, options = {}) {
     limits,
     provider,
     model,
+    routes,
     usedForKey: (rule) => usedMap.get(ruleUsageKey(rule)) || 0,
     now: nowDate,
   });
@@ -137,6 +161,7 @@ export async function usageSnapshotForUser(user, options = {}) {
   const nowDate = toDate(options.now);
   const nowMs = nowDate.getTime();
   const limits = normalizeLimits(user.limits);
+  const routes = await targetRoutes(limits);
   const keys = await listKeySecretsForUser(user.id);
 
   const [today, week, month] = await Promise.all(
@@ -167,6 +192,7 @@ export async function usageSnapshotForUser(user, options = {}) {
         period: rule.period,
         scope: rule.scope,
         target: rule.target,
+        routes,
         nowDate,
         nowMs,
       });
