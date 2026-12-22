@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- Compact requests keep the prompt cache: injected prompts and effort no longer change the cached prefix
+- OpenAI-compatible providers report real usage with cached tokens instead of an estimate
 - Prices of Claude Opus 5.6 and Sonnet 5.6
 - Spend limits and model restrictions written with a router id such as `cc/claude-opus-5-6` now apply
 - Background services start with the server instead of with the first dashboard visit
