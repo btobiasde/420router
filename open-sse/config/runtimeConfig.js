@@ -52,6 +52,10 @@ export const SEARXNG_URL = envUrl("SEARXNG_URL", "http://localhost:8888/search")
 // slow reasoning models aren't aborted mid-stream. Env: STREAM_STALL_TIMEOUT_MS.
 export const STREAM_STALL_TIMEOUT_MS = envMs("STREAM_STALL_TIMEOUT_MS", 360 * 1000);
 
+// Last-resort release of an in-flight slot whose request never reported an end.
+// Far above any real request; only guards against a leak. Env: PENDING_SLOT_MAX_MS.
+export const PENDING_SLOT_MAX_MS = envMs("PENDING_SLOT_MAX_MS", 2 * 60 * 60 * 1000);
+
 // Time-to-first-token timeout (prompt prefill). Env: STREAM_FIRST_CHUNK_TIMEOUT_MS.
 export const STREAM_FIRST_CHUNK_TIMEOUT_MS = envMs("STREAM_FIRST_CHUNK_TIMEOUT_MS", 200 * 1000);
 
@@ -60,9 +64,20 @@ export const STREAM_FIRST_CHUNK_TIMEOUT_MS = envMs("STREAM_FIRST_CHUNK_TIMEOUT_M
 // Env: EMPTY_PEEK_DEADLINE_MS.
 export const EMPTY_PEEK_DEADLINE_MS = envMs("EMPTY_PEEK_DEADLINE_MS", 45 * 1000);
 
+// Once a stream is visibly reasoning, commit after this long (from peek start) instead of
+// waiting the full EMPTY_PEEK_DEADLINE_MS. The peek holds back headers and every byte, and
+// clients with a ~30 s first-byte timeout (OpenCode) cancelled long reasoning turns and
+// resent them in a loop. Env: EMPTY_PEEK_REASONING_DEADLINE_MS.
+export const EMPTY_PEEK_REASONING_DEADLINE_MS = envMs("EMPTY_PEEK_REASONING_DEADLINE_MS", 10 * 1000);
+
 // Fetch connect timeout: abort if upstream doesn't return response headers within this duration
 export const FETCH_CONNECT_TIMEOUT_MS = envMs("FETCH_CONNECT_TIMEOUT_MS", 60 * 1000);
 
+// Claude prefill on a full context window can sit past the generic 60s header timer.
+// One wait, no 502 retry loop. Env: CLAUDE_HEADER_TIMEOUT_MS.
+export const CLAUDE_HEADER_TIMEOUT_MS = envMs("CLAUDE_HEADER_TIMEOUT_MS", 180 * 1000);
+
+export const FETCH_CONNECT_TIMEOUT_MESSAGE = "fetch connect timeout";
 // Keep-alive socket TTL. Cap it below upstream/edge idle windows (Cloudflare, AWS Global
 // Accelerator / NVIDIA NIM) that drop idle sockets without a TCP RST. keepAliveMaxTimeout is
 // clamped to the same value so an upstream `Keep-Alive` header cannot extend it to 600s.
@@ -127,6 +142,7 @@ export const RETRY_CONFIG = {
 // Backward compat: if value is a number, treated as attempts with RETRY_CONFIG.delayMs
 export const DEFAULT_RETRY_CONFIG = {
   429: { attempts: 0, delayMs: 0 },
+  500: { attempts: 2, delayMs: 1500 },
   502: { attempts: 3, delayMs: 3000 },
   503: { attempts: 3, delayMs: 2000 },
   504: { attempts: 2, delayMs: 3000 }

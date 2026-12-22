@@ -12,6 +12,10 @@ export default {
   },
   category: "free",
   noAuth: true,
+  thinkingConfig: {
+    options: ["auto", "none", "low", "medium", "high"],
+    defaultMode: "auto",
+  },
   transport: {
     baseUrl: "https://opencode.ai",
     headers: {

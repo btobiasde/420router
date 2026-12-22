@@ -1,3 +1,5 @@
+const ttsModel = { id: "grok-tts", name: "Grok Text to Speech", kind: "tts" };
+
 export default {
   id: "xai",
   priority: 280,
@@ -25,6 +27,15 @@ export default {
     clientId: "b1a00492-073a-47ea-816f-4c329264a828",
     tokenUrl: "https://auth.x.ai/oauth2/token",
     refreshUrl: "https://auth.x.ai/oauth2/token",
+    headers: {
+      "User-Agent": "grok-cli/9router",
+    },
+    usage: {
+      billingUrl: "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+      userUrl: "https://cli-chat-proxy.grok.com/v1/user?include=subscription",
+      settingsUrl: "https://cli-chat-proxy.grok.com/v1/settings",
+      apiKeyUrl: "https://api.x.ai/v1/api-key",
+    },
   },
   models: [
     { id: "grok-4.7", name: "Grok 4.7" },
@@ -36,8 +47,24 @@ export default {
     { id: "grok-3", name: "Grok 3" },
     { id: "grok-2-image-1212", name: "Grok 2 Image", params: ["n","response_format"], kind: "image" },
     { id: "grok-imagine-video", name: "Grok Imagine Video", params: ["duration","aspect_ratio","resolution"], kind: "video" },
+    { id: "grok-voice-transcribe-2.0", name: "Grok Voice Transcribe 2.0", kind: "stt", params: ["language", "response_format", "timestamp_granularities", "format", "multichannel", "channels", "diarize", "keyterm", "filler_words", "vad_threshold", "redact", "show_redacted_text"] },
+    ttsModel,
   ],
-  serviceKinds: ["llm","imageToText","webSearch","image","video"],
+  serviceKinds: ["llm","imageToText","webSearch","image","video","stt","tts"],
+  ttsConfig: {
+    baseUrl: "https://api.x.ai/v1/tts",
+    authType: "apikey",
+    defaultModel: ttsModel.id,
+    defaultVoice: "eve",
+    models: [ttsModel],
+  },
+  sttConfig: {
+    baseUrl: "https://api.x.ai/v1/stt",
+    authType: "apikey",
+    authHeader: "bearer",
+    format: "xai-stt",
+    defaultModel: "grok-voice-transcribe-2.0",
+  },
   imageConfig: { baseUrl: "https://api.x.ai/v1/images/generations", bodyFields: ["model","prompt","n","response_format"] },
   // Async video jobs (POST returns { request_id }, GET polls until done/failed).
   // Docs: https://docs.x.ai/developers/rest-api-reference/inference/videos
@@ -46,5 +73,9 @@ export default {
     defaultModel: "grok-4.20-reasoning",
     endpoint: "https://api.x.ai/v1/responses",
     pricingUrl: "https://x.ai/api#pricing",
+  },
+  features: {
+    usage: true,
+    usageApikey: true,
   },
 };

@@ -76,9 +76,9 @@ export function getPlatformUserAgent() {
 }
 
 export const CLIENT_METADATA = {
-  ideType: IDE_TYPE.ANTIGRAVITY,
-  platform: getPlatformEnum(),
-  pluginType: PLUGIN_TYPE.GEMINI
+  ideType: "ANTIGRAVITY",
+  platform: "PLATFORM_UNSPECIFIED",
+  pluginType: "GEMINI"
 };
 
 // Internal anti-loop header
@@ -162,9 +162,7 @@ export const CLOUD_CODE_API = {
 
 export const LOAD_CODE_ASSIST_HEADERS = {
   "Content-Type": "application/json",
-  "User-Agent": "google-api-nodejs-client/9.15.1",
-  "X-Goog-Api-Client": "google-cloud-sdk vscode_cloudshelleditor/0.1",
-  "Client-Metadata": JSON.stringify({ ideType: IDE_TYPE.ANTIGRAVITY, platform: getPlatformEnum(), pluginType: PLUGIN_TYPE.GEMINI }),
+  "User-Agent": getPlatformUserAgent(),
 };
 
 // Real Antigravity IDE doesn't send X-Goog-Api-Client/Client-Metadata on loadCodeAssist/onboardUser —
@@ -175,9 +173,15 @@ export const ANTIGRAVITY_LOAD_CODE_ASSIST_HEADERS = {
 };
 
 export const LOAD_CODE_ASSIST_METADATA = {
-  ideType: IDE_TYPE.ANTIGRAVITY,
-  platform: getPlatformEnum(),
-  pluginType: PLUGIN_TYPE.GEMINI,
+  ideType: "ANTIGRAVITY",
+  platform: "PLATFORM_UNSPECIFIED",
+  pluginType: "GEMINI",
+};
+
+export const GEMINI_CLI_LOAD_METADATA = {
+  ideType: "IDE_UNSPECIFIED",
+  platform: "PLATFORM_UNSPECIFIED",
+  pluginType: "GEMINI",
 };
 
 // System prompts

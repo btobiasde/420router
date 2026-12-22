@@ -149,6 +149,10 @@ import p152 from "./runcrate.js";
 import p153 from "./nace.js";
 import p154 from "./sensenova-intl.js";
 import p155 from "./synthetic.js";
+// Fork providers (not in upstream)
+import pf1 from "./codebuddy.js";
+import pf2 from "./glm2api.js";
+import pf3 from "./autoclaw.js";
 export default [
   p0,
   p1,
@@ -298,4 +302,7 @@ export default [
   p153,
   p154,
   p155,
+  pf1,
+  pf2,
+  pf3,
 ];

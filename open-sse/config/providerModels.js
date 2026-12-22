@@ -16,8 +16,10 @@ export function getProviderModels(aliasOrId) {
 }
 
 export function getDefaultModel(aliasOrId) {
-  const models = PROVIDER_MODELS[aliasOrId];
-  return models?.[0]?.id || null;
+  const models = getModelsByProviderId(aliasOrId);
+  const llm = models.filter((m) => !m.kind || m.kind === "llm");
+  const marked = llm.find((m) => m.default) || llm[0] || models[0];
+  return marked?.id || null;
 }
 
 // Providers whose registry uses dots in version numbers (e.g. "claude-sonnet-4.5").

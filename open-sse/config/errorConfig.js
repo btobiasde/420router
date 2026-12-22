@@ -41,10 +41,27 @@ export const TRANSIENT_COOLDOWN_MS = 30 * 1000;
 // Hard cap for provider-reported rate limit cooldown (e.g. codex resets_at can be 5-6h)
 export const MAX_RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000;
 
+// ChatGPT (non-Codex) accounts reject models like gpt-5.6-sol with a 400 that
+// never recovers until the plan changes. 30s was causing hundreds of retries/day.
+export const CAPABILITY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+// Brief lock so the next account/combo model is tried instead of hammering the
+// same overloaded upstream. Long enough to skip this account on the next turn.
+export const OVERLOADED_COOLDOWN_MS = 20 * 1000;
+
+// Substrings that mean "this account/plan cannot run this model".
+export const CAPABILITY_ERROR_TEXTS = [
+  "not supported when using",
+  "model is not supported",
+  "model_not_supported",
+];
+
 // Cooldown durations (ms)
 const COOLDOWN = {
   long: 2 * 60 * 1000,
   short: 5 * 1000,
+  capability: CAPABILITY_COOLDOWN_MS,
+  overloaded: OVERLOADED_COOLDOWN_MS,
 };
 
 /**
@@ -68,20 +85,43 @@ export const ERROR_RULES = [
   { text: "no credentials",           cooldownMs: COOLDOWN.long },
   { text: "request not allowed",      cooldownMs: COOLDOWN.short },
   { text: "improperly formed request", cooldownMs: COOLDOWN.long },
+  { text: "not supported when using", cooldownMs: COOLDOWN.capability },
+  { text: "model is not supported",   cooldownMs: COOLDOWN.capability },
+  { text: "model_not_supported",      cooldownMs: COOLDOWN.capability },
   { text: "rate limit",               backoff: true },
   { text: "too many requests",        backoff: true },
+  // Groq reports a per-minute token quota (TPM) as HTTP 413 with its own
+  // `rate_limit_exceeded` code in the body (#5981). Without these rules the 413
+  // fell through to the request-scoped branch: no model lock, no backoff, so the
+  // fallback strategy retried the same groq member first on every new request
+  // for the whole quota window. The provider's own classification is authoritative.
+  { text: "rate_limit_exceeded",      backoff: true },
+  { text: "tokens per minute",        backoff: true },
+  { text: "requests per minute",      backoff: true },
+  // Canonical Gemini/OpenAI quota wording (#5982) - "quota exceeded" never
+  // matches "You exceeded your current quota", so a quota error surfacing
+  // through the all-accounts-locked 503 envelope only got the generic
+  // transient cooldown instead of rate-limit backoff.
+  { text: "exceeded your current quota", backoff: true },
   { text: "quota exceeded",           backoff: true },
   { text: "insufficient credit",      backoff: true },
   { text: "credit balance is too low", backoff: true },
   { text: "capacity",                 backoff: true },
-  { text: "overloaded",               backoff: true },
+  { text: "overloaded",               cooldownMs: COOLDOWN.overloaded },
+  { text: "server_is_overloaded",     cooldownMs: COOLDOWN.overloaded },
+  { text: "service_unavailable",      cooldownMs: COOLDOWN.overloaded },
 
   // --- Status-based rules (fallback when text doesn't match) ---
   { status: 401, cooldownMs: COOLDOWN.long },
   { status: 402, cooldownMs: COOLDOWN.long },
   { status: 403, cooldownMs: COOLDOWN.long },
   { status: 404, cooldownMs: COOLDOWN.long },
+  { status: 406, cooldownMs: COOLDOWN.capability },
   { status: 429, backoff: true },
+  { status: 500, cooldownMs: COOLDOWN.overloaded },
+  { status: 502, cooldownMs: COOLDOWN.overloaded },
+  { status: 503, cooldownMs: COOLDOWN.overloaded },
+  { status: 504, cooldownMs: COOLDOWN.overloaded },
 ];
 
 // Backward compat: COOLDOWN_MS object (used by index.js re-export)
