@@ -15,6 +15,9 @@ import { refreshProviderCredentials } from "../services/oauthCredentialManager.j
 
 const OAUTH_BETA_FLAG = "oauth-2025-04-20";
 
+// openai-compatible endpoints that answered 400 to stream_options (by URL).
+const STREAM_OPTIONS_REJECTED = new Set();
+
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
 const XAPIKEY = { combined: true, header: "x-api-key", scheme: "raw" };
@@ -121,6 +124,7 @@ export class DefaultExecutor extends BaseExecutor {
         if (transformed === body) transformed = { ...transformed };
         delete transformed.stream_options;
       }
+      transformed = this.requestStreamUsage(model, transformed, stream, credentials);
       // quirk: some openai-compatible providers reject Anthropic's client_metadata field
       if (this.config.quirks?.dropClientMetadata) {
         delete transformed.client_metadata;
@@ -129,6 +133,27 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     return injectReasoningContent({ provider: this.provider, model, body: transformed });
+  }
+
+  // Without include_usage many OpenAI-compatible servers send no usage, or only an
+  // estimate without the cached tokens, so every cache hit was booked as full input.
+  requestStreamUsage(model, body, stream, credentials) {
+    if (stream !== true || !this.provider?.startsWith?.("openai-compatible-")) return body;
+    if (!Array.isArray(body.messages) || body.stream_options?.include_usage !== undefined) return body;
+    if (resolveOpenAICompatibleApiType(this.provider, credentials) === "responses") return body;
+    if (STREAM_OPTIONS_REJECTED.has(this.buildUrl(model, stream, 0, credentials))) return body;
+    return { ...body, stream_options: { ...body.stream_options, include_usage: true } };
+  }
+
+  async execute(args) {
+    const result = await super.execute(args);
+    const added = result?.transformedBody?.stream_options?.include_usage === true
+      && args.body?.stream_options?.include_usage === undefined;
+    if (!added || result.response?.status !== 400) return result;
+    const text = await result.response.clone().text().catch(() => "");
+    if (!/stream_options|include_usage/i.test(text)) return result;
+    STREAM_OPTIONS_REJECTED.add(result.url);
+    return super.execute(args);
   }
 
   applyNousAttribution(model, body, stream, credentials) {

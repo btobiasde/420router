@@ -112,6 +112,8 @@ export function createSSEStream(options = {}) {
   // clients, the thinking accumulation below and usage accounting see the text.
   const liftAliases = mode === STREAM_MODE.PASSTHROUGH && !!PROVIDERS[provider]?.quirks?.reasoningAliasFields;
 
+  const dropsUsageTrailer = !!provider?.startsWith?.("openai-compatible-") && body?.stream_options?.include_usage !== true;
+
   // Usage/logging tail, callable from transform() as well as flush(): a client that
   // closes right after the terminal event cancels the reader, and flush() never runs.
   const finalizeStream = () => {
@@ -282,6 +284,10 @@ export function createSSEStream(options = {}) {
               if (extracted) {
                 usage = mergeUsage(usage, extracted);
               }
+
+              // The router asks openai-compatible nodes for this trailer itself. A client
+              // that did not ask must not get a chunk with an empty choices array.
+              if (extracted && dropsUsageTrailer && Array.isArray(parsed.choices) && parsed.choices.length === 0) continue;
 
               responsesTerminal = isOpenAIResponsesTerminalEvent(currentOpenAIResponsesEvent, parsed);
 

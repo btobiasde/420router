@@ -141,6 +141,7 @@ export function normalizeUsage(usage) {
   }
 
   if (Object.keys(normalized).length === 0) return null;
+  if (usage.estimated === true) normalized.estimated = true;
   return normalized;
 }
 
@@ -283,7 +284,8 @@ export function extractUsage(chunk) {
       cached_tokens: chunk.usage.prompt_tokens_details?.cached_tokens || chunk.usage.prompt_cache_hit_tokens,
       reasoning_tokens: chunk.usage.completion_tokens_details?.reasoning_tokens,
       prompt_tokens_details: chunk.usage.prompt_tokens_details,
-      completion_tokens_details: chunk.usage.completion_tokens_details
+      completion_tokens_details: chunk.usage.completion_tokens_details,
+      estimated: chunk.usage.estimated
     });
   }
 
@@ -323,6 +325,9 @@ export function extractUsage(chunk) {
 export function mergeUsage(prev, next) {
   if (!prev) return next || null;
   if (!next) return prev;
+  // Real figures replace an estimate; the maximum of both would be wrong.
+  if (prev.estimated && !next.estimated) return next;
+  if (next.estimated && !prev.estimated) return prev;
   const merged = { ...prev };
   for (const [k, v] of Object.entries(next)) {
     // typeof NaN === "number" — guard with Number.isFinite so one malformed
