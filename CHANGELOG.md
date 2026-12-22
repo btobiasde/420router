@@ -16,6 +16,7 @@ First public release of 420router, based on 9Router 0.5.119.
 ### Fixed
 
 - Usage statistics no longer contain full API keys
+- Gemini Web requests no longer fail on an undefined variable
 - Nested database transactions work on Node.js versions before 22.16
 
 The history before this release is in the [9Router changelog](https://github.com/decolua/9router/blob/master/CHANGELOG.md).
