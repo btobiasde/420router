@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Select from "@/shared/components/Select";
+import Modal from "@/shared/components/Modal";
+import Button from "@/shared/components/Button";
+import Input from "@/shared/components/Input";
 
 const STORAGE_KEY = "9router.cliToolEndpointPresets";
 
@@ -37,6 +41,8 @@ export default function EndpointPresetControl({
 }) {
   const [presets, setPresets] = useState([]);
   const [selectedName, setSelectedName] = useState("");
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState("");
 
   useEffect(() => {
     setPresets(readPresets());
@@ -55,7 +61,7 @@ export default function EndpointPresetControl({
     onApiKeyChange(preset.apiKey);
   };
 
-  const handleSave = () => {
+  const openSaveDialog = () => {
     const trimmedBaseUrl = (baseUrl || "").trim();
     const trimmedApiKey = (apiKey || "").trim();
     if (!trimmedBaseUrl || !trimmedApiKey) return;
@@ -66,10 +72,17 @@ export default function EndpointPresetControl({
     } catch {
       defaultName = selectedPreset?.name || trimmedBaseUrl;
     }
-    const name = window.prompt("Preset name", defaultName);
-    if (!name?.trim()) return;
+    setSaveName(defaultName);
+    setSaveOpen(true);
+  };
 
-    const nextPreset = { name: name.trim(), baseUrl: trimmedBaseUrl, apiKey: trimmedApiKey };
+  const handleSave = () => {
+    const trimmedBaseUrl = (baseUrl || "").trim();
+    const trimmedApiKey = (apiKey || "").trim();
+    const name = saveName.trim();
+    if (!trimmedBaseUrl || !trimmedApiKey || !name) return;
+
+    const nextPreset = { name, baseUrl: trimmedBaseUrl, apiKey: trimmedApiKey };
     const nextPresets = [
       ...presets.filter((preset) => preset.name !== nextPreset.name),
       nextPreset,
@@ -78,6 +91,7 @@ export default function EndpointPresetControl({
     setPresets(nextPresets);
     setSelectedName(nextPreset.name);
     writePresets(nextPresets);
+    setSaveOpen(false);
   };
 
   const handleDelete = () => {
@@ -90,39 +104,61 @@ export default function EndpointPresetControl({
 
   return (
     <div className="flex items-center gap-2">
-      <span className="w-32 shrink-0 text-sm font-semibold text-text-main text-right">Preset</span>
-      <span className="material-symbols-outlined text-text-muted text-[14px]">arrow_forward</span>
-      <select
+      <span className="w-32 shrink-0 text-sm font-semibold text-foreground text-right">Preset</span>
+      <span className="material-symbols-outlined text-w-70 text-[14px]">arrow_forward</span>
+      <Select
+        aria-label="Endpoint preset"
         value={selectedName}
         onChange={(event) => handleSelect(event.target.value)}
-        className="flex-1 px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
-      >
-        <option value="">Manual / current endpoint</option>
-        {presets.map((preset) => (
-          <option key={preset.name} value={preset.name}>
-            {preset.name} - {preset.baseUrl} ({maskApiKey(preset.apiKey)})
-          </option>
-        ))}
-      </select>
-      <button
+        placeholder="Manual / current endpoint"
+        options={presets.map((preset) => ({
+          value: preset.name,
+          label: `${preset.name} - ${preset.baseUrl} (${maskApiKey(preset.apiKey)})`,
+        }))}
+        className="flex-1"
+      />
+      <Button
         type="button"
-        onClick={handleSave}
+        variant="secondary"
+        size="sm"
+        onClick={openSaveDialog}
         disabled={!baseUrl || !apiKey}
-        className="px-2 py-1.5 rounded border text-xs bg-surface border-border text-text-main hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-        title="Save current Base URL and API key as a browser-local preset"
+        className="shrink-0"
       >
         Save
-      </button>
+      </Button>
       {selectedPreset && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
+          icon="delete"
+          aria-label="Delete selected preset"
           onClick={handleDelete}
-          className="p-1 text-text-muted hover:text-red-500 rounded transition-colors"
-          title="Delete selected preset"
-        >
-          <span className="material-symbols-outlined text-[14px]">delete</span>
-        </button>
+          className="shrink-0 px-2 text-w-70 hover:text-danger"
+        />
       )}
+      <Modal
+        isOpen={saveOpen}
+        onClose={() => setSaveOpen(false)}
+        title="Save preset"
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSaveOpen(false)}>Cancel</Button>
+            <Button variant="primary" onClick={handleSave} disabled={!saveName.trim()}>Save</Button>
+          </>
+        }
+      >
+        <Input
+          label="Preset name"
+          value={saveName}
+          onChange={(e) => setSaveName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && saveName.trim()) handleSave(); }}
+          placeholder="e.g. Home server"
+          autoFocus
+        />
+      </Modal>
     </div>
   );
 }

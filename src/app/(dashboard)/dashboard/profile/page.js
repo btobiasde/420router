@@ -1,28 +1,37 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Card, Button, Toggle, Input } from "@/shared/components";
+import { Suspense, useState, useEffect, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Card, Button, Toggle, Input, PageHeader } from "@/shared/components/ui";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
-import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
+import { invalidateClientFetch } from "@/shared/services/clientFetchCache";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
-import { LOCALE_COOKIE, normalizeLocale } from "@/i18n/config";
-import { LOCALE_FLAGS } from "@/shared/constants/locales";
+import { DEFAULT_CLAUDE_DISCORD_CONTENT } from "@/shared/services/claudeDiscordAlertModel";
+import { DEFAULT_CODEX_DISCORD_CONTENT } from "@/shared/services/resetAlertModel";
+import { DiscordIdChips, RoleIdEditor, SettingsSkeleton } from "./settingsSections";
+import SettingsNav, { SETTINGS_SECTIONS } from "./SettingsNav";
 
-function getLocaleFromCookie() {
-  if (typeof document === "undefined") return "en";
-  const cookie = document.cookie
-    .split(";")
-    .find((c) => c.trim().startsWith(`${LOCALE_COOKIE}=`));
-  const value = cookie ? decodeURIComponent(cookie.split("=")[1]) : "en";
-  return normalizeLocale(value);
-}
+const DISCORD_ID_PATTERN = /^\d{17,20}$/;
+
+const parseRoleList = (value) => String(value || "").split(/[\s,;]+/).map((id) => id.trim()).filter(Boolean);
 
 export default function ProfilePage() {
+  return (
+    <Suspense fallback={<SettingsSkeleton />}>
+      <SettingsPage />
+    </Suspense>
+  );
+}
+
+function SettingsPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("section") || (searchParams.has("discord") ? "security" : "");
+  const section = SETTINGS_SECTIONS.some((item) => item.id === requested) ? requested : SETTINGS_SECTIONS[0].id;
+  const openSection = (id) => router.replace(`/dashboard/profile?section=${id}`, { scroll: false });
   const { theme, setTheme, isDark } = useTheme();
-  const [locale, setLocale] = useState(() => getLocaleFromCookie());
-  const [langOpen, setLangOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
@@ -50,10 +59,10 @@ export default function ProfilePage() {
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const oidcRedirectUri = origin ? `${origin}/api/auth/oidc/callback` : "/api/auth/oidc/callback";
+  const discordRedirectUri = origin ? `${origin}/api/auth/discord/callback` : "/api/auth/discord/callback";
   const samlAcsUrl = origin ? `${origin}/api/auth/saml/acs` : "/api/auth/saml/acs";
   const samlMetadataUrl = origin ? `${origin}/api/auth/saml/metadata` : "/api/auth/saml/metadata";
   
-  // SAML State
   const [ssoTypeTab, setSsoTypeTab] = useState("saml");
   const [samlForm, setSamlForm] = useState({
     samlEntryPoint: "",
@@ -80,12 +89,174 @@ export default function ProfilePage() {
   const [proxyStatus, setProxyStatus] = useState({ type: "", message: "" });
   const [proxyLoading, setProxyLoading] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
+  const [discordForm, setDiscordForm] = useState({
+    enabled: false,
+    webhookUrl: "",
+    roleIds: "",
+    content: DEFAULT_CLAUDE_DISCORD_CONTENT,
+  });
+  const [discordStatus, setDiscordStatus] = useState({ type: "", message: "" });
+  const [discordLoading, setDiscordLoading] = useState(false);
+  const [discordTestLoading, setDiscordTestLoading] = useState(false);
+  const [discordRoleDraft, setDiscordRoleDraft] = useState("");
+  const [codexForm, setCodexForm] = useState({
+    enabled: false,
+    webhookUrl: "",
+    roleIds: "",
+    content: DEFAULT_CODEX_DISCORD_CONTENT,
+  });
+  const [codexStatus, setCodexStatus] = useState({ type: "", message: "" });
+  const [codexLoading, setCodexLoading] = useState(false);
+  const [codexTestLoading, setCodexTestLoading] = useState(false);
+  const [codexRoleDraft, setCodexRoleDraft] = useState("");
+  const [discordLogin, setDiscordLogin] = useState({
+    available: false,
+    linked: false,
+    discordId: null,
+    status: { type: "", message: "" },
+    loading: false,
+  });
+  const [discordConfig, setDiscordConfig] = useState({
+    enabled: false,
+    clientId: "",
+    clientSecret: "",
+    adminIds: [],
+    configured: false,
+    env: { clientId: false, clientSecret: false, adminIds: false },
+  });
+  const [discordConfigStatus, setDiscordConfigStatus] = useState({ type: "", message: "" });
+  const [discordConfigLoading, setDiscordConfigLoading] = useState(false);
+  const [discordConfigTestStatus, setDiscordTestStatus] = useState({ type: "", message: "" });
+  const [discordConfigTestLoading, setDiscordConfigTestLoading] = useState(false);
+  const [adminIdDraft, setAdminIdDraft] = useState("");
 
   const [isRemoteHost, setIsRemoteHost] = useState(false);
   useEffect(() => {
     if (typeof window !== "undefined")
       setIsRemoteHost(!["localhost", "127.0.0.1", "::1"].includes(window.location.hostname));
   }, []);
+
+  const loadDiscordLogin = async () => {
+    try {
+      const res = await fetch("/api/auth/discord/status", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      setDiscordLogin((prev) => ({
+        ...prev,
+        available: data?.data?.available === true,
+        linked: !!data?.data?.discordId,
+        discordId: data?.data?.discordId || null,
+      }));
+    } catch {
+      setDiscordLogin((prev) => ({ ...prev, available: false }));
+    }
+  };
+
+  useEffect(() => {
+    loadDiscordLogin();
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("discord");
+    if (result === "linked") setDiscordLogin((prev) => ({ ...prev, status: { type: "success", message: "Discord account linked" } }));
+    if (result === "conflict") setDiscordLogin((prev) => ({ ...prev, status: { type: "error", message: "This Discord account is already linked to another user" } }));
+  }, []);
+
+  const applyDiscordConfigFromSettings = (data) => {
+    setDiscordConfig({
+      enabled: data?.discordEnabled === true,
+      clientId: data?.discordClientId || "",
+      clientSecret: "",
+      adminIds: Array.isArray(data?.discordAdminIds) ? data.discordAdminIds : [],
+      configured: data?.discordConfigured === true,
+      env: {
+        clientId: data?.discordEnvOverride?.clientId === true,
+        clientSecret: data?.discordEnvOverride?.clientSecret === true,
+        adminIds: data?.discordEnvOverride?.adminIds === true,
+      },
+    });
+  };
+
+  const saveDiscordConfig = async (patch = {}) => {
+    setDiscordConfigLoading(true);
+    setDiscordConfigStatus({ type: "", message: "" });
+    setDiscordTestStatus({ type: "", message: "" });
+    try {
+      const payload = {
+        discordEnabled: discordConfig.enabled,
+        discordClientId: discordConfig.clientId.trim(),
+        discordAdminIds: discordConfig.adminIds,
+        ...patch,
+      };
+      const secret = (patch.discordClientSecret ?? discordConfig.clientSecret).trim();
+      if (secret) payload.discordClientSecret = secret;
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDiscordConfigStatus({ type: "error", message: data?.error || "Failed to save Discord settings" });
+        return;
+      }
+      setSettings((prev) => ({ ...prev, ...data }));
+      applyDiscordConfigFromSettings(data);
+      setDiscordConfigStatus({ type: "success", message: "Discord settings saved" });
+      loadDiscordLogin();
+    } catch {
+      setDiscordConfigStatus({ type: "error", message: "Failed to save Discord settings" });
+    } finally {
+      setDiscordConfigLoading(false);
+    }
+  };
+
+  const addAdminId = () => {
+    const id = adminIdDraft.trim();
+    if (!DISCORD_ID_PATTERN.test(id)) {
+      setDiscordConfigStatus({ type: "error", message: "Discord IDs are 17-20 digits." });
+      return;
+    }
+    if (discordConfig.adminIds.includes(id)) {
+      setAdminIdDraft("");
+      return;
+    }
+    setDiscordConfig((prev) => ({ ...prev, adminIds: [...prev.adminIds, id] }));
+    setAdminIdDraft("");
+    setDiscordConfigStatus({ type: "", message: "" });
+  };
+
+  const removeAdminId = (id) => {
+    setDiscordConfig((prev) => ({ ...prev, adminIds: prev.adminIds.filter((entry) => entry !== id) }));
+  };
+
+  const testDiscordConfig = async () => {
+    setDiscordConfigTestLoading(true);
+    setDiscordTestStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/auth/discord/test", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      setDiscordTestStatus({ type: res.ok && data?.success ? "success" : "error", message: data?.message || "Discord test failed" });
+    } catch {
+      setDiscordTestStatus({ type: "error", message: "Discord test failed" });
+    } finally {
+      setDiscordConfigTestLoading(false);
+    }
+  };
+
+  const unlinkDiscord = async () => {
+    setDiscordLogin((prev) => ({ ...prev, loading: true, status: { type: "", message: "" } }));
+    try {
+      const res = await fetch("/api/auth/discord/unlink", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setDiscordLogin((prev) => ({ ...prev, linked: false, discordId: null, status: { type: "success", message: data.message || "Discord account unlinked" } }));
+      } else {
+        setDiscordLogin((prev) => ({ ...prev, status: { type: "error", message: data?.message || "Failed to unlink Discord account" } }));
+      }
+    } catch {
+      setDiscordLogin((prev) => ({ ...prev, status: { type: "error", message: "Failed to unlink Discord account" } }));
+    } finally {
+      setDiscordLogin((prev) => ({ ...prev, loading: false }));
+    }
+  };
 
   useEffect(() => {
     fetch("/api/settings")
@@ -100,6 +271,7 @@ export default function ProfilePage() {
           oidcLoginLabel: data?.oidcLoginLabel || "Sign in with OIDC",
         });
         setOidcClientSecret("");
+        applyDiscordConfigFromSettings(data);
         setSsoTypeTab(data?.ssoType || "saml");
         setSamlForm({
           samlEntryPoint: data?.samlEntryPoint || "",
@@ -121,6 +293,20 @@ export default function ProfilePage() {
           outboundProxyEnabled: data?.outboundProxyEnabled === true,
           outboundProxyUrl: data?.outboundProxyUrl || "",
           outboundNoProxy: data?.outboundNoProxy || "",
+        });
+        const alerts = data?.claudeDiscordAlerts || {};
+        setDiscordForm({
+          enabled: alerts.enabled === true,
+          webhookUrl: alerts.webhookUrl || "",
+          roleIds: alerts.roleIds || "",
+          content: alerts.content || DEFAULT_CLAUDE_DISCORD_CONTENT,
+        });
+        const codexAlerts = data?.codexDiscordAlerts || {};
+        setCodexForm({
+          enabled: codexAlerts.enabled === true,
+          webhookUrl: codexAlerts.webhookUrl || "",
+          roleIds: codexAlerts.roleIds || "",
+          content: codexAlerts.content || DEFAULT_CODEX_DISCORD_CONTENT,
         });
         setLoading(false);
       })
@@ -325,21 +511,6 @@ export default function ProfilePage() {
       }
     } catch (err) {
       console.error("Failed to update combo sticky limit:", err);
-    }
-  };
-
-  const updateRequireLogin = async (requireLogin) => {
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requireLogin }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, requireLogin }));
-      }
-    } catch (err) {
-      console.error("Failed to update require login:", err);
     }
   };
 
@@ -634,6 +805,152 @@ export default function ProfilePage() {
     }
   };
 
+  const addDiscordRole = () => {
+    const id = discordRoleDraft.trim();
+    if (!DISCORD_ID_PATTERN.test(id)) {
+      setDiscordStatus({ type: "error", message: "Discord role IDs are 17-20 digits." });
+      return;
+    }
+    setDiscordForm((prev) => {
+      const ids = parseRoleList(prev.roleIds);
+      return ids.includes(id) ? prev : { ...prev, roleIds: [...ids, id].join(", ") };
+    });
+    setDiscordRoleDraft("");
+    setDiscordStatus({ type: "", message: "" });
+  };
+
+  const removeDiscordRole = (id) => {
+    setDiscordForm((prev) => ({
+      ...prev,
+      roleIds: parseRoleList(prev.roleIds).filter((entry) => entry !== id).join(", "),
+    }));
+  };
+
+  const saveDiscordAlerts = async () => {
+    setDiscordLoading(true);
+    setDiscordStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ claudeDiscordAlerts: discordForm }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setSettings((prev) => ({ ...prev, ...data }));
+        const alerts = data.claudeDiscordAlerts || discordForm;
+        setDiscordForm({
+          enabled: alerts.enabled === true,
+          webhookUrl: alerts.webhookUrl || "",
+          roleIds: alerts.roleIds || "",
+          content: alerts.content || DEFAULT_CLAUDE_DISCORD_CONTENT,
+        });
+        setDiscordStatus({ type: "success", message: "Discord alerts saved" });
+      } else {
+        setDiscordStatus({ type: "error", message: data.error || "Failed to save Discord alerts" });
+      }
+    } catch {
+      setDiscordStatus({ type: "error", message: "An error occurred" });
+    } finally {
+      setDiscordLoading(false);
+    }
+  };
+
+  const testDiscordAlerts = async () => {
+    setDiscordTestLoading(true);
+    setDiscordStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings/claude-discord-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(discordForm),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setDiscordStatus({ type: "success", message: "Test message sent" });
+      } else {
+        setDiscordStatus({ type: "error", message: data.error || "Discord test failed" });
+      }
+    } catch {
+      setDiscordStatus({ type: "error", message: "An error occurred" });
+    } finally {
+      setDiscordTestLoading(false);
+    }
+  };
+
+  const addCodexRole = () => {
+    const id = codexRoleDraft.trim();
+    if (!DISCORD_ID_PATTERN.test(id)) {
+      setCodexStatus({ type: "error", message: "Discord role IDs are 17-20 digits." });
+      return;
+    }
+    setCodexForm((prev) => {
+      const ids = parseRoleList(prev.roleIds);
+      return ids.includes(id) ? prev : { ...prev, roleIds: [...ids, id].join(", ") };
+    });
+    setCodexRoleDraft("");
+    setCodexStatus({ type: "", message: "" });
+  };
+
+  const removeCodexRole = (id) => {
+    setCodexForm((prev) => ({
+      ...prev,
+      roleIds: parseRoleList(prev.roleIds).filter((entry) => entry !== id).join(", "),
+    }));
+  };
+
+  const saveCodexAlerts = async () => {
+    setCodexLoading(true);
+    setCodexStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ codexDiscordAlerts: codexForm }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setSettings((prev) => ({ ...prev, ...data }));
+        const alerts = data.codexDiscordAlerts || codexForm;
+        setCodexForm({
+          enabled: alerts.enabled === true,
+          webhookUrl: alerts.webhookUrl || "",
+          roleIds: alerts.roleIds || "",
+          content: alerts.content || DEFAULT_CODEX_DISCORD_CONTENT,
+        });
+        setCodexStatus({ type: "success", message: "Codex Discord alerts saved" });
+      } else {
+        setCodexStatus({ type: "error", message: data.error || "Failed to save Codex Discord alerts" });
+      }
+    } catch {
+      setCodexStatus({ type: "error", message: "An error occurred" });
+    } finally {
+      setCodexLoading(false);
+    }
+  };
+
+  const testCodexAlerts = async () => {
+    setCodexTestLoading(true);
+    setCodexStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings/codex-discord-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(codexForm),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCodexStatus({ type: "success", message: "Test message sent" });
+      } else {
+        setCodexStatus({ type: "error", message: data.error || "Discord test failed" });
+      }
+    } catch {
+      setCodexStatus({ type: "error", message: "An error occurred" });
+    } finally {
+      setCodexTestLoading(false);
+    }
+  };
+
   const updateObservabilityEnabled = async (enabled) => {
     try {
       const res = await fetch("/api/settings", {
@@ -679,7 +996,7 @@ export default function ProfilePage() {
       const anchor = document.createElement("a");
       const stamp = new Date().toISOString().replace(/[.:]/g, "-");
       anchor.href = url;
-      anchor.download = `9router-backup-${stamp}.json`;
+      anchor.download = `420router-backup-${stamp}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -731,7 +1048,6 @@ export default function ProfilePage() {
     }
   };
 
-  // Confirm password modal, then run export or import.
   const handleDbAuthConfirm = async () => {
     const { mode, password } = dbAuth;
     setDbAuth({ open: false, mode: "", password: "" });
@@ -746,7 +1062,6 @@ export default function ProfilePage() {
     try {
       await fetch("/api/version/shutdown", { method: "POST" });
     } catch (e) {
-      // Expected to fail as server shuts down; ignore error
     }
     setIsShuttingDown(false);
     setShutdownOpen(false);
@@ -756,6 +1071,7 @@ export default function ProfilePage() {
     try {
       const res = await fetch("/api/auth/logout", { method: "POST" });
       if (res.ok) {
+        invalidateClientFetch();
         window.location.assign("/login");
       }
     } catch (err) {
@@ -764,196 +1080,282 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto px-4 sm:px-0">
-      <div className="flex flex-col gap-6">
-        {/* Local Mode Info */}
-        <Card>
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-            <div className="flex items-center gap-3 sm:gap-4">
-              <div className="size-10 sm:size-12 rounded-lg bg-green-500/10 text-green-500 flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-xl sm:text-2xl">computer</span>
-              </div>
-              <div>
-                <h2 className="text-lg sm:text-xl font-semibold">Local Mode</h2>
-                <p className="text-sm text-text-muted">Running on your machine</p>
-              </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <PageHeader title="Settings" description="Manage your preferences, security and integrations" />
+      {loading ? <SettingsSkeleton /> : (
+      <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10">
+      <SettingsNav value={section} onChange={openSection} />
+      <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        {section === "general" && (<>
+        <Card className="flex h-full flex-col">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
+              <span className="material-symbols-outlined text-[20px]">palette</span>
             </div>
-            <div className="inline-flex p-1 rounded-lg bg-black/5 dark:bg-white/5 w-full sm:w-auto">
-              {["light", "dark", "system"].map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => setTheme(option)}
-                  className={cn(
-                    "flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-md font-medium transition-all flex-1 sm:flex-initial",
-                    theme === option
-                      ? "bg-white dark:bg-white/10 text-text-main shadow-sm"
-                      : "text-text-muted hover:text-text-main"
-                  )}
-                >
-                  <span className="material-symbols-outlined text-[18px]">
-                    {option === "light" ? "light_mode" : option === "dark" ? "dark_mode" : "contrast"}
-                  </span>
-                  <span className="capitalize text-xs sm:text-sm">{option}</span>
-                </button>
-              ))}
+            <div className="flex-1 min-w-0">
+              <h3 className="text-[13px] font-medium tracking-tight">Interface</h3>
+              <p className="text-xs text-w-70">Theme</p>
             </div>
           </div>
-          <div className="flex flex-col gap-3 pt-4 border-t border-border">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between p-3 rounded-lg bg-bg border border-border gap-2">
-              <div>
-                <p className="font-medium text-sm sm:text-base">Database Location</p>
-                <p className="text-xs sm:text-sm text-text-muted font-mono break-all">~/.9router/db/data.sqlite</p>
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-4">
+              <p className="text-sm text-w-70">Theme</p>
+              <div className="inline-flex p-1 bg-w-5">
+                {["light", "dark", "system"].map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setTheme(option)}
+                    className={cn(
+                      "flex items-center justify-center gap-1.5 px-3 py-1.5 font-medium transition-[background-color,border-color,color,opacity] duration-150 ease-terminal",
+                      theme === option
+                        ? "bg-w-10 text-foreground"
+                        : "text-w-70 hover:text-foreground"
+                    )}
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {option === "light" ? "light_mode" : option === "dark" ? "dark_mode" : "contrast"}
+                    </span>
+                    <span className="capitalize text-xs">{option}</span>
+                  </button>
+                ))}
               </div>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Button
-                variant="secondary"
-                icon="download"
-                onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
-                loading={dbLoading}
-                className="w-full sm:w-auto"
-              >
-                Download Backup
-              </Button>
-              <Button
-                variant="outline"
-                icon="upload"
-                onClick={() => importFileRef.current?.click()}
-                disabled={dbLoading}
-                className="w-full sm:w-auto"
-              >
-                Import Backup
-              </Button>
-              <input
-                ref={importFileRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={handleImportDatabase}
-              />
-            </div>
-            {dbStatus.message && (
-              <p className={`text-sm ${dbStatus.type === "error" ? "text-red-500" : "text-green-600 dark:text-green-400"}`}>
-                {dbStatus.message}
-              </p>
-            )}
           </div>
         </Card>
+        </>)}
 
-        {/* Language */}
-        <Card>
+        {section === "security" && (<>
+        <Card className="flex h-full flex-col">
           <div className="flex items-center gap-3 mb-4">
-            <div className="size-10 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[20px]">language</span>
-            </div>
-            <h3 className="text-base sm:text-lg font-semibold">Language</h3>
-          </div>
-          <button
-            onClick={() => setLangOpen(true)}
-            className="flex items-center justify-between w-full p-3 rounded-lg bg-bg border border-border hover:border-primary/50 transition-colors"
-            data-i18n-skip="true"
-          >
-            <span className="text-sm text-text-muted">Display language</span>
-            <span className="text-2xl">{LOCALE_FLAGS[locale] || "🌐"}</span>
-          </button>
-        </Card>
-
-        {/* Security */}
-        <Card>
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
               <span className="material-symbols-outlined text-[20px]">shield</span>
             </div>
-            <h3 className="text-base sm:text-lg font-semibold">Security</h3>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-[13px] font-medium tracking-tight">Password</h3>
+              <p className="text-xs text-w-70">{settings.hasPassword ? "Change the dashboard password" : "Set the dashboard password"}</p>
+            </div>
           </div>
-          <div className="flex flex-col gap-4">
-            <div className="flex items-start sm:items-center justify-between gap-4">
-              <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm sm:text-base">Require login</p>
-                <p className="text-xs sm:text-sm text-text-muted">
-                  When ON, dashboard requires password. When OFF, access without login.
-                </p>
-              </div>
-              <Toggle
-                checked={settings.requireLogin === true}
-                onChange={() => updateRequireLogin(!settings.requireLogin)}
-                disabled={loading}
+          <div className="flex items-center justify-between gap-4 p-3 mb-4 bg-bg border border-border">
+            <p className="text-sm text-w-70">Dashboard login: always required</p>
+            <span className="material-symbols-outlined text-[18px] text-w-70">lock</span>
+          </div>
+          <form onSubmit={handlePasswordChange} className="flex flex-col gap-4">
+            {settings.hasPassword && (
+              <Input
+                label="Current password"
+                type="password"
+                placeholder="Enter current password"
+                value={passwords.current}
+                onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
+                required
+              />
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Input
+                label="New password"
+                type="password"
+                placeholder="Enter new password"
+                value={passwords.new}
+                onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
+                required
+              />
+              <Input
+                label="Confirm new password"
+                type="password"
+                placeholder="Confirm new password"
+                value={passwords.confirm}
+                onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
+                required
               />
             </div>
-            {settings.requireLogin === true && (
-              <form onSubmit={handlePasswordChange} className="flex flex-col gap-4 pt-4 border-t border-border/50">
-                {settings.hasPassword && (
-                  <div className="flex flex-col gap-2">
-                    <label className="text-xs sm:text-sm font-medium">Current Password</label>
-                    <Input
-                      type="password"
-                      placeholder="Enter current password"
-                      value={passwords.current}
-                      onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
-                      required
-                    />
-                  </div>
-                )}
-                {/* {!settings.hasPassword && (
-                  <div className="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20">
-                    <p className="text-sm text-blue-600 dark:text-blue-400">
-                      Setting password for the first time. Leave current password empty or use default: <code className="bg-blue-500/20 px-1 rounded">123456</code>
-                    </p>
-                  </div>
-                )} */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-2">
-                    <label className="text-xs sm:text-sm font-medium">New Password</label>
-                    <Input
-                      type="password"
-                      placeholder="Enter new password"
-                      value={passwords.new}
-                      onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label className="text-xs sm:text-sm font-medium">Confirm New Password</label>
-                    <Input
-                      type="password"
-                      placeholder="Confirm new password"
-                      value={passwords.confirm}
-                      onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
-                      required
-                    />
-                  </div>
-                </div>
-
-                {passStatus.message && (
-                  <p className={`text-xs sm:text-sm ${passStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
-                    {passStatus.message}
-                  </p>
-                )}
-
-                <div className="pt-2">
-                  <Button type="submit" variant="primary" loading={passLoading} className="w-full sm:w-auto">
-                    {settings.hasPassword ? "Update Password" : "Set Password"}
-                  </Button>
-                </div>
-              </form>
+            {passStatus.message && (
+              <p className={`text-xs sm:text-sm ${passStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
+                {passStatus.message}
+              </p>
             )}
+            <div className="mt-auto pt-2">
+              <Button type="submit" variant="primary" loading={passLoading} className="w-full sm:w-auto">
+                {settings.hasPassword ? "Update Password" : "Set Password"}
+              </Button>
+            </div>
+          </form>
+        </Card>
+
+        <Card className="flex h-full flex-col">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
+              <span className="material-symbols-outlined text-[20px]">forum</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-[13px] font-medium tracking-tight">Discord</h3>
+              <p className="text-xs text-w-70">
+                {discordConfig.configured ? "Discord login configured" : "Discord login not configured"}
+              </p>
+            </div>
+            <Toggle
+              checked={discordConfig.enabled}
+              onChange={(enabled) => { setDiscordConfig((prev) => ({ ...prev, enabled })); saveDiscordConfig({ discordEnabled: enabled }); }}
+              disabled={discordConfigLoading}
+            />
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <Input
+                label="Client ID"
+                value={discordConfig.clientId}
+                onChange={(e) => setDiscordConfig((prev) => ({ ...prev, clientId: e.target.value }))}
+                placeholder="Discord application client ID"
+                disabled={discordConfigLoading || discordConfig.env.clientId}
+              />
+              {discordConfig.env.clientId && <p className="text-[11px] text-w-70">set via environment</p>}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <Input
+                label="Client Secret"
+                type="password"
+                value={discordConfig.clientSecret}
+                onChange={(e) => setDiscordConfig((prev) => ({ ...prev, clientSecret: e.target.value }))}
+                placeholder={discordConfig.configured ? "Replace stored secret" : "Discord application client secret"}
+                disabled={discordConfigLoading || discordConfig.env.clientSecret}
+              />
+              {discordConfig.env.clientSecret ? (
+                <p className="text-[11px] text-w-70">set via environment</p>
+              ) : discordConfig.configured ? (
+                <p className="text-[11px] text-w-70">A secret is stored. Leave empty to keep it, type to replace it.</p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[12px] font-medium text-w-70">Admin Discord IDs</p>
+              <div className="flex gap-2">
+                <Input
+                  value={adminIdDraft}
+                  onChange={(e) => setAdminIdDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAdminId(); } }}
+                  placeholder="17-20 digits"
+                  disabled={discordConfigLoading || discordConfig.env.adminIds}
+                  className="flex-1"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  icon="add"
+                  onClick={addAdminId}
+                  disabled={discordConfigLoading || discordConfig.env.adminIds || !adminIdDraft.trim()}
+                >
+                  Add
+                </Button>
+              </div>
+              <DiscordIdChips ids={discordConfig.adminIds} onRemove={removeAdminId} />
+              {discordConfig.env.adminIds && <p className="text-[11px] text-w-70">set via environment</p>}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[12px] font-medium text-w-70">Redirect URI</p>
+              <div className="flex items-center gap-2 p-2.5 bg-bg border border-border">
+                <code className="flex-1 min-w-0 break-all font-mono text-[12px] text-foreground">{discordRedirectUri}</code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon="content_copy"
+                  onClick={() => navigator.clipboard.writeText(discordRedirectUri)}
+                >
+                  Copy
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 mt-auto pt-1">
+              <Button
+                type="button"
+                variant="primary"
+                loading={discordConfigLoading}
+                onClick={() => saveDiscordConfig()}
+                className="w-full sm:w-auto"
+              >
+                Save
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                loading={discordConfigTestLoading}
+                onClick={testDiscordConfig}
+                className="w-full sm:w-auto"
+              >
+                Test configuration
+              </Button>
+            </div>
+            {discordConfigStatus.message && (
+              <p className={`text-xs sm:text-sm ${discordConfigStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
+                {discordConfigStatus.message}
+              </p>
+            )}
+            {discordConfigTestStatus.message && (
+              <p className={`text-xs sm:text-sm ${discordConfigTestStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
+                {discordConfigTestStatus.message}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2 pt-4 border-t border-border/50">
+              <p className="font-medium text-sm">Link your Discord</p>
+              <p className="text-xs text-w-70">
+                {discordLogin.available
+                  ? discordLogin.linked
+                    ? "Your Discord account is linked."
+                    : "Link your Discord account to sign in with Discord."
+                  : "Discord login is not configured."}
+              </p>
+              {discordLogin.available ? (
+                discordLogin.linked ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-bg border border-border">
+                    <p className="text-xs text-w-70 font-mono break-all">{discordLogin.discordId}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      loading={discordLogin.loading}
+                      onClick={unlinkDiscord}
+                      className="w-full sm:w-auto text-danger border-danger/30 hover:bg-danger-soft hover:border-danger/30"
+                    >
+                      Unlink
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    icon="link"
+                    onClick={() => { window.location.href = "/api/auth/discord/link"; }}
+                    className="w-full sm:w-auto"
+                  >
+                    Link Discord
+                  </Button>
+                )
+              ) : null}
+              {discordLogin.status.message && (
+                <p className={`text-xs sm:text-sm ${discordLogin.status.type === "error" ? "text-danger" : "text-highlight"}`}>
+                  {discordLogin.status.message}
+                </p>
+              )}
+            </div>
           </div>
         </Card>
 
-        {/* Single Sign-On (SSO) */}
         <Card>
           <button
             type="button"
             onClick={() => setOidcExpanded((v) => !v)}
             className="w-full flex items-center gap-3 text-left"
           >
-            <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 shrink-0">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
               <span className="material-symbols-outlined text-[20px]">lock_open</span>
             </div>
             <div className="flex-1 min-w-0">
-              <h3 className="text-base sm:text-lg font-semibold">Single Sign-On (SSO)</h3>
-              <p className="text-xs text-text-muted">
+              <h3 className="text-[13px] font-medium tracking-tight">Single Sign-On (SSO)</h3>
+              <p className="text-xs text-w-70">
                 {settings.authMode === "sso" || settings.authMode === "oidc" || settings.authMode === "saml"
                   ? `${settings.ssoType === "saml" ? "SAML 2.0" : "OIDC"} SSO active`
                   : settings.authMode === "both"
@@ -961,28 +1363,27 @@ export default function ProfilePage() {
                     : "Optional SSO via Okta, Entra ID, Keycloak, or OIDC"}
               </p>
             </div>
-            <span className="material-symbols-outlined text-text-muted shrink-0">
+            <span className="material-symbols-outlined text-w-70 shrink-0">
               {oidcExpanded ? "expand_less" : "expand_more"}
             </span>
           </button>
           {oidcExpanded && (
             <div className="flex flex-col gap-4 mt-4">
-              <p className="text-xs sm:text-sm text-text-muted">
+              <p className="text-xs sm:text-sm text-w-70">
                 Configure enterprise Single Sign-On (SSO) for dashboard access using SAML 2.0 or OIDC.
               </p>
 
-              {/* SSO Protocol Switcher Tabs */}
               <div className="flex flex-col gap-2">
                 <label className="font-medium text-sm sm:text-base">SSO Protocol</label>
-                <div className="flex p-1 rounded-lg bg-black/5 dark:bg-white/5 border border-border">
+                <div className="flex p-1 bg-w-5 border border-border">
                   <button
                     type="button"
                     onClick={() => setSsoTypeTab("saml")}
                     className={cn(
-                      "flex-1 py-1.5 px-3 rounded-md font-medium text-xs sm:text-sm transition-all text-center",
+                      "flex-1 py-1.5 px-3 font-medium text-xs sm:text-sm transition-[background-color,border-color,color,opacity] duration-150 ease-terminal text-center",
                       ssoTypeTab === "saml"
-                        ? "bg-white dark:bg-white/10 text-text-main shadow-sm"
-                        : "text-text-muted hover:text-text-main"
+                        ? "bg-w-10 text-foreground"
+                        : "text-w-70 hover:text-foreground"
                     )}
                   >
                     SAML 2.0
@@ -991,10 +1392,10 @@ export default function ProfilePage() {
                     type="button"
                     onClick={() => setSsoTypeTab("oidc")}
                     className={cn(
-                      "flex-1 py-1.5 px-3 rounded-md font-medium text-xs sm:text-sm transition-all text-center",
+                      "flex-1 py-1.5 px-3 font-medium text-xs sm:text-sm transition-[background-color,border-color,color,opacity] duration-150 ease-terminal text-center",
                       ssoTypeTab === "oidc"
-                        ? "bg-white dark:bg-white/10 text-text-main shadow-sm"
-                        : "text-text-muted hover:text-text-main"
+                        ? "bg-w-10 text-foreground"
+                        : "text-w-70 hover:text-foreground"
                     )}
                   >
                     OIDC
@@ -1002,7 +1403,6 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              {/* Auth Mode selection */}
               <div className="flex flex-col gap-2">
                 <label className="font-medium text-sm sm:text-base">Auth Mode</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1036,15 +1436,15 @@ export default function ProfilePage() {
                         type="button"
                         onClick={() => updateOidcForm("authMode", option.value)}
                         className={cn(
-                          "text-left rounded-lg border p-3 transition-colors",
+                          "text-left border p-3 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal",
                           active
                             ? "border-primary bg-primary/5"
-                            : "border-border bg-bg hover:bg-black/5 dark:hover:bg-white/5"
+                            : "border-border bg-bg hover:bg-w-5"
                         )}
                         disabled={loading || oidcLoading || samlLoading}
                       >
                         <p className="font-medium text-sm sm:text-base">{option.title}</p>
-                        <p className="text-xs sm:text-sm text-text-muted mt-1">{option.desc}</p>
+                        <p className="text-xs sm:text-sm text-w-70 mt-1">{option.desc}</p>
                       </button>
                     );
                   })}
@@ -1054,26 +1454,25 @@ export default function ProfilePage() {
               {ssoTypeTab === "saml" ? (
                 /* SAML Configuration Panel */
                 <div className="flex flex-col gap-4 pt-2 border-t border-border/50">
-                  {/* IdP Setup Guidelines Banner & Collapsible Drawer */}
-                  <div className="rounded-lg border border-border bg-bg/80 overflow-hidden">
+                  <div className="border border-border bg-bg/80 overflow-hidden">
                     <button
                       type="button"
                       onClick={() => setShowSamlGuide((prev) => !prev)}
-                      className="w-full p-3 flex items-center justify-between gap-2 text-left hover:bg-surface/50 transition-colors"
+                      className="w-full p-3 flex items-center justify-between gap-2 text-left hover:bg-w-5 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal"
                     >
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-primary text-lg">menu_book</span>
                         <div>
-                          <p className="font-semibold text-xs sm:text-sm text-text-main">
+                          <p className="font-semibold text-xs sm:text-sm text-foreground">
                             IdP Setup Guidelines & Provider Configuration Instructions
                           </p>
-                          <p className="text-[11px] text-text-muted">
+                          <p className="text-[11px] text-w-70">
                             Click to view setup steps for AWS IAM Identity Center, Okta, Entra ID, Keycloak, & Authentik
                           </p>
                         </div>
                       </div>
                       <span
-                        className="material-symbols-outlined text-text-muted transition-transform text-lg"
+                        className="material-symbols-outlined text-w-70 transition-transform text-lg"
                         style={{ transform: showSamlGuide ? "rotate(180deg)" : "none" }}
                       >
                         expand_more
@@ -1081,9 +1480,9 @@ export default function ProfilePage() {
                     </button>
 
                     {showSamlGuide && (
-                      <div className="p-4 border-t border-border bg-surface/30 text-xs text-text-main flex flex-col gap-3">
+                      <div className="p-4 border-t border-border bg-surface/30 text-xs text-foreground flex flex-col gap-3">
                         <div className="p-2.5 rounded border border-primary/20 bg-primary/5 text-primary text-xs">
-                          <p className="font-semibold mb-1">🔑 Required Service Provider (SP) Values for your IdP Setup:</p>
+                          <p className="font-semibold mb-1 flex items-center gap-1.5"><span className="material-symbols-outlined text-[16px]">key</span> Required Service Provider (SP) Values for your IdP Setup:</p>
                           <ul className="list-disc pl-4 space-y-1 font-mono text-[11px]">
                             <li>
                               <b>Assertion Consumer Service (ACS) URL:</b>{" "}
@@ -1102,52 +1501,52 @@ export default function ProfilePage() {
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                           <div className="p-3 rounded border border-border bg-bg/50 flex flex-col gap-1.5">
-                            <p className="font-semibold text-text-main flex items-center gap-1.5">
-                              <span>☁️</span> AWS IAM Identity Center
+                            <p className="font-semibold text-foreground flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-[16px] text-w-70">cloud</span> AWS IAM Identity Center
                             </p>
-                            <ol className="list-decimal pl-4 text-text-muted space-y-1">
+                            <ol className="list-decimal pl-4 text-w-70 space-y-1">
                               <li>Applications → <b>Add application</b> → Select <b>Add custom SAML 2.0 application</b>.</li>
-                              <li>Set <b>Application ACS URL</b> to <code className="text-text-main font-mono">{samlAcsUrl}</code>.</li>
-                              <li>Set <b>Application SAML audience</b> to <code className="text-text-main font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code>.</li>
-                              <li>Under <i>Attribute mappings</i>, map <code className="text-text-main font-mono">Subject</code> or <code className="text-text-main font-mono">email</code> to <code className="text-text-main font-mono">${`{user:email}`}</code>.</li>
+                              <li>Set <b>Application ACS URL</b> to <code className="text-foreground font-mono">{samlAcsUrl}</code>.</li>
+                              <li>Set <b>Application SAML audience</b> to <code className="text-foreground font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code>.</li>
+                              <li>Under <i>Attribute mappings</i>, map <code className="text-foreground font-mono">Subject</code> or <code className="text-foreground font-mono">email</code> to <code className="text-foreground font-mono">${`{user:email}`}</code>.</li>
                               <li>Download <b>IAM Identity Center SAML metadata XML</b> file and use 1-Click Import below!</li>
                             </ol>
                           </div>
 
                           <div className="p-3 rounded border border-border bg-bg/50 flex flex-col gap-1.5">
-                            <p className="font-semibold text-text-main flex items-center gap-1.5">
-                              <span>🔷</span> Microsoft Entra ID (Azure AD)
+                            <p className="font-semibold text-foreground flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-[16px] text-w-70">diamond</span> Microsoft Entra ID (Azure AD)
                             </p>
-                            <ol className="list-decimal pl-4 text-text-muted space-y-1">
+                            <ol className="list-decimal pl-4 text-w-70 space-y-1">
                               <li>Enterprise Applications → <b>New application</b> → <b>Create your own application</b>.</li>
                               <li>Select <b>Single sign-on</b> → <b>SAML</b>.</li>
-                              <li><b>Identifier (Entity ID):</b> <code className="text-text-main font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code></li>
-                              <li><b>Reply URL (ACS):</b> <code className="text-text-main font-mono">{samlAcsUrl}</code></li>
+                              <li><b>Identifier (Entity ID):</b> <code className="text-foreground font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code></li>
+                              <li><b>Reply URL (ACS):</b> <code className="text-foreground font-mono">{samlAcsUrl}</code></li>
                               <li>Download <b>Federation Metadata XML</b> and import or copy X.509 Certificate.</li>
                             </ol>
                           </div>
 
                           <div className="p-3 rounded border border-border bg-bg/50 flex flex-col gap-1.5">
-                            <p className="font-semibold text-text-main flex items-center gap-1.5">
-                              <span>🟢</span> Okta / Auth0
+                            <p className="font-semibold text-foreground flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-[16px] text-w-70">verified_user</span> Okta / Auth0
                             </p>
-                            <ol className="list-decimal pl-4 text-text-muted space-y-1">
+                            <ol className="list-decimal pl-4 text-w-70 space-y-1">
                               <li>Applications → <b>Create App Integration</b> → Select <b>SAML 2.0</b>.</li>
-                              <li><b>Single Sign-On URL:</b> <code className="text-text-main font-mono">{samlAcsUrl}</code></li>
-                              <li><b>Audience URI (SP Entity ID):</b> <code className="text-text-main font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code></li>
+                              <li><b>Single Sign-On URL:</b> <code className="text-foreground font-mono">{samlAcsUrl}</code></li>
+                              <li><b>Audience URI (SP Entity ID):</b> <code className="text-foreground font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code></li>
                               <li>Name ID format: <i>EmailAddress</i>.</li>
                               <li>Download Identity Provider metadata XML or copy the X.509 cert.</li>
                             </ol>
                           </div>
 
                           <div className="p-3 rounded border border-border bg-bg/50 flex flex-col gap-1.5">
-                            <p className="font-semibold text-text-main flex items-center gap-1.5">
-                              <span>🛡️</span> Keycloak / Authentik
+                            <p className="font-semibold text-foreground flex items-center gap-1.5">
+                              <span className="material-symbols-outlined text-[16px] text-w-70">shield</span> Keycloak / Authentik
                             </p>
-                            <ol className="list-decimal pl-4 text-text-muted space-y-1">
+                            <ol className="list-decimal pl-4 text-w-70 space-y-1">
                               <li>Clients → <b>Create client</b> → Select <b>SAML</b>.</li>
-                              <li><b>Client ID:</b> <code className="text-text-main font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code></li>
-                              <li><b>Master SAML Processing URL:</b> <code className="text-text-main font-mono">{samlAcsUrl}</code></li>
+                              <li><b>Client ID:</b> <code className="text-foreground font-mono">{samlForm.samlIssuer || "urn:9router:sp"}</code></li>
+                              <li><b>Master SAML Processing URL:</b> <code className="text-foreground font-mono">{samlAcsUrl}</code></li>
                               <li>Export SAML Descriptor XML or copy IDP Certificate PEM.</li>
                             </ol>
                           </div>
@@ -1156,11 +1555,10 @@ export default function ProfilePage() {
                     )}
                   </div>
 
-                  {/* Quick Import Card */}
-                  <div className="p-3 rounded-lg border border-dashed border-primary/40 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="p-3 border border-dashed border-primary/40 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <p className="font-medium text-sm text-text-main">1-Click IdP Metadata XML Import</p>
-                      <p className="text-xs text-text-muted">Auto-fill SSO URL, Issuer & Cert from XML metadata</p>
+                      <p className="font-medium text-sm text-foreground">1-Click IdP Metadata XML Import</p>
+                      <p className="text-xs text-w-70">Auto-fill SSO URL, Issuer & Cert from XML metadata</p>
                     </div>
                     <Button
                       type="button"
@@ -1226,10 +1624,10 @@ export default function ProfilePage() {
                         placeholder="-----BEGIN CERTIFICATE-----&#10;MIIC...&#10;-----END CERTIFICATE-----"
                         value={samlForm.samlCert}
                         onChange={(e) => updateSamlForm("samlCert", e.target.value)}
-                        className="w-full p-2.5 rounded-lg border border-border bg-bg text-xs font-mono text-text-main focus:outline-none focus:border-primary"
+                        className="w-full p-2.5 border border-border bg-bg text-xs font-mono text-foreground focus:outline-none focus:border-primary"
                         disabled={loading || samlLoading}
                       />
-                      <p className="text-xs text-text-muted">Paste raw Base64 certificate or PEM block.</p>
+                      <p className="text-xs text-w-70">Paste raw Base64 certificate or PEM block.</p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1265,10 +1663,10 @@ export default function ProfilePage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2 p-3 rounded-lg border border-border bg-bg text-xs sm:text-sm text-text-muted">
+                  <div className="flex flex-col gap-2 p-3 border border-border bg-bg text-xs sm:text-sm text-w-70">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <p className="font-medium text-text-main">ACS Callback URL</p>
+                        <p className="font-medium text-foreground">ACS Callback URL</p>
                         <code className="block break-all font-mono text-xs">{samlAcsUrl}</code>
                       </div>
                       <Button
@@ -1286,7 +1684,7 @@ export default function ProfilePage() {
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
                       <div>
-                        <p className="font-medium text-text-main">SP XML Metadata</p>
+                        <p className="font-medium text-foreground">SP XML Metadata</p>
                         <code className="block break-all font-mono text-xs">{samlMetadataUrl}</code>
                       </div>
                       <a
@@ -1324,13 +1722,13 @@ export default function ProfilePage() {
                   </div>
 
                   {samlTestStatus.message && (
-                    <p className={`text-xs sm:text-sm ${samlTestStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
+                    <p className={`text-xs sm:text-sm ${samlTestStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
                       {samlTestStatus.message}
                     </p>
                   )}
 
                   {samlStatus.message && (
-                    <p className={`text-xs sm:text-sm ${samlStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
+                    <p className={`text-xs sm:text-sm ${samlStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
                       {samlStatus.message}
                     </p>
                   )}
@@ -1368,7 +1766,7 @@ export default function ProfilePage() {
                         onChange={(e) => setOidcClientSecret(e.target.value)}
                         disabled={loading || oidcLoading}
                       />
-                      <p className="text-xs sm:text-sm text-text-muted">This value is write-only after saving.</p>
+                      <p className="text-xs sm:text-sm text-w-70">This value is write-only after saving.</p>
                     </div>
 
                     <div className="flex flex-col gap-2">
@@ -1392,8 +1790,8 @@ export default function ProfilePage() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-border bg-bg p-3 text-xs sm:text-sm text-text-muted">
-                    <p className="font-medium text-text-main mb-1">Redirect URI</p>
+                  <div className="border border-border bg-bg p-3 text-xs sm:text-sm text-w-70">
+                    <p className="font-medium text-foreground mb-1">Redirect URI</p>
                     <code className="block break-all font-mono">{oidcRedirectUri}</code>
                   </div>
 
@@ -1407,13 +1805,13 @@ export default function ProfilePage() {
                   </div>
 
                   {oidcTestStatus.message && (
-                    <p className={`text-xs sm:text-sm ${oidcTestStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
+                    <p className={`text-xs sm:text-sm ${oidcTestStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
                       {oidcTestStatus.message}
                     </p>
                   )}
 
                   {oidcStatus.message && (
-                    <p className={`text-xs sm:text-sm ${oidcStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
+                    <p className={`text-xs sm:text-sm ${oidcStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
                       {oidcStatus.message}
                     </p>
                   )}
@@ -1421,13 +1819,13 @@ export default function ProfilePage() {
               )}
 
               {settings.authMode === "oidc" || settings.authMode === "saml" || settings.authMode === "sso" ? (
-                <p className="text-xs sm:text-sm text-amber-600 dark:text-amber-400">
+                <p className="text-xs sm:text-sm text-warning">
                   SSO login ({settings.ssoType === "saml" ? "SAML 2.0" : "OIDC"}) is currently active. Password login is disabled until you switch back.
                 </p>
               ) : null}
 
               {settings.authMode === "both" && (
-                <p className="text-xs sm:text-sm text-amber-600 dark:text-amber-400">
+                <p className="text-xs sm:text-sm text-warning">
                   Password and SSO login ({settings.ssoType === "saml" ? "SAML 2.0" : "OIDC"}) are both active.
                 </p>
               )}
@@ -1435,19 +1833,21 @@ export default function ProfilePage() {
           )}
         </Card>
 
-        {/* Routing Preferences */}
-        <Card>
+        </>)}
+
+        {section === "routing" && (<>
+        <Card className="flex h-full flex-col">
           <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 rounded-lg bg-blue-500/10 text-blue-500 shrink-0">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
               <span className="material-symbols-outlined text-[20px]">route</span>
             </div>
-            <h3 className="text-base sm:text-lg font-semibold">Routing Strategy</h3>
+            <h3 className="text-[13px] font-medium tracking-tight">Routing Strategy</h3>
           </div>
           <div className="flex flex-col gap-4">
             <div className="flex items-start sm:items-center justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm sm:text-base">Round Robin</p>
-                <p className="text-xs sm:text-sm text-text-muted">
+                <p className="text-xs sm:text-sm text-w-70">
                   Cycle through accounts to distribute load
                 </p>
               </div>
@@ -1458,12 +1858,11 @@ export default function ProfilePage() {
               />
             </div>
 
-            {/* Sticky Round Robin Limit */}
             {settings.fallbackStrategy === "round-robin" && (
               <div className="flex items-start sm:items-center justify-between gap-4 pt-2 border-t border-border/50">
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm sm:text-base">Sticky Limit</p>
-                  <p className="text-xs sm:text-sm text-text-muted">
+                  <p className="text-xs sm:text-sm text-w-70">
                     Calls per account before switching
                   </p>
                 </div>
@@ -1479,11 +1878,10 @@ export default function ProfilePage() {
               </div>
             )}
 
-            {/* Combo Round Robin */}
             <div className="flex items-start sm:items-center justify-between gap-4 pt-4 border-t border-border/50">
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm sm:text-base">Combo Round Robin</p>
-                <p className="text-xs sm:text-sm text-text-muted">
+                <p className="text-xs sm:text-sm text-w-70">
                   Cycle through providers in combos instead of always starting with first
                 </p>
               </div>
@@ -1494,12 +1892,11 @@ export default function ProfilePage() {
               />
             </div>
 
-            {/* Combo Sticky Round Robin Limit */}
             {settings.comboStrategy === "round-robin" && (
               <div className="flex items-center justify-between pt-2 border-t border-border/50">
                 <div>
                   <p className="font-medium">Combo Sticky Limit</p>
-                  <p className="text-sm text-text-muted">
+                  <p className="text-sm text-w-70">
                     Calls per combo model before switching
                   </p>
                 </div>
@@ -1515,7 +1912,7 @@ export default function ProfilePage() {
               </div>
             )}
 
-            <p className="text-xs text-text-muted italic pt-2 border-t border-border/50">
+            <p className="text-xs text-w-70 italic pt-2 border-t border-border/50">
               {settings.fallbackStrategy === "round-robin"
                 ? `Currently distributing requests across all available accounts with ${settings.stickyRoundRobinLimit || 3} calls per account.`
                 : "Currently using accounts in priority order (Fill First)."}
@@ -1526,20 +1923,22 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        {/* Network */}
-        <Card>
+        </>)}
+
+        {section === "network" && (<>
+        <Card className="flex h-full flex-col">
           <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 rounded-lg bg-purple-500/10 text-purple-500 shrink-0">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
               <span className="material-symbols-outlined text-[20px]">wifi</span>
             </div>
-            <h3 className="text-base sm:text-lg font-semibold">Network</h3>
+            <h3 className="text-[13px] font-medium tracking-tight">Network</h3>
           </div>
 
           <div className="flex flex-col gap-4">
             <div className="flex items-start sm:items-center justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm sm:text-base">Outbound Proxy</p>
-                <p className="text-xs sm:text-sm text-text-muted">Enable proxy for OAuth + provider outbound requests.</p>
+                <p className="text-xs sm:text-sm text-w-70">Enable proxy for OAuth + provider outbound requests.</p>
               </div>
               <Toggle
                 checked={settings.outboundProxyEnabled === true}
@@ -1558,7 +1957,7 @@ export default function ProfilePage() {
                     onChange={(e) => setProxyForm((prev) => ({ ...prev, outboundProxyUrl: e.target.value }))}
                     disabled={loading || proxyLoading}
                   />
-                  <p className="text-xs sm:text-sm text-text-muted">Leave empty to inherit existing env proxy (if any).</p>
+                  <p className="text-xs sm:text-sm text-w-70">Leave empty to inherit existing env proxy (if any).</p>
                 </div>
 
                 <div className="flex flex-col gap-2 pt-2 border-t border-border/50">
@@ -1569,7 +1968,7 @@ export default function ProfilePage() {
                     onChange={(e) => setProxyForm((prev) => ({ ...prev, outboundNoProxy: e.target.value }))}
                     disabled={loading || proxyLoading}
                   />
-                  <p className="text-xs sm:text-sm text-text-muted">Comma-separated hostnames/domains to bypass the proxy.</p>
+                  <p className="text-xs sm:text-sm text-w-70">Comma-separated hostnames/domains to bypass the proxy.</p>
                 </div>
 
                 <div className="pt-2 border-t border-border/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -1591,25 +1990,166 @@ export default function ProfilePage() {
             )}
 
             {proxyStatus.message && (
-              <p className={`text-xs sm:text-sm ${proxyStatus.type === "error" ? "text-red-500" : "text-green-500"} pt-2 border-t border-border/50`}>
+              <p className={`text-xs sm:text-sm ${proxyStatus.type === "error" ? "text-danger" : "text-highlight"} pt-2 border-t border-border/50`}>
                 {proxyStatus.message}
               </p>
             )}
           </div>
         </Card>
 
-        {/* Observability Settings */}
-        <Card>
+        </>)}
+
+        {section === "notifications" && (<>
+        <Card className="flex h-full flex-col">
           <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 rounded-lg bg-orange-500/10 text-orange-500 shrink-0">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
+              <span className="material-symbols-outlined text-[20px]">campaign</span>
+            </div>
+            <h3 className="text-[13px] font-medium tracking-tight">Claude Discord alerts</h3>
+          </div>
+          <div className="flex items-start sm:items-center justify-between gap-4 mb-4">
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-sm sm:text-base">Notify on Claude resets</p>
+              <p className="text-xs sm:text-sm text-w-70">
+                One webhook for every Claude account. Sends when the weekly limit resets early, or when Claude grants a reset token. Uses the usage reads the router already makes.
+              </p>
+            </div>
+            <Toggle
+              checked={discordForm.enabled}
+              onChange={(enabled) => setDiscordForm((prev) => ({ ...prev, enabled }))}
+              disabled={loading}
+            />
+          </div>
+          <div className="flex flex-col gap-3">
+            <Input
+              label="Webhook URL"
+              type="url"
+              value={discordForm.webhookUrl}
+              onChange={(e) => setDiscordForm((prev) => ({ ...prev, webhookUrl: e.target.value }))}
+              placeholder="https://discord.com/api/webhooks/…"
+              disabled={loading}
+            />
+            <div className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Ping roles</span>
+              <RoleIdEditor
+                ids={parseRoleList(discordForm.roleIds)}
+                draft={discordRoleDraft}
+                onDraft={setDiscordRoleDraft}
+                onAdd={addDiscordRole}
+                onRemove={removeDiscordRole}
+                disabled={loading}
+              />
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-w-70">Message</span>
+              <textarea
+                value={discordForm.content}
+                onChange={(e) => setDiscordForm((prev) => ({ ...prev, content: e.target.value }))}
+                maxLength={1500}
+                rows={3}
+                disabled={loading}
+                className="w-full px-2.5 py-2 text-[13px] text-foreground bg-bg border border-border placeholder:text-text-subtle focus:outline-none focus:border-brand-500/70 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 disabled:opacity-50"
+              />
+              <span className="text-[11px] text-text-subtle">{"{summary}"} becomes one line per account. You can also write {"<@&roleId>"} here. The embed carries the details.</span>
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Button type="button" variant="primary" loading={discordLoading} onClick={saveDiscordAlerts} disabled={loading}>
+                Save
+              </Button>
+              <Button type="button" variant="outline" loading={discordTestLoading} onClick={testDiscordAlerts} disabled={loading}>
+                Send test
+              </Button>
+            </div>
+            {discordStatus.message && (
+              <p className={`text-xs sm:text-sm ${discordStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
+                {discordStatus.message}
+              </p>
+            )}
+          </div>
+        </Card>
+
+        <Card className="flex h-full flex-col">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
+              <span className="material-symbols-outlined text-[20px]">terminal</span>
+            </div>
+            <h3 className="text-[13px] font-medium tracking-tight">Codex Discord alerts</h3>
+          </div>
+          <div className="flex items-start sm:items-center justify-between gap-4 mb-4">
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-sm sm:text-base">Notify on Codex resets</p>
+              <p className="text-xs sm:text-sm text-w-70">
+                Sends when the Codex weekly limit resets early, or when the 5h window is cut short. Uses the usage reads the router already makes and a 10 minute background check.
+              </p>
+            </div>
+            <Toggle
+              checked={codexForm.enabled}
+              onChange={(enabled) => setCodexForm((prev) => ({ ...prev, enabled }))}
+              disabled={loading}
+            />
+          </div>
+          <div className="flex flex-col gap-3">
+            <Input
+              label="Webhook URL"
+              type="url"
+              value={codexForm.webhookUrl}
+              onChange={(e) => setCodexForm((prev) => ({ ...prev, webhookUrl: e.target.value }))}
+              placeholder="Leave empty to use the Claude webhook"
+              disabled={loading}
+            />
+            <div className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Ping roles</span>
+              <RoleIdEditor
+                ids={parseRoleList(codexForm.roleIds)}
+                draft={codexRoleDraft}
+                onDraft={setCodexRoleDraft}
+                onAdd={addCodexRole}
+                onRemove={removeCodexRole}
+                disabled={loading}
+              />
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-w-70">Message</span>
+              <textarea
+                value={codexForm.content}
+                onChange={(e) => setCodexForm((prev) => ({ ...prev, content: e.target.value }))}
+                maxLength={1500}
+                rows={3}
+                disabled={loading}
+                className="w-full px-2.5 py-2 text-[13px] text-foreground bg-bg border border-border placeholder:text-text-subtle focus:outline-none focus:border-brand-500/70 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 disabled:opacity-50"
+              />
+              <span className="text-[11px] text-text-subtle">{"{summary}"} becomes one line per account. You can also write {"<@&roleId>"} here. The embed carries the details.</span>
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Button type="button" variant="primary" loading={codexLoading} onClick={saveCodexAlerts} disabled={loading}>
+                Save
+              </Button>
+              <Button type="button" variant="outline" loading={codexTestLoading} onClick={testCodexAlerts} disabled={loading}>
+                Send test
+              </Button>
+            </div>
+            {codexStatus.message && (
+              <p className={`text-xs sm:text-sm ${codexStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
+                {codexStatus.message}
+              </p>
+            )}
+          </div>
+        </Card>
+
+        </>)}
+
+        {section === "data" && (<>
+        <Card className="flex h-full flex-col">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
               <span className="material-symbols-outlined text-[20px]">monitoring</span>
             </div>
-            <h3 className="text-base sm:text-lg font-semibold">Observability</h3>
+            <h3 className="text-[13px] font-medium tracking-tight">Observability</h3>
           </div>
           <div className="flex items-start sm:items-center justify-between gap-4">
             <div className="flex-1 min-w-0">
               <p className="font-medium text-sm sm:text-base">Enable Observability</p>
-              <p className="text-xs sm:text-sm text-text-muted">
+              <p className="text-xs sm:text-sm text-w-70">
                 Record request details for inspection in the logs view
               </p>
             </div>
@@ -1621,49 +2161,81 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        {/* Account actions */}
-        <div className="flex flex-col sm:flex-row gap-2">
-          <Button
-            variant="outline"
-            fullWidth
-            icon="power_settings_new"
-            onClick={() => setShutdownOpen(true)}
-            className="text-red-500 border-red-200 hover:bg-red-50 hover:border-red-300"
-          >
-            Shutdown
-          </Button>
-          <Button
-            variant="outline"
-            fullWidth
-            icon="logout"
-            onClick={handleLogout}
-          >
-            Logout
-          </Button>
-        </div>
+        <Card className="flex h-full flex-col">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 bg-w-5 text-icon shrink-0">
+              <span className="material-symbols-outlined text-[20px]">database</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-[13px] font-medium tracking-tight">Database backup</h3>
+              <p className="text-xs text-w-70">Export or restore the full database as JSON</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row gap-2 mt-auto">
+              <Button
+                variant="secondary"
+                icon="download"
+                onClick={() => setDbAuth({ open: true, mode: "export", password: "" })}
+                loading={dbLoading}
+                className="w-full sm:w-auto"
+              >
+                Download Backup
+              </Button>
+              <Button
+                variant="outline"
+                icon="upload"
+                onClick={() => importFileRef.current?.click()}
+                disabled={dbLoading}
+                className="w-full sm:w-auto"
+              >
+                Import Backup
+              </Button>
+              <input
+                ref={importFileRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={handleImportDatabase}
+              />
+            </div>
+            {dbStatus.message && (
+              <p className={`text-sm ${dbStatus.type === "error" ? "text-danger" : "text-highlight"}`}>
+                {dbStatus.message}
+              </p>
+            )}
+          </div>
+        </Card>
+        </>)}
 
-        {/* App Info */}
-        <div className="text-center text-xs sm:text-sm text-text-muted py-4">
-          <p>{APP_CONFIG.name} v{APP_CONFIG.version}</p>
-          <p className="mt-1">{isRemoteHost ? "Remote Mode" : "Local Mode - All data stored on your machine"}</p>
-        </div>
+        {section === "system" && (<>
+        <Card className="flex h-full flex-col gap-4">
+          <h3 className="text-[13px] font-medium">This router</h3>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-[13px]">
+            <dt className="text-w-70">Version</dt>
+            <dd className="font-mono text-foreground">{settings.appVersion || APP_CONFIG.version}</dd>
+            <dt className="text-w-70">Opened from</dt>
+            <dd className="text-foreground">{isRemoteHost ? "Another device" : "This machine"}</dd>
+          </dl>
+          <Button variant="secondary" icon="logout" onClick={handleLogout} className="mt-auto self-start">Log out</Button>
+        </Card>
+        <Card className="flex h-full flex-col gap-4 border-danger/30">
+          <h3 className="text-[13px] font-medium text-danger">Danger area</h3>
+          <p className="text-[13px] text-w-70">Shutting down stops every running answer. The dashboard cannot start the router again.</p>
+          <Button variant="danger" icon="power_settings_new" onClick={() => setShutdownOpen(true)} className="mt-auto self-start">Shut down router</Button>
+        </Card>
+        </>)}
       </div>
+      </div>
+      )}
 
-      <LanguageSwitcher
-        hideTrigger
-        isOpen={langOpen}
-        onClose={(next) => {
-          setLangOpen(false);
-          setLocale(next);
-        }}
-      />
       <ConfirmModal
         isOpen={shutdownOpen}
         onClose={() => setShutdownOpen(false)}
         onConfirm={handleShutdown}
-        title="Close Proxy"
-        message="Are you sure you want to close the proxy server?"
-        confirmText="Close"
+        title="Shut down the router?"
+        message="All running answers stop and no client can reach the router until it is started on the server."
+        confirmText="Shut down"
         cancelText="Cancel"
         variant="danger"
         loading={isShuttingDown}
@@ -1685,7 +2257,7 @@ export default function ProfilePage() {
           </>
         }
       >
-        <p className="text-text-muted mb-3 text-sm">
+        <p className="text-w-70 mb-3 text-sm">
           Enter your current password to {dbAuth.mode === "export" ? "export" : "import"} the database.
         </p>
         <Input

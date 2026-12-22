@@ -3,7 +3,6 @@ const parseTomlString = (line, key) => {
   return match ? match[2] : "";
 };
 
-// Only inspect the active provider tables so other providers cannot affect the form.
 export function getCurrentCodexProviderSettings(config) {
   if (typeof config !== "string") return { baseUrl: "", apiKey: "" };
 
@@ -84,3 +83,64 @@ export function parseCodexProfileModel(content) {
   return match ? match[2] : "";
 }
 
+
+const parseTomlTable = (line) => {
+  const match = line.match(/^\s*\[\s*([^\]]+?)\s*\]\s*(?:#.*)?$/);
+  return match ? match[1] : null;
+};
+
+export function readCodexRouterSettings(config) {
+  if (typeof config !== "string") return { baseUrl: "", apiKey: "", model: "", subagentModel: "" };
+  const lines = config.split(/\r?\n/);
+  let model = "";
+  let modelProvider = "";
+  let subagentModel = "";
+  let inRoot = true;
+  for (const line of lines) {
+    if (parseTomlTable(line)) { inRoot = false; continue; }
+    if (!inRoot) continue;
+    model = parseTomlString(line, "model") || model;
+    modelProvider = parseTomlString(line, "model_provider") || modelProvider;
+    subagentModel = parseTomlString(line, "default_subagent_model") || subagentModel;
+  }
+  let providerName = modelProvider;
+  if (!providerName) {
+    const table = lines.map(parseTomlTable).find((t) => t && /^model_providers\.[^.]+$/.test(t));
+    if (table) providerName = table.slice("model_providers.".length);
+  }
+  if (!providerName) return { baseUrl: "", apiKey: "", model, subagentModel };
+  const baseTable = `model_providers.${providerName}`;
+  const headersTable = `${baseTable}.http_headers`;
+  let baseUrl = "";
+  let apiKey = "";
+  let current = null;
+  for (const line of lines) {
+    const table = parseTomlTable(line);
+    if (table) { current = table; continue; }
+    if (current === baseTable) baseUrl = parseTomlString(line, "base_url") || baseUrl;
+    if (current === headersTable) {
+      const authorization = parseTomlString(line, "Authorization");
+      const bearer = authorization.match(/^Bearer\s+(.+)$/i);
+      apiKey = bearer ? bearer[1] : apiKey;
+    }
+  }
+  return { baseUrl, apiKey, model, subagentModel };
+}
+
+export function buildCodexConfigToml({ model, modelProvider, providerName, baseUrl, apiKey, subagentModel }) {
+  const sub = subagentModel || model;
+  return `# 420router Configuration for Codex CLI
+model = "${model}"
+model_provider = "${modelProvider}"
+
+[model_providers.${providerName}]
+name = "420router"
+base_url = "${baseUrl}"
+wire_api = "responses"
+
+[model_providers.${providerName}.http_headers]
+Authorization = "Bearer ${apiKey}"
+
+[agents]
+default_subagent_model = "${sub}"`;
+}

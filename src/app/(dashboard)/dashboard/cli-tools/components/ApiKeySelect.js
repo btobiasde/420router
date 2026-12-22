@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { readKeyPresets, upsertKeyPreset, deleteKeyPreset, subscribeKeyPresets } from "./cliEndpointPresets";
+import Select from "@/shared/components/Select";
 
 const CUSTOM_VALUE = "__custom__";
 const SAVE_VALUE = "__save_key__";
 
 export default function ApiKeySelect({ value, onChange, apiKeys = [], cloudEnabled = false, className = "" }) {
   const [savedKeys, setSavedKeys] = useState([]);
-  // Custom mode is sticky once the user types, so an emptied input doesn't jump back to a dropdown option
   const [customMode, setCustomMode] = useState(false);
   const [customInput, setCustomInput] = useState("");
 
@@ -27,7 +27,6 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], cloudEnabl
     [apiKeys, savedKeys]
   );
 
-  // Derive the active option from value — no sync effects needed when the parent updates it
   const matched = value ? options.find((o) => o.value === value || o.url === value) : null;
   const mode = matched ? matched.value : (customMode || value ? CUSTOM_VALUE : (options[0]?.value ?? CUSTOM_VALUE));
   const inputValue = customMode ? customInput : (value || "");
@@ -72,7 +71,7 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], cloudEnabl
 
   if (noKeys) {
     return (
-      <span className={`min-w-0 rounded bg-surface/40 px-2 py-2 text-xs text-text-muted sm:py-1.5 ${className}`}>
+      <span className={`min-w-0  bg-w-5 px-2 py-2 text-xs text-w-70 sm:py-1.5 ${className}`}>
         {cloudEnabled ? "No API keys - Create one in Keys page" : "sk_9router (default)"}
       </span>
     );
@@ -81,18 +80,18 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], cloudEnabl
   return (
     <div className={`flex flex-col gap-1.5 ${className}`}>
       <div className="flex items-center gap-2">
-        <select
+        <Select
+          aria-label="API key"
           value={mode}
           onChange={handleSelect}
-          className="flex-1 min-w-0 px-2 py-2 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50 sm:py-1.5"
-        >
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-          {canSave && <option value={SAVE_VALUE}>+ Save current as...</option>}
-        </select>
+          options={[
+            ...options.map((o) => ({ value: o.value, label: o.label })),
+            ...(canSave ? [{ value: SAVE_VALUE, label: "+ Save current as..." }] : []),
+          ]}
+          className="min-w-0 flex-1"
+        />
         {isSaved && (
-          <button type="button" onClick={handleDeleteSaved} className="p-1 text-text-muted hover:text-red-500 rounded transition-colors shrink-0" title="Delete saved key">
+          <button type="button" onClick={handleDeleteSaved} className="p-1 text-w-70 hover:text-danger  transition-[background-color,border-color,color,opacity] duration-150 ease-terminal shrink-0" title="Delete saved key">
             <span className="material-symbols-outlined text-[14px]">delete</span>
           </button>
         )}
@@ -103,7 +102,7 @@ export default function ApiKeySelect({ value, onChange, apiKeys = [], cloudEnabl
           value={inputValue}
           onChange={handleCustomInput}
           placeholder="sk-..."
-          className="w-full min-w-0 px-2 py-2 bg-surface rounded border border-border text-xs focus:outline-none focus:ring-1 focus:ring-primary/50 sm:py-1.5"
+          className="w-full min-w-0 px-2 py-2 bg-surface  border border-border text-xs focus:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 sm:py-1.5"
         />
       )}
     </div>

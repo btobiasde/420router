@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
-import Image from "next/image";
+import { Card, Button } from "@/shared/components/ui";
+import ModelSelectModal from "@/shared/components/ModelSelectModal";
+import ManualConfigModal from "@/shared/components/ManualConfigModal";
 import BaseUrlSelect from "./BaseUrlSelect";
 import { rememberEndpoint } from "./cliEndpointPresets";
 import ApiKeySelect from "./ApiKeySelect";
+import InstallGuide from "./InstallGuide";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
 import { buildModelGroups, collectModelValues, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
 
@@ -60,7 +62,6 @@ export default function GenericCliToolCard({
   const [applying, setApplying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [message, setMessage] = useState(null);
-  const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [selectedApiKey, setSelectedApiKey] = useState(() => apiKeys?.[0]?.key || "");
   const [selectedModel, setSelectedModel] = useState(() => {
     const cfg = initialStatus?.config;
@@ -148,7 +149,7 @@ export default function GenericCliToolCard({
   const currentBaseUrl = getCurrentBaseUrl();
 
   const getConfigStatus = () => {
-    if (!status?.installed) return null;
+    if (!status) return null;
     if (!status.has9Router) return "not_configured";
     if (currentBaseUrl && matchKnownEndpoint(currentBaseUrl, { tunnelPublicUrl, tailscaleUrl })) {
       return "configured";
@@ -233,12 +234,6 @@ export default function GenericCliToolCard({
     setModalOpen(false);
   };
 
-  // Resolve every model a user can currently route to, using the same rules as the
-  // model picker (shared builder). Walking the static registry alone missed
-  // anything the picker knows from other sources: no-auth free providers never own
-  // a connection row (OpenCode Free), models registered through /api/models/custom
-  // live outside PROVIDER_MODELS, user aliases and live per-account catalogs are
-  // runtime data, and disabled models must not be re-added.
   const loadActiveModelValues = async () => {
     const readJson = async (url) => {
       try {
@@ -259,7 +254,6 @@ export default function GenericCliToolCard({
     const allConnections = providersData?.connections ?? activeProviders ?? [];
     const connections = allConnections.filter((conn) => conn && conn.isActive !== false);
 
-    // Live per-account catalogs (cursor/cline/clinepass/zed) are not in the registry.
     const liveModels = {};
     await Promise.all(
       LIVE_CATALOG_PROVIDERS.map(async (providerId) => {
@@ -357,7 +351,7 @@ export default function GenericCliToolCard({
             content: JSON.stringify(
               {
                 providers: {
-                  "9router": {
+ "9router": {
                     baseUrl: effectiveUrl,
                     apiKey: key,
                     api: "openai-completions",
@@ -390,7 +384,7 @@ export default function GenericCliToolCard({
             content: JSON.stringify(
               {
                 providers: {
-                  "9router": {
+ "9router": {
                     type: "openai-compat",
                     base_url: effectiveUrl,
                     api_key: key,
@@ -407,7 +401,7 @@ export default function GenericCliToolCard({
         return [
           {
             filename: "~/.forge/config.toml",
-            content: `# Forge config — managed by 9Router\n\n[openai]\napi_key = "${key}"\nbase_url = "${effectiveUrl}"\nmodel = "${mod}"`,
+            content: `# Forge config - managed by 9Router\n\n[openai]\napi_key = "${key}"\nbase_url = "${effectiveUrl}"\nmodel = "${mod}"`,
           },
         ];
       case "smelt":
@@ -421,7 +415,7 @@ export default function GenericCliToolCard({
         return [
           {
             filename: "~/.codewhale/config.toml",
-            content: `# CodeWhale config — managed by 9Router\n\n[openai]\nbase_url = "${effectiveUrl}"\napi_key = "${key}"\nmodel = "${mod}"`,
+            content: `# CodeWhale config - managed by 9Router\n\n[openai]\nbase_url = "${effectiveUrl}"\napi_key = "${key}"\nmodel = "${mod}"`,
           },
         ];
       default:
@@ -430,119 +424,18 @@ export default function GenericCliToolCard({
   };
 
   return (
-    <Card padding="xs" className="overflow-hidden">
-      {/* Header clickable */}
-      <div className="flex items-start justify-between gap-3 hover:cursor-pointer sm:items-center" onClick={onToggle}>
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="size-8 flex items-center justify-center shrink-0">
-            {tool.image ? (
-              <Image
-                src={tool.image}
-                alt={tool.name}
-                width={32}
-                height={32}
-                className="size-8 object-contain rounded-lg"
-                sizes="32px"
-                onError={(e) => { e.target.style.display = "none"; }}
-                loading="lazy"
-                decoding="async"
-              />
-            ) : tool.icon ? (
-              <span className="material-symbols-outlined text-[28px]" style={{ color: tool.color }}>
-                {tool.icon}
-              </span>
-            ) : (
-              <span className="material-symbols-outlined text-[28px] text-primary">terminal</span>
-            )}
-          </div>
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h3 className="font-medium text-sm">{tool.name}</h3>
-              {configStatus === "configured" && (
-                <span className="px-1.5 py-0.5 text-[10px] font-medium bg-green-500/10 text-green-600 dark:text-green-400 rounded-full">
-                  Connected
-                </span>
-              )}
-              {configStatus === "not_configured" && (
-                <span className="px-1.5 py-0.5 text-[10px] font-medium bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 rounded-full">
-                  Not configured
-                </span>
-              )}
-              {configStatus === "other" && (
-                <span className="px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400 rounded-full">
-                  Other
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-text-muted truncate">{tool.description}</p>
-          </div>
-        </div>
-        <span className={`material-symbols-outlined text-text-muted text-[20px] transition-transform ${isExpanded ? "rotate-180" : ""}`}>
-          expand_more
-        </span>
-      </div>
+    <Card padding="md" className="overflow-hidden">
+      
+        <div className="flex flex-col gap-4">
+          {tool.guide && <InstallGuide tool={tool} guide={tool.guide} defaultOpen varMap={{ baseUrl: getEffectiveBaseUrl(), apiKey: selectedApiKey?.trim() || (cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "sk_9router"), model: selectedModel || selectedModels[0] || "provider/model-id" }} />}
 
-      {isExpanded && (
-        <div className="mt-4 pt-4 border-t border-border flex flex-col gap-4">
-          {checking && (
-            <div className="flex items-center gap-2 text-text-muted">
-              <span className="material-symbols-outlined animate-spin">progress_activity</span>
-              <span>Checking {tool.name}...</span>
-            </div>
-          )}
-
-          {!checking && status && !status.installed && (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-3 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
-                <div className="flex items-start gap-3">
-                  <span className="material-symbols-outlined text-yellow-500">warning</span>
-                  <div className="flex-1">
-                    <p className="font-medium text-yellow-600 dark:text-yellow-400">{tool.name} not detected locally</p>
-                    <p className="text-sm text-text-muted">Manual configuration is still available if 9router is deployed on a remote server.</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 pl-9">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setShowManualConfigModal(true)}
-                    className="!bg-yellow-500/20 !border-yellow-500/40 !text-yellow-700 dark:!text-yellow-300 hover:!bg-yellow-500/30"
-                  >
-                    <span className="material-symbols-outlined text-[18px] mr-1">content_copy</span>
-                    Manual Config
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => setShowInstallGuide(!showInstallGuide)}>
-                    <span className="material-symbols-outlined text-[18px] mr-1">{showInstallGuide ? "expand_less" : "help"}</span>
-                    {showInstallGuide ? "Hide" : "How to Install"}
-                  </Button>
-                </div>
-              </div>
-              {showInstallGuide && (
-                <div className="p-4 bg-surface border border-border rounded-lg">
-                  <h4 className="font-medium mb-3">Installation Guide</h4>
-                  <div className="space-y-3 text-sm">
-                    <div>
-                      <p className="text-text-muted mb-1">Install command:</p>
-                      <code className="block px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs">{getInstallCommand()}</code>
-                    </div>
-                    {tool.docsUrl && (
-                      <p className="text-xs text-text-muted">
-                        Docs: <a href={tool.docsUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">{tool.docsUrl}</a>
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {!checking && status?.installed && (
+          {!checking && status && (
             <>
               <div className="flex flex-col gap-2">
-                {/* Endpoint (selector) */}
+                
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
-                  <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">Select Endpoint</span>
-                  <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
+                  <span className="text-[13px] font-semibold text-foreground sm:text-right sm:text-sm">Select Endpoint</span>
+                  <span className="material-symbols-outlined hidden text-w-70 text-[14px] sm:inline">arrow_forward</span>
                   <BaseUrlSelect
                     value={customBaseUrl || getEffectiveBaseUrl()}
                     onChange={setCustomBaseUrl}
@@ -555,47 +448,47 @@ export default function GenericCliToolCard({
                   />
                 </div>
 
-                {/* Current configured */}
+                
                 {currentBaseUrl ? (
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
-                    <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">Current</span>
-                    <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
-                    <span className="min-w-0 truncate rounded bg-surface/40 px-2 py-2 text-xs text-text-muted sm:py-1.5">
+                    <span className="text-[13px] font-semibold text-foreground sm:text-right sm:text-sm">Current</span>
+                    <span className="material-symbols-outlined hidden text-w-70 text-[14px] sm:inline">arrow_forward</span>
+                    <span className="min-w-0 truncate  bg-well px-2 py-2 text-[13px] text-w-70 ">
                       {currentBaseUrl}
                     </span>
                   </div>
                 ) : null}
 
-                {/* API Key */}
+                
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
-                  <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">API Key</span>
-                  <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
+                  <span className="text-[13px] font-semibold text-foreground sm:text-right sm:text-sm">API Key</span>
+                  <span className="material-symbols-outlined hidden text-w-70 text-[14px] sm:inline">arrow_forward</span>
                   <ApiKeySelect value={selectedApiKey} onChange={setSelectedApiKey} apiKeys={apiKeys} cloudEnabled={cloudEnabled} />
                 </div>
 
-                {/* Models selector cho Pi (multi-models) */}
+                
                 {tool.id === "pi" && (
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-start sm:gap-2">
-                    <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm mt-1">Models</span>
-                    <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline mt-1.5">arrow_forward</span>
+                    <span className="text-[13px] font-semibold text-foreground sm:text-right sm:text-sm mt-1">Models</span>
+                    <span className="material-symbols-outlined hidden text-w-70 text-[14px] sm:inline mt-1.5">arrow_forward</span>
                     <div className="flex-1 flex flex-col gap-2">
-                      <div className="flex flex-wrap gap-1.5 min-h-[36px] p-2 bg-surface rounded border border-border">
+                      <div className="flex flex-wrap gap-1.5 min-h-[36px] p-2 bg-surface  border border-border">
                         {selectedModels.length === 0 ? (
-                          <span className="text-xs text-text-muted italic">No models selected. Add models to use in Pi.</span>
+                          <span className="text-[13px] text-w-70 italic">No models selected. Add models to use in Pi.</span>
                         ) : (
                           selectedModels.map((modelId) => {
                             const caps = { ...PI_DEFAULT_CAPS, ...modelCaps[modelId] };
                             return (
                               <div
                                 key={modelId}
-                                className="flex w-full flex-wrap items-center gap-1.5 rounded border border-border bg-bg-secondary px-2 py-1 text-xs text-text-main"
+                                className="flex w-full flex-wrap items-center gap-1.5  border border-border bg-well px-2 py-1 text-[13px] text-foreground"
                               >
                                 <span className="min-w-0 flex-1 basis-40 truncate">{modelId}</span>
                                 <select
                                   value={caps.contextWindow}
                                   onChange={(e) => setModelCap(modelId, "contextWindow", e.target.value)}
                                   title="Context window"
-                                  className="shrink-0 rounded border border-border bg-surface px-1 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                  className="shrink-0  border border-border bg-surface px-1 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:border-w-24"
                                 >
                                   {capOptions(PI_CONTEXT_WINDOWS, caps.contextWindow).map((n) => (
                                     <option key={n} value={n}>{formatTokens(n)} ctx</option>
@@ -605,7 +498,7 @@ export default function GenericCliToolCard({
                                   value={caps.maxTokens}
                                   onChange={(e) => setModelCap(modelId, "maxTokens", e.target.value)}
                                   title="Max output tokens"
-                                  className="rounded border border-border bg-surface px-1 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                  className=" border border-w-10 bg-surface px-1 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:border-w-24"
                                 >
                                   {capOptions(PI_MAX_TOKENS, caps.maxTokens).map((n) => (
                                     <option key={n} value={n}>{formatTokens(n)} out</option>
@@ -614,7 +507,7 @@ export default function GenericCliToolCard({
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveModel(modelId)}
-                                  className="text-text-muted hover:text-red-500 rounded p-0.5"
+                                  className="text-w-70 hover:text-danger  p-0.5"
                                 >
                                   <span className="material-symbols-outlined text-[12px]">close</span>
                                 </button>
@@ -640,7 +533,7 @@ export default function GenericCliToolCard({
                           variant="ghost"
                           onClick={handleAddAllActiveModels}
                           disabled={addingAll}
-                          className="text-xs text-primary hover:text-primary-hover"
+                          className="text-[13px] text-foreground hover:text-foreground-hover"
                         >
                           {addingAll ? "Adding..." : "+ Add All Active Models"}
                         </Button>
@@ -648,7 +541,7 @@ export default function GenericCliToolCard({
                           <button
                             type="button"
                             onClick={() => setSelectedModels([])}
-                            className="text-xs text-text-muted hover:text-red-500 ml-auto"
+                            className="text-[13px] text-w-70 hover:text-danger ml-auto"
                           >
                             Clear all
                           </button>
@@ -658,23 +551,23 @@ export default function GenericCliToolCard({
                   </div>
                 )}
 
-                {/* Model (1 model cho các tool khác, trừ omp) */}
+                
                 {tool.id !== "omp" && tool.id !== "pi" && (
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
-                    <span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">Model</span>
-                    <span className="material-symbols-outlined hidden text-text-muted text-[14px] sm:inline">arrow_forward</span>
+                    <span className="text-[13px] font-semibold text-foreground sm:text-right sm:text-sm">Model</span>
+                    <span className="material-symbols-outlined hidden text-w-70 text-[14px] sm:inline">arrow_forward</span>
                     <div className="relative w-full min-w-0">
                       <input
                         type="text"
                         value={selectedModel}
                         onChange={(e) => setSelectedModel(e.target.value)}
                         placeholder="provider/model-id"
-                        className="w-full min-w-0 pl-2 pr-7 py-2 bg-surface rounded border border-border text-xs focus:outline-none focus:ring-1 focus:ring-primary/50 sm:py-1.5"
+                        className="w-full min-w-0 pl-2 pr-7 py-2 bg-surface  border border-border text-[13px] focus:outline-none focus:ring-1 focus:border-w-24 "
                       />
                       {selectedModel && (
                         <button
                           onClick={() => setSelectedModel("")}
-                          className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 text-text-muted hover:text-red-500 rounded transition-colors"
+                          className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 text-w-70 hover:text-danger  transition-colors"
                           title="Clear"
                         >
                           <span className="material-symbols-outlined text-[14px]">close</span>
@@ -684,9 +577,9 @@ export default function GenericCliToolCard({
                     <button
                       onClick={() => setModalOpen(true)}
                       disabled={!activeProviders?.length}
-                      className={`w-full sm:w-auto rounded border px-2 py-2 text-xs transition-colors sm:py-1.5 whitespace-nowrap sm:shrink-0 ${
+                      className={`w-full sm:w-auto  border px-2 py-2 text-[13px] transition-colors  whitespace-nowrap sm:shrink-0 ${
                         activeProviders?.length
-                          ? "bg-surface border-border text-text-main hover:border-primary cursor-pointer"
+                          ? "bg-surface border-border text-foreground hover:border-w-16 cursor-pointer"
                           : "opacity-50 cursor-not-allowed border-border"
                       }`}
                     >
@@ -696,20 +589,20 @@ export default function GenericCliToolCard({
                 )}
               </div>
 
-              {/* Messages */}
+              
               {message && (
                 <div
-                  className={`p-3 rounded-lg text-sm ${
+                  className={`p-3 text-sm ${
                     message.type === "success"
-                      ? "bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20"
-                      : "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20"
+                      ? "bg-highlight-soft text-highlight border border-highlight-border"
+                      : "bg-danger-soft text-danger border border-danger/20"
                   }`}
                 >
                   {message.text}
                 </div>
               )}
 
-              {/* Action Buttons */}
+              
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                 <div className="flex items-center gap-2">
                   <Button
@@ -726,7 +619,7 @@ export default function GenericCliToolCard({
                       size="sm"
                       onClick={handleRestore}
                       disabled={restoring || checking}
-                      className="text-red-500 hover:text-red-600 hover:border-red-500/50"
+                      className="text-danger hover:text-danger hover:border-danger/40"
                     >
                       {restoring ? "Removing..." : "Remove from Tool"}
                     </Button>
@@ -744,7 +637,6 @@ export default function GenericCliToolCard({
             </>
           )}
         </div>
-      )}
 
       <ModelSelectModal
         isOpen={modalOpen}

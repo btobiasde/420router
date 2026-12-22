@@ -10,5 +10,27 @@ export async function register() {
 
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
+
+    // Load the session history before the server takes traffic: parsing it on
+    // the first LLM request would hold that request up.
+    const { ensureSessionStore } = await import("@/lib/db/repos/sessionsRepo.js");
+    await ensureSessionStore();
+
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    const { startUsageRollupSync } = await import("@/lib/db/repos/usageRollup.js");
+    startUsageRollupSync(getAdapter);
+
+    // Fixes the moment from which failed attempts are on record, so the
+    // dashboard never shows an error rate for a time nobody measured.
+    const { recordingSince } = await import("@/lib/db/repos/requestErrorsRepo.js");
+    recordingSince(await getAdapter());
+
+    // OpenScale speed probes: one fixed prompt per minute and account.
+    const { startProbeRunner } = await import("@/lib/probes/runner.js");
+    startProbeRunner();
+
+    // Weekly usage of accounts that keep a share of their limit for the owner.
+    const { startReserveUsagePolling } = await import("@/lib/accountSchedule/poller.js");
+    startReserveUsagePolling();
   }
 }

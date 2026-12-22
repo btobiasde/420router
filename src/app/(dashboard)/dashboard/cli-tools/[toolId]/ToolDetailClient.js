@@ -1,16 +1,28 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
-import { CardSkeleton } from "@/shared/components";
+import { Button, PageHeader, Skeleton } from "@/shared/components/ui";
 import { CLI_TOOLS } from "@/shared/constants/cliTools";
 import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
-import {
-  ClaudeToolCard, CodexToolCard, DroidToolCard, OpenClawToolCard,
-  HermesToolCard, DefaultToolCard, OpenCodeToolCard, CoworkToolCard,
-  ClineToolCard, KiloToolCard, DeepSeekTuiToolCard,
-  JcodeToolCard, GrokBuildToolCard, GenericCliToolCard,
-} from "../components";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+
+const CardLoading = () => <Skeleton className="h-64 w-full" />;
+const ClaudeToolCard = dynamic(() => import("../components/ClaudeToolCard"), { loading: CardLoading });
+const CodexToolCard = dynamic(() => import("../components/CodexToolCard"), { loading: CardLoading });
+const DroidToolCard = dynamic(() => import("../components/DroidToolCard"), { loading: CardLoading });
+const OpenClawToolCard = dynamic(() => import("../components/OpenClawToolCard"), { loading: CardLoading });
+const HermesToolCard = dynamic(() => import("../components/HermesToolCard"), { loading: CardLoading });
+const DefaultToolCard = dynamic(() => import("../components/DefaultToolCard"), { loading: CardLoading });
+const OpenCodeToolCard = dynamic(() => import("../components/OpenCodeToolCard"), { loading: CardLoading });
+const CoworkToolCard = dynamic(() => import("../components/CoworkToolCard"), { loading: CardLoading });
+const ClineToolCard = dynamic(() => import("../components/ClineToolCard"), { loading: CardLoading });
+const KiloToolCard = dynamic(() => import("../components/KiloToolCard"), { loading: CardLoading });
+const DeepSeekTuiToolCard = dynamic(() => import("../components/DeepSeekTuiToolCard"), { loading: CardLoading });
+const JcodeToolCard = dynamic(() => import("../components/JcodeToolCard"), { loading: CardLoading });
+const GrokToolCard = dynamic(() => import("../components/GrokToolCard"), { loading: CardLoading });
+const GrokBuildToolCard = dynamic(() => import("../components/GrokBuildToolCard"), { loading: CardLoading });
+const GenericCliToolCard = dynamic(() => import("../components/GenericCliToolCard"), { loading: CardLoading });
 
 const CLOUD_URL = process.env.NEXT_PUBLIC_CLOUD_URL;
 
@@ -82,12 +94,6 @@ export default function ToolDetailClient({ toolId, machineId }) {
         }
       });
 
-      // openai/anthropic-compatible providers are registered with a random UUID (e.g.
-      // "openai-compatible-chat-<uuid>") that has no entry in the static PROVIDER_MODELS
-      // catalog, so `getModelsByProviderId` returns []. Routing still works because the
-      // request path uses the connection's own model config, but `hasActiveProviders`
-      // below would flip to false and disable the Apply button. Fall back to the
-      // connection's own models so these providers are usable from CLI tool pages.
       if (providerModels.length === 0) {
         const prefix = conn.providerSpecificData?.prefix || alias;
         const fallbackModels = [];
@@ -96,8 +102,6 @@ export default function ToolDetailClient({ toolId, machineId }) {
           if (m?.id && !fallbackModels.some(f => f.id === m.id)) fallbackModels.push({ id: m.id, name: m.name || m.id });
         });
         if (fallbackModels.length === 0 && conn.testStatus === "active") {
-          // Provider is confirmed reachable but exposes no model info anywhere;
-          // still let the user apply so they aren't stuck on a permanently disabled button.
           fallbackModels.push({ id: "model-id", name: `${prefix}/model-id` });
         }
         fallbackModels.forEach(m => {
@@ -146,6 +150,8 @@ export default function ToolDetailClient({ toolId, machineId }) {
         return <ClaudeToolCard {...commonProps} activeProviders={getActiveProviders()} modelMappings={modelMappings[toolId] || {}} onModelMappingChange={(a, t) => handleModelMappingChange(toolId, a, t)} hasActiveProviders={hasActiveProviders} cloudEnabled={cloudEnabled} />;
       case "codex":
         return <CodexToolCard {...commonProps} activeProviders={getActiveProviders()} cloudEnabled={cloudEnabled} />;
+      case "grok":
+        return <GrokToolCard {...commonProps} activeProviders={getActiveProviders()} hasActiveProviders={hasActiveProviders} cloudEnabled={cloudEnabled} />;
       case "opencode":
         return <OpenCodeToolCard {...commonProps} activeProviders={getActiveProviders()} cloudEnabled={cloudEnabled} />;
       case "cowork":
@@ -178,30 +184,43 @@ export default function ToolDetailClient({ toolId, machineId }) {
     }
   };
 
-  // Guard removed/unknown tools (e.g. disabled Cowork) to avoid crash on direct URL.
   if (!tool) {
     return (
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:px-0">
-        <Link href="/dashboard/cli-tools" className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary w-fit">
-          <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-          Back to CLI Tools
-        </Link>
-        <p className="text-sm text-text-muted">Tool not found or disabled.</p>
+      <div className="flex min-w-0 flex-col gap-4">
+        <PageHeader
+          title="Tool not found"
+          description="This CLI tool is not available or has been disabled."
+          actions={
+            <Button variant="secondary" size="sm" icon="arrow_back" href="/dashboard/cli-tools">
+              Back to CLI Tools
+            </Button>
+          }
+        />
       </div>
     );
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:px-0">
-      <Link href="/dashboard/cli-tools" className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary w-fit">
-        <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-        Back to CLI Tools
+    <div className="flex min-w-0 flex-col gap-4">
+      <Link
+        href="/dashboard/cli-tools"
+        className="inline-flex w-fit items-center gap-1 text-[13px] text-w-70 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:text-foreground"
+      >
+        <span className="material-symbols-outlined text-[14px]">chevron_left</span>
+        CLI Tools
       </Link>
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold text-text-main sm:text-2xl">{tool.name}</h1>
-        <p className="text-sm text-text-muted">{tool.description}</p>
-      </div>
-      {loading ? <CardSkeleton /> : renderToolCard()}
+      <PageHeader
+        title={tool.name}
+        description={tool.description}
+      />
+      {loading ? (
+        <div className="flex flex-col gap-4 border border-w-10 bg-surface p-4">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-2/3" />
+          <Skeleton className="h-20 w-full" />
+        </div>
+      ) : renderToolCard()}
     </div>
   );
 }

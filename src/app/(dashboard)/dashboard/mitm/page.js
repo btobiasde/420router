@@ -1,5 +1,5 @@
-import MitmPageClient from "./MitmPageClient";
+import { redirect } from "next/navigation";
 
 export default function MitmPage() {
-  return <MitmPageClient />;
+  redirect("/dashboard/cli-tools");
 }
