@@ -57,13 +57,13 @@ function longerTtlsFirst(body) {
 }
 
 describe("prepareClaudeRequest: conversation breakpoint TTL", () => {
-  it("is 1h on Anthropic, final tool results stay 5m", () => {
+  it("is 1h on Anthropic, final tool results included", () => {
     const out = prepareClaudeRequest(loop(), "claude");
     expect(markerList(out)).toEqual([
       ["system[0]", H1],
       ["tools[1]", H1],
       ["messages[3].1", H1],
-      ["messages[4].0", M5],
+      ["messages[4].0", H1],
     ]);
     expect(longerTtlsFirst(out)).toBe(true);
   });
@@ -90,7 +90,7 @@ describe("anchorClaudeCache: conversation breakpoint TTL", () => {
       ["system[0]", H1],
       ["tools[1]", H1],
       ["messages[3].1", H1],
-      ["messages[4].0", M5],
+      ["messages[4].0", H1],
     ]);
     expect(longerTtlsFirst(out)).toBe(true);
   });

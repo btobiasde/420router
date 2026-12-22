@@ -354,7 +354,7 @@ describe("handleChatCore Headroom diagnostics", () => {
     expected[0].content[0].text = "short";
     expected[2].content[0].content[0].text = "short";
     expected[1].content[0].cache_control = provider === "claude" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
-    expected[2].content[0].cache_control = { type: "ephemeral" };
+    expected[2].content[0].cache_control = expected[1].content[0].cache_control;
     global.fetch = vi.fn(async (_url, init) => {
       const payload = JSON.parse(init.body);
       return Response.json({

@@ -521,28 +521,28 @@ function markLastCacheableBlock(msg, control = CACHE_CONTROL_5M) {
 // full input price, and the next request (which appends to them) writes them
 // into the cache. When the 4-marker budget has room, a breakpoint on that
 // final user turn caches them now, and the next request reads them.
-function markFinalToolResults(body) {
+function markFinalToolResults(body, provider = null) {
   const messages = body?.messages;
   const last = Array.isArray(messages) ? messages[messages.length - 1] : null;
   if (last?.role !== ROLE.USER || !Array.isArray(last.content)) return false;
   if (!last.content.some((block) => block?.type === CLAUDE_BLOCK.TOOL_RESULT)) return false;
   if (last.content.some((block) => block?.cache_control)) return false;
   if (countCacheControlBlocks(body) >= 4) return false;
-  return markLastCacheableBlock(last);
+  return markLastCacheableBlock(last, conversationCacheControl(provider));
 }
 
-// TTL of the conversation breakpoint (last assistant turn): 1h on Anthropic
-// itself, 5m elsewhere. See markLastCacheableBlock for the reason. The final
-// tool results keep 5m: a 1h entry must come before any 5m entry, and if that
-// 5m entry expires during a long turn, the next request still reads up to the
-// 1h entry one turn back and writes only the newest blocks.
+// TTL of the conversation breakpoints (last assistant turn and final tool
+// results): 1h on Anthropic itself, 5m elsewhere. See markLastCacheableBlock for
+// the reason. Both must use the same TTL: a 1h breakpoint does not read a 5m
+// entry, so with 5m on the tool results the next step wrote them a second time.
+// Measured 2026-12-23 on Opus 5.5 and 5.6.
 function conversationCacheControl(provider) {
   return provider === "claude" ? CACHE_CONTROL_1H : CACHE_CONTROL_5M;
 }
 
 // Re-anchor cache breakpoints on a Claude passthrough body (same policy as
 // prepareClaudeRequest): last tool + last system block at 1h, last assistant at
-// 1h on Anthropic (5m elsewhere), final tool results at 5m.
+// 1h on Anthropic (5m elsewhere), final tool results with the same TTL.
 // The client's own markers point at pre-normalization offsets, so they are dropped.
 // Must run LAST, after every step that can reshape system/tools/messages
 // (normalize, tool dedupe, token savers) — otherwise the anchor drifts off the tail.
@@ -613,7 +613,7 @@ export function anchorClaudeCache(body, provider = null) {
     }
 
     // ...and a tool loop's final tool results, so the next step reads them.
-    markFinalToolResults(body);
+    markFinalToolResults(body, provider);
   }
 
   return body;
@@ -899,7 +899,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   }
 
   // A tool loop's final tool results: cached now, so the next step reads them.
-  markFinalToolResults(body);
+  markFinalToolResults(body, provider);
 
   // Apply cloaking for OAuth tokens (billing header + fake user ID)
   // session_id in user_id must match X-Claude-Code-Session-Id for fingerprint consistency
