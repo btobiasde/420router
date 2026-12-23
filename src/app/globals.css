@@ -802,6 +802,9 @@ button:disabled,
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
 }
+.ui-table th.text-right {
+  text-align: right;
+}
 .ui-table td {
   padding: 10px 16px;
   font-size: 13px;
