@@ -32,24 +32,18 @@ const EXPIRY_MAX_DAYS = 365;
 const RECENT_LIMIT = 20;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INACTIVE_LIST_LIMIT = 50;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const HOUR_MS = 60 * 60 * 1000;
+const SERIES_MODELS = 4;
+const DEFAULT_PERIOD = "24h";
 const USAGE_PERIODS = {
-  today: { days: 1, series: false },
-  "7d": { days: 7, series: true },
-  "30d": { days: 30, series: true },
+  "24h": { bucket: "hour", points: 24, stepMs: HOUR_MS },
+  "7d": { bucket: "day", points: 7, stepMs: DAY_MS },
+  "30d": { bucket: "day", points: 30, stepMs: DAY_MS },
 };
+// Length of the UTC text prefix ("2026-12-23T14") that identifies one point.
+const BUCKET_KEY_LENGTH = { hour: 13, day: 10 };
 
-function utcDayStart(date) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-function dayKey(date) {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
-}
-
-function dayLabel(date) {
-  return `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`;
-}
+const roundCost = (value) => Math.round((Number(value) || 0) * 1e6) / 1e6;
 
 function parseExpiresInDays(value) {
   if (value === null || value === undefined || value === "") return { ok: true, days: null };
@@ -205,84 +199,102 @@ function rowTokens(row) {
 }
 
 export function normalizeUsagePeriod(period) {
-  const value = String(period || "today").toLowerCase();
-  return USAGE_PERIODS[value] ? value : "today";
+  const value = String(period || "").toLowerCase();
+  return Object.hasOwn(USAGE_PERIODS, value) ? value : DEFAULT_PERIOD;
 }
 
-export async function getShareUsage(apiKey, period = "today", { now = new Date() } = {}) {
+const emptyPoint = () => ({ requests: 0, tokens: 0, cost: 0 });
+
+function addPoint(point, row) {
+  point.requests += row.requests;
+  point.tokens += row.inputTokens + row.outputTokens;
+  point.cost += row.cost;
+}
+
+const roundPoint = (point) => ({ ...point, cost: roundCost(point.cost) });
+
+function topModelNames(rows) {
+  const byName = new Map();
+  for (const row of rows) {
+    const entry = byName.get(row.model) || emptyPoint();
+    addPoint(entry, row);
+    byName.set(row.model, entry);
+  }
+  return [...byName]
+    .sort(([nameA, a], [nameB, b]) => b.cost - a.cost || b.requests - a.requests || nameA.localeCompare(nameB))
+    .slice(0, SERIES_MODELS)
+    .map(([name]) => name);
+}
+
+function buildSeries(rows, seriesModels, { startMs, points, stepMs, keyLength }) {
+  const byKey = new Map();
+  for (let i = 0; i < points; i += 1) {
+    const t = new Date(startMs + i * stepMs).toISOString();
+    byKey.set(t.slice(0, keyLength), { t, ...emptyPoint(), models: {}, other: emptyPoint() });
+  }
+  for (const row of rows) {
+    const point = byKey.get(row.bucketKey);
+    if (!point) continue;
+    addPoint(point, row);
+    addPoint(seriesModels.includes(row.model) ? (point.models[row.model] ??= emptyPoint()) : point.other, row);
+  }
+  return [...byKey.values()].map((point) => ({
+    ...roundPoint(point),
+    models: Object.fromEntries(Object.entries(point.models).map(([name, value]) => [name, roundPoint(value)])),
+    other: roundPoint(point.other),
+  }));
+}
+
+export async function getShareUsage(apiKey, period = DEFAULT_PERIOD, { now = new Date() } = {}) {
   const normalized = normalizeUsagePeriod(period);
-  const config = USAGE_PERIODS[normalized];
-  const today = utcDayStart(now);
-  const start = new Date(today.getTime() - (config.days - 1) * DAY_MS);
+  const { bucket, points, stepMs } = USAGE_PERIODS[normalized];
+  const keyLength = BUCKET_KEY_LENGTH[bucket];
+  const startMs = Math.floor(now.getTime() / stepMs) * stepMs - (points - 1) * stepMs;
   const db = await getAdapter();
-  const usage = usageSource(db, start.toISOString());
+  const usage = usageSource(db, new Date(startMs).toISOString());
   const rows = db.all(
-    `SELECT substr(bucket, 1, 10) AS day, provider, model, SUM(requests) AS requests,
-            SUM(promptTokens) AS inputTokens, SUM(completionTokens) AS outputTokens, SUM(cost) AS cost
+    `SELECT substr(bucket, 1, ${keyLength}) AS bucketKey, provider, model, SUM(requests) AS requests,
+            SUM(promptTokens) AS inputTokens, SUM(completionTokens) AS outputTokens,
+            SUM(cachedTokens) AS cachedTokens, SUM(cacheWriteTokens) AS cacheWriteTokens,
+            SUM(uncachedTokens) AS uncachedTokens, SUM(cost) AS cost
        FROM ${usage.sql}
       WHERE apiKey = ?
       GROUP BY 1, 2, 3`,
     [...usage.params, apiKey.key]
-  );
+  ).map((row) => ({ ...row, model: row.model || "unknown", cost: Number(row.cost) || 0 }));
   const nodeNames = await loadNodeNames();
 
-  const totals = { requests: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cost: 0 };
-  const modelMap = new Map();
-  const seriesMap = new Map();
-  if (config.series) {
-    for (let i = 0; i < config.days; i += 1) {
-      const day = new Date(start.getTime() + i * DAY_MS);
-      const key = dayKey(day);
-      seriesMap.set(key, { date: key, label: dayLabel(day), requests: 0, tokens: 0, cost: 0 });
-    }
-  }
-
+  const totals = { requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, uncachedTokens: 0, cost: 0 };
+  const byModel = new Map();
   for (const row of rows) {
-    const { requests, inputTokens, outputTokens } = row;
-    const provider = row.provider === "unknown" ? null : row.provider;
-    const cost = Number(row.cost) || 0;
-    const tokens = inputTokens + outputTokens;
-    totals.requests += requests;
-    totals.inputTokens += inputTokens;
-    totals.outputTokens += outputTokens;
-    totals.tokens += tokens;
-    totals.cost += cost;
-
-    const model = row.model || "unknown";
-    const bucketKey = `${model}|${provider || ""}`;
-    let bucket = modelMap.get(bucketKey);
-    if (!bucket) {
-      bucket = {
-        model,
-        provider: providerDisplayName(provider, nodeNames),
+    for (const field of Object.keys(totals)) totals[field] += row[field];
+    const modelKey = `${row.model}|${row.provider}`;
+    let entry = byModel.get(modelKey);
+    if (!entry) {
+      entry = {
+        model: row.model,
+        provider: providerDisplayName(row.provider === "unknown" ? null : row.provider, nodeNames),
         requests: 0,
         inputTokens: 0,
         outputTokens: 0,
+        cachedTokens: 0,
         cost: 0,
       };
-      modelMap.set(bucketKey, bucket);
+      byModel.set(modelKey, entry);
     }
-    bucket.requests += requests;
-    bucket.inputTokens += inputTokens;
-    bucket.outputTokens += outputTokens;
-    bucket.cost += cost;
-
-    if (config.series) {
-      const day = seriesMap.get(row.day);
-      if (day) {
-        day.requests += requests;
-        day.tokens += tokens;
-        day.cost += cost;
-      }
-    }
+    for (const field of ["requests", "inputTokens", "outputTokens", "cachedTokens", "cost"]) entry[field] += row[field];
   }
 
-  const models = [...modelMap.values()].sort((a, b) => b.cost - a.cost || b.requests - a.requests || a.model.localeCompare(b.model));
+  const seriesModels = topModelNames(rows);
   return {
     period: normalized,
-    totals: { ...totals, cost: Math.round(totals.cost * 1e6) / 1e6 },
-    models: models.map((item) => ({ ...item, cost: Math.round(item.cost * 1e6) / 1e6 })),
-    series: config.series ? [...seriesMap.values()] : [],
+    bucket,
+    totals: { ...totals, tokens: totals.inputTokens + totals.outputTokens, cost: roundCost(totals.cost) },
+    models: [...byModel.values()]
+      .sort((a, b) => b.cost - a.cost || b.requests - a.requests || a.model.localeCompare(b.model))
+      .map((entry) => ({ ...entry, cost: roundCost(entry.cost) })),
+    seriesModels,
+    series: buildSeries(rows, seriesModels, { startMs, points, stepMs, keyLength }),
     generatedAt: now.toISOString(),
   };
 }

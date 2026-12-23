@@ -8,7 +8,7 @@ export async function GET(request, { params }) {
     const { id } = await params;
     const resolved = await resolveActiveShare(id, request);
     if (resolved.response) return resolved.response;
-    const period = new URL(request.url).searchParams.get("period") || "today";
+    const period = new URL(request.url).searchParams.get("period") || "";
     const data = await getShareUsage(resolved.apiKey, period);
     return shareOk(data, "Usage loaded");
   } catch (error) {
