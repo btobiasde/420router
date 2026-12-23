@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
-import { Card, Button, Input, Modal, Toggle, ConfirmModal, Badge, Dropdown, EmptyState, Spinner, Skeleton, PageHeader, SegmentedControl, Crosshairs } from "@/shared/components/ui";
+import { Card, Button, Input, Modal, Toggle, ConfirmModal, Badge, EmptyState, Spinner, Skeleton, PageHeader, SegmentedControl, Crosshairs } from "@/shared/components/ui";
 import RemoteAccessCard from "./components/RemoteAccessCard";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -25,6 +25,11 @@ import StatusAlert from "./components/StatusAlert";
 import Tooltip from "./components/Tooltip";
 import SecurityWarning from "./components/SecurityWarning";
 import KeyAccessControls from "./components/KeyAccessControls";
+import ShareLinksPanel from "./components/ShareLinksPanel";
+import RowMenu from "@/shared/components/RowMenu";
+import lazyDialog from "@/shared/components/lazyDialog";
+
+const ShareLinkModal = lazyDialog(() => import("@/app/share/ShareLinkModal.js"));
 const DEFAULT_CURL_MODEL = "cc/claude-sonnet-5";
 const KEY_TABS = [
   { value: "active", label: "Active" },
@@ -172,7 +177,23 @@ export default function APIPageClient({ machineId }) {
 
   const { copied, copy } = useCopyToClipboard();
   const notify = useNotificationStore();
-  const [openDropdownId, setOpenDropdownId] = useState(null);
+  const [shareKey, setShareKey] = useState(null);
+  const [shareLinks, setShareLinks] = useState({ status: "loading", items: [] });
+
+  const loadShareLinks = useCallback(async () => {
+    try {
+      const res = await fetch("/api/access/share-links", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) {
+        setShareLinks({ status: "hidden", items: [] });
+        return;
+      }
+      const body = await res.json();
+      if (!res.ok) throw new Error();
+      setShareLinks({ status: "ready", items: body.data?.items || [] });
+    } catch {
+      setShareLinks((prev) => ({ status: "error", items: prev.items }));
+    }
+  }, []);
   const [actionModal, setActionModal] = useState(null);
 
   // Security gate: block remote exposure while dashboard uses default password or login is off.
@@ -191,6 +212,11 @@ export default function APIPageClient({ machineId }) {
     loadSettings();
     loadNetbirdStatus();
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(loadShareLinks, 0);
+    return () => clearTimeout(timer);
+  }, [loadShareLinks]);
 
   // Status poll: only while degraded (not yet reachable). Stop once healthy to avoid spam.
   // Visibility re-check: refresh once when tab becomes visible.
@@ -933,6 +959,12 @@ export default function APIPageClient({ machineId }) {
   const activeKeys = keys.filter((key) => key.isActive !== false);
   const pausedKeys = keys.filter((key) => key.isActive === false);
   const [keyQuery, setKeyQuery] = useState("");
+  const canShare = shareLinks.status !== "hidden";
+  const liveLinks = shareLinks.items.filter((item) => item.status === "active" || item.status === "paused");
+  const sharedKeyIds = new Set(liveLinks.map((item) => item.apiKeyId));
+  const keyTabs = canShare
+    ? [...KEY_TABS, { value: "shared", label: liveLinks.length ? `Share links (${liveLinks.length})` : "Share links" }]
+    : KEY_TABS;
   const keyNeedle = keyQuery.trim().toLowerCase();
   const tabKeys = keyTab === "active" ? activeKeys : pausedKeys;
   const filteredKeys = keyNeedle
@@ -1057,7 +1089,7 @@ export default function APIPageClient({ machineId }) {
           <SecurityWarning message="Endpoint is exposed without an API key." />
         )}
 
-        {keys.length === 0 ? (
+        {keys.length === 0 && shareLinks.items.length === 0 ? (
           <EmptyState
             icon="vpn_key"
             title="No API keys yet"
@@ -1067,8 +1099,8 @@ export default function APIPageClient({ machineId }) {
         ) : (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <SegmentedControl options={KEY_TABS} value={keyTab} onChange={setKeyTab} className="self-start" />
-              {keys.length > 8 && (
+              <SegmentedControl options={keyTabs} value={keyTab} onChange={setKeyTab} className="self-start" />
+              {keyTab !== "shared" && keys.length > 8 && (
                 <Input
                   icon="search"
                   value={keyQuery}
@@ -1079,11 +1111,13 @@ export default function APIPageClient({ machineId }) {
                 />
               )}
             </div>
-            {filteredKeys.length === 0 ? (
+            {keyTab === "shared" ? (
+              <ShareLinksPanel items={shareLinks.items} status={shareLinks.status} onReload={loadShareLinks} onManage={setShareKey} />
+            ) : filteredKeys.length === 0 ? (
               <EmptyState
                 icon="vpn_key"
                 title={keyNeedle ? "No matching keys" : keyTab === "active" ? "No active keys" : "No paused keys"}
-                description={keyNeedle ? `No keys match "${keyQuery.trim()}".` : keyTab === "active" ? "All keys are paused. Create a new key or resume a paused one." : "Paused keys are kept here until you resume or delete them."}
+                description={keyNeedle ? `No keys match "${keyQuery.trim()}".` : keyTab === "active" ? "Create a new key or resume a paused one." : "Paused keys are kept here until you resume or delete them."}
                 action={keyNeedle ? <Button variant="secondary" size="sm" onClick={() => setKeyQuery("")}>Clear search</Button> : undefined}
               />
             ) : (
@@ -1103,7 +1137,6 @@ export default function APIPageClient({ machineId }) {
                 {filteredKeys.map((key) => {
                   const isActive = key.isActive !== false;
                   const visible = visibleKeys.has(key.id);
-                  const menuOpen = openDropdownId === key.id;
                   const access = key.access || { restricted: false, allow: [] };
                   const effortCount = (key.forceRules || []).filter((row) => row?.effort).length;
                   const hasLimits = access.restricted || Number.isInteger(key.requestLimit) || Boolean(key.forceModel) || effortCount > 0;
@@ -1111,7 +1144,14 @@ export default function APIPageClient({ machineId }) {
                     <tr key={key.id}>
                       <td className="min-w-[260px]">
                         <div className="flex flex-col gap-0.5">
-                          <span className="text-[13px] font-medium leading-5 text-foreground">{key.name}</span>
+                          <span className="flex items-center gap-2 text-[13px] font-medium leading-5 text-foreground">
+                            {key.name}
+                            {sharedKeyIds.has(key.id) && (
+                              <button type="button" aria-label={`Show the share link of ${key.name}`} onClick={() => setShareKey(key)} className="transition-ui hover:opacity-80">
+                                <Badge size="sm" icon="link">Shared</Badge>
+                              </button>
+                            )}
+                          </span>
                           <div className="flex items-center gap-1.5 min-w-0">
                             <code className="font-mono text-xs tracking-[0.02em] text-w-70 break-all">
                               {visible ? key.key : maskKey(key.key)}
@@ -1177,86 +1217,47 @@ export default function APIPageClient({ machineId }) {
                         </Badge>
                       </td>
                       <td className="text-right">
-                        <div className="relative inline-block">
-                          <button
-                            type="button"
-                            aria-label={`Actions for ${key.name}`}
-                            aria-haspopup="menu"
-                            aria-expanded={menuOpen}
-                            onClick={() => setOpenDropdownId(menuOpen ? null : key.id)}
-                            className="flex size-7 items-center justify-center text-muted hover:bg-w-5 hover:text-foreground transition-[background-color,border-color,color,opacity] duration-150 ease-terminal"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">more_horiz</span>
-                          </button>
-                          <Dropdown open={menuOpen} align="right">
-                            <Dropdown.Item onClick={() => { setOpenDropdownId(null); copy(key.key, key.id); }}>
-                              Copy key
-                            </Dropdown.Item>
-                            <Dropdown.Item onClick={() => { setOpenDropdownId(null); toggleKeyVisibility(key.id); }}>
-                              {visible ? "Hide key" : "Reveal key"}
-                            </Dropdown.Item>
-                            <Dropdown.Item onClick={() => { setOpenDropdownId(null); setActionModal({ type: "force", keyId: key.id }); }}>
-                              Model / Effort
-                            </Dropdown.Item>
-                            <Dropdown.Item onClick={() => { setOpenDropdownId(null); setActionModal({ type: "prompt", keyId: key.id }); }}>
-                              Instructions
-                            </Dropdown.Item>
-                            <Dropdown.Item onClick={() => { setOpenDropdownId(null); setActionModal({ type: "rate", keyId: key.id }); }}>
-                              Rate limit
-                            </Dropdown.Item>
-                            {access.restricted ? (
-                              <Dropdown.Item
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  handleUpdateKeyAccess(key.id, { restricted: false, allow: access.allow || [] });
-                                }}
-                              >
-                                Remove restriction
-                              </Dropdown.Item>
-                            ) : (
-                              <Dropdown.Item
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  setConfirmState({
-                                    title: "Restrict API Key",
-                                    message: `Restrict API key "${key.name}"?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`,
-                                    onConfirm: async () => {
-                                      setConfirmState(null);
-                                      handleUpdateKeyAccess(key.id, { restricted: true, allow: access.allow || [] });
-                                    }
-                                  });
-                                }}
-                              >
-                                Restrict access
-                              </Dropdown.Item>
-                            )}
-                            {isActive ? (
-                              <Dropdown.Item
-                                danger
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  setConfirmState({
-                                    title: "Pause API Key",
-                                    message: `Pause API key "${key.name}"?\n\nThis key will stop working immediately but can be resumed later.`,
-                                    onConfirm: async () => {
-                                      setConfirmState(null);
-                                      handleToggleKey(key.id, false);
-                                    }
-                                  });
-                                }}
-                              >
-                                Pause key
-                              </Dropdown.Item>
-                            ) : (
-                              <Dropdown.Item onClick={() => { setOpenDropdownId(null); handleToggleKey(key.id, true); }}>
-                                Resume key
-                              </Dropdown.Item>
-                            )}
-                            <Dropdown.Item danger onClick={() => { setOpenDropdownId(null); handleDeleteKey(key.id); }}>
-                              Delete key
-                            </Dropdown.Item>
-                          </Dropdown>
-                        </div>
+                        <RowMenu
+                          label={`Actions for ${key.name}`}
+                          items={[
+                            { label: "Copy key", icon: "content_copy", onClick: () => copy(key.key, key.id) },
+                            { label: visible ? "Hide key" : "Reveal key", icon: visible ? "visibility_off" : "visibility", onClick: () => toggleKeyVisibility(key.id) },
+                            canShare && { label: "Share link", icon: "link", onClick: () => setShareKey(key) },
+                            { label: "Model / Effort", icon: "tune", onClick: () => setActionModal({ type: "force", keyId: key.id }) },
+                            { label: "Instructions", icon: "chat", onClick: () => setActionModal({ type: "prompt", keyId: key.id }) },
+                            { label: "Rate limit", icon: "speed", onClick: () => setActionModal({ type: "rate", keyId: key.id }) },
+                            access.restricted
+                              ? { label: "Remove restriction", icon: "lock_open", onClick: () => handleUpdateKeyAccess(key.id, { restricted: false, allow: access.allow || [] }) }
+                              : {
+                                label: "Restrict access",
+                                icon: "lock",
+                                onClick: () => setConfirmState({
+                                  title: "Restrict API Key",
+                                  message: `Restrict API key "${key.name}"?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`,
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    handleUpdateKeyAccess(key.id, { restricted: true, allow: access.allow || [] });
+                                  },
+                                }),
+                              },
+                            isActive
+                              ? {
+                                label: "Pause key",
+                                icon: "pause",
+                                danger: true,
+                                onClick: () => setConfirmState({
+                                  title: "Pause API Key",
+                                  message: `Pause API key "${key.name}"?\n\nThis key will stop working immediately but can be resumed later.`,
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    handleToggleKey(key.id, false);
+                                  },
+                                }),
+                              }
+                              : { label: "Resume key", icon: "play_arrow", onClick: () => handleToggleKey(key.id, true) },
+                            { label: "Delete key", icon: "delete", danger: true, onClick: () => handleDeleteKey(key.id) },
+                          ]}
+                        />
                       </td>
                     </tr>
                   );
@@ -1284,6 +1285,8 @@ export default function APIPageClient({ machineId }) {
         }
         return <ApiKeyRateLimit key={target.id} apiKey={target} onSave={save} open onClose={close} />;
       })()}
+
+      <ShareLinkModal isOpen={!!shareKey} onClose={() => setShareKey(null)} apiKey={shareKey} onChanged={loadShareLinks} />
 
       <Modal
         isOpen={showAddModal}
