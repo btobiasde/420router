@@ -7,6 +7,8 @@ import { messageFromJson, statusText } from "@/shared/utils/errorText.js";
 import { getAdapter } from "../driver.js";
 
 export const RECORDING_SINCE_KEY = "requestErrorsSince";
+// Provider column of requests the router itself rejected because of a key limit.
+export const ROUTER_LIMIT_SOURCE = "Key limit";
 
 const FLUSH_INTERVAL_MS = 2000;
 const MAX_BUFFER = 500;

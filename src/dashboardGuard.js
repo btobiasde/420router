@@ -7,6 +7,7 @@ import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
 import { getUserById } from "@/lib/db/repos/usersRepo.js";
 import { accessDenialForSecret } from "@/lib/access/enforce.js";
 import { requestLimitDenial } from "@/lib/access/requestLimit.js";
+import { recordRequestError, ROUTER_LIMIT_SOURCE } from "@/lib/db/repos/requestErrorsRepo.js";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -259,6 +260,12 @@ export const __test__ = {
   canAccessLocalOnlyRoute,
 };
 
+// Rejected here, a request never reaches a handler. Without a record the error page
+// stays empty while the client gets 429. The body is unread, so the model is unknown.
+function recordRejection(apiKey, { status, message }) {
+  recordRequestError({ provider: ROUTER_LIMIT_SOURCE, model: "-", apiKey, status: status === 403 ? 403 : 429, message });
+}
+
 export async function proxy(request) {
   const { pathname } = request.nextUrl;
 
@@ -299,10 +306,12 @@ export async function proxy(request) {
     const apiKey = extractApiKey(request);
     const denial = await accessDenialForSecret(apiKey);
     if (denial) {
+      recordRejection(apiKey, denial);
       return NextResponse.json({ error: { message: denial.message } }, { status: denial.status === 403 ? 403 : 429 });
     }
     const limited = await requestLimitDenial(apiKey);
     if (limited) {
+      recordRejection(apiKey, limited);
       return NextResponse.json(
         { error: { message: limited.message } },
         { status: 429, headers: { "Retry-After": String(limited.retryAfter) } }
