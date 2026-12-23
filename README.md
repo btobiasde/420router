@@ -168,7 +168,9 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 - **Agent limits** per provider and per model
 - **Usage caps** and **usage hours** per account, with an owner's share and exceptions
 - **Key rules**: requests per minute, allowed models, forced model, reasoning effort and an extra prompt
-- **Accounts and templates**, share links for a key's usage and an audit log
+- **Accounts and templates**, and an audit log
+- **Share links**: a page with usage, charts and limits for one key, without a login ([guide](docs/access.md))
+- **Operators**: logins that see usage and add providers, but cannot delete or change anything ([guide](docs/access.md#operators))
 - **Login** with password, OIDC, SAML or Discord
 
 ### Subscriptions
