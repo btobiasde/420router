@@ -191,6 +191,8 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 
 - **Tool output compression** for `git diff`, `grep`, `ls`, logs and more
 - **Cache-safe rewriting**, so compression does not break the provider's prompt cache
+- **Warm cache routing**, a running conversation stays on the account that holds its cache
+- **Cheap compaction**, compact requests read the cache instead of writing the whole context again
 - **Optional Headroom and prompt filters**
 
 <table>
