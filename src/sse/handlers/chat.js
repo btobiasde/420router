@@ -28,7 +28,7 @@ import { HTTP_STATUS, AGENT_LIMIT_HEADER } from "open-sse/config/runtimeConfig.j
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity, clientSessionIdOf } from "open-sse/utils/sessionManager.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
-import { sessionKeyFor } from "open-sse/services/liveSessions.js";
+import { sessionKeyFor, warmConnectionFor } from "open-sse/services/liveSessions.js";
 import { ensureSessionStore } from "@/lib/db/repos/sessionsRepo.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
@@ -424,7 +424,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
-  const credentialOptions = {};
+  const credentialOptions = { warmConnectionId: warmConnectionFor(options.liveSession?.id, provider) };
 
   if (gateway && provider === "codex" && (gateway.mode === "original" || gateway.mode === "account")) {
     const pinnedConnection = await resolveCodexGatewayConnection(gateway);

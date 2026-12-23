@@ -342,8 +342,13 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         });
       }
     } else {
-      // Default: fill-first (already sorted by priority in getProviderConnections)
-      connection = availableConnections[0];
+      // Default: fill-first (already sorted by priority in getProviderConnections).
+      // Prompt caches belong to one account, so a running conversation stays on the
+      // account that served it last. Never across auth types: a conversation must not
+      // stay on a prepaid key once the subscription account is free again.
+      const [first] = availableConnections;
+      const warm = availableConnections.find((c) => c.id === options?.warmConnectionId);
+      connection = warm && warm.authType === first.authType ? warm : first;
     }
 
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
