@@ -317,6 +317,19 @@ export function extractUsage(chunk) {
   return null;
 }
 
+// OpenAI counts cached tokens inside prompt_tokens, Claude reports them separately.
+export function claudeUsageFromOpenAI(usage) {
+  const num = (v) => (Number.isFinite(v) ? v : 0);
+  const read = num(usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens);
+  const written = num(usage.prompt_tokens_details?.cache_creation_tokens);
+  return {
+    input_tokens: Math.max(0, num(usage.prompt_tokens) - read - written),
+    output_tokens: num(usage.completion_tokens),
+    ...(read > 0 ? { cache_read_input_tokens: read } : {}),
+    ...(written > 0 ? { cache_creation_input_tokens: written } : {}),
+  };
+}
+
 // Field-wise max-merge of two usage objects. Anthropic splits usage across
 // events: message_start has real input+cache (output is a placeholder 1),
 // message_delta has the real cumulative output (input/cache absent). Max keeps
