@@ -11,6 +11,7 @@ import { APP_CONFIG } from "@/shared/constants/config";
 import { DEFAULT_CLAUDE_DISCORD_CONTENT } from "@/shared/services/claudeDiscordAlertModel";
 import { DEFAULT_CODEX_DISCORD_CONTENT } from "@/shared/services/resetAlertModel";
 import { DiscordIdChips, RoleIdEditor, SettingsSkeleton } from "./settingsSections";
+import AboutSection from "./AboutSection";
 import SettingsNav, { SETTINGS_SECTIONS } from "./SettingsNav";
 import WebhookList, { webhookListError } from "./WebhookList";
 
@@ -2188,6 +2189,8 @@ function SettingsPage() {
           <Button variant="danger" icon="power_settings_new" onClick={() => setShutdownOpen(true)} className="mt-auto self-start">Shut down router</Button>
         </Card>
         </>)}
+
+        {section === "about" && <AboutSection version={settings.appVersion || APP_CONFIG.version} />}
       </div>
       </div>
       )}

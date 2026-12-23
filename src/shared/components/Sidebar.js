@@ -8,7 +8,7 @@ import PropTypes from "prop-types";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/shared/utils/cn";
-import { APP_CONFIG } from "@/shared/constants/config";
+import { APP_CONFIG, GITHUB_CONFIG } from "@/shared/constants/config";
 import { MEDIA_KINDS } from "@/shared/constants/providerIds";
 import { NAV_GROUPS, ACCOUNT_HREF, isNavActive, isNavItemVisible } from "@/shared/constants/navigation";
 import useSettingsStore from "@/store/settingsStore";
@@ -158,14 +158,17 @@ export default function Sidebar({ onClose }) {
   return (
     <aside className="relative flex h-full w-[232px] min-h-0 flex-col border-r border-w-10 bg-ground">
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-w-10 px-4">
-        <Link
-          href={role === "operator" ? "/dashboard/usage" : role === "user" ? ACCOUNT_HREF : "/dashboard"}
+        <a
+          href={GITHUB_CONFIG.repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="420router on GitHub"
           className="flex min-w-0 items-center gap-2.5"
           onClick={onClose}
         >
           <BrandMark className="size-4 text-foreground" />
           <span className="ui-display truncate text-[16px] leading-6 font-normal tracking-[-0.025em] text-foreground">{APP_CONFIG.name}</span>
-        </Link>
+        </a>
         {onClose ? (
           <button
             type="button"

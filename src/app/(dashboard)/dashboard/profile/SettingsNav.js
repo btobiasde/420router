@@ -12,6 +12,7 @@ export const SETTINGS_SECTIONS = [
   { id: "notifications", label: "Notifications", icon: "campaign" },
   { id: "data", label: "Data and backup", icon: "database" },
   { id: "system", label: "System", icon: "computer" },
+  { id: "about", label: "About", icon: "info" },
 ];
 
 export default function SettingsNav({ value, onChange }) {

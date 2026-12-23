@@ -10,6 +10,8 @@ export const APP_CONFIG = {
 
 // GitHub configuration
 export const GITHUB_CONFIG = {
+  repoUrl: "https://github.com/btobiasde/420router",
+  licenseUrl: "https://github.com/btobiasde/420router/blob/main/LICENSE",
   changelogUrl: null,
 };
 

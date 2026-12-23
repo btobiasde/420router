@@ -5,6 +5,7 @@ import PropTypes from "prop-types";
 import { Badge, BrandMark, Button, SegmentedControl } from "@/shared/components/ui";
 import RowMenu from "@/shared/components/RowMenu";
 import { formatAgo, formatInt } from "@/shared/utils/format";
+import { GITHUB_CONFIG } from "@/shared/constants/config";
 import { cn } from "@/shared/utils/cn";
 
 const PERIODS = [
@@ -16,10 +17,10 @@ const TICK_MS = 1000;
 
 export function Brand() {
   return (
-    <span className="flex items-center gap-2.5">
+    <a href={GITHUB_CONFIG.repoUrl} target="_blank" rel="noopener noreferrer" title="420router on GitHub" className="flex items-center gap-2.5">
       <BrandMark className="size-4 text-foreground" />
       <span className="ui-display text-[16px] leading-6 tracking-[-0.025em] text-foreground">420router</span>
-    </span>
+    </a>
   );
 }
 
