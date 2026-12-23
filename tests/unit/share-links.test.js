@@ -74,6 +74,8 @@ async function load() {
   const rateLimit = await import("@/lib/share/rateLimit.js");
   const adminRoute = await import("../../src/app/api/access/share-links/route.js");
   const adminIdRoute = await import("../../src/app/api/access/share-links/[id]/route.js");
+  const adminUrlRoute = await import("../../src/app/api/access/share-links/[id]/url/route.js");
+  const shareCrypto = await import("@/lib/share/crypto.js");
   const summaryRoute = await import("../../src/app/api/share/[id]/summary/route.js");
   const usageRoute = await import("../../src/app/api/share/[id]/usage/route.js");
   const liveRoute = await import("../../src/app/api/share/[id]/live/route.js");
@@ -82,7 +84,7 @@ async function load() {
   const liveSessions = await import("open-sse/services/liveSessions.js");
   return {
     driver, apiKeysRepo, usersRepo, shareRepo, service, rateLimit, liveSessions,
-    adminRoute, adminIdRoute, summaryRoute, usageRoute, liveRoute, keyRoute, regenRoute,
+    adminRoute, adminIdRoute, adminUrlRoute, shareCrypto, summaryRoute, usageRoute, liveRoute, keyRoute, regenRoute,
   };
 }
 
@@ -312,8 +314,8 @@ describe("public share-link API access", () => {
     expect(JSON.stringify(usageBody)).not.toContain("198.51.100.7");
 
     const todayBody = await (await mod.usageRoute.GET(shareRequest(link.id, "usage?period=today", link.secret), ctx(link.id))).json();
-    expect(todayBody.data.period).toBe("today");
-    expect(todayBody.data.series).toEqual([]);
+    expect(todayBody.data.period).toBe("24h");
+    expect(todayBody.data.series).toHaveLength(24);
     expect(todayBody.data.models.some((row) => row.model === "model-b")).toBe(false);
 
     const liveBody = await (await mod.liveRoute.GET(shareRequest(link.id, "live", link.secret), ctx(link.id))).json();
@@ -530,5 +532,149 @@ describe("rate limits", () => {
 
     const readRes = await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
     expect(readRes.status).toBe(200);
+  });
+});
+
+describe("showing and managing existing links", () => {
+  const readUrl = async (mod, id) => {
+    const res = await mod.adminUrlRoute.GET(jsonRequest(`http://localhost/api/access/share-links/${id}/url`), ctx(id));
+    return { status: res.status, url: (await res.json()).data?.url, cache: res.headers.get("cache-control") };
+  };
+  const patch = (mod, id, body) => mod.adminIdRoute.PATCH(jsonRequest(`http://localhost/api/access/share-links/${id}`, { method: "PATCH", body }), ctx(id));
+  const list = async (mod) => (await mod.adminRoute.GET(new Request("http://localhost/api/access/share-links"))).json();
+
+  it("shows the same url again and stores the secret only encrypted, bound to its link", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+    expect(await readUrl(mod, link.id)).toEqual({ status: 200, url: link.url, cache: "no-store" });
+
+    const { secretEnc } = db.get(`SELECT secretEnc FROM share_links WHERE id = ?`, [link.id]);
+    expect(secretEnc).not.toContain(link.secret);
+    expect(mod.shareCrypto.decryptShareSecret(secretEnc, link.id)).toBe(link.secret);
+    expect(mod.shareCrypto.decryptShareSecret(secretEnc, "other-link")).toBeNull();
+    expect(mod.shareCrypto.decryptShareSecret(`${secretEnc.slice(0, -2)}xx`, link.id)).toBeNull();
+    for (const bad of [null, "", "v1", "v2.a.b.c", "v1.a.b.c"]) expect(mod.shareCrypto.decryptShareSecret(bad, link.id)).toBeNull();
+  });
+
+  it("forgets the secret on revoke, replacement and account deletion", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const stored = (id) => db.get(`SELECT secretEnc, revokedAt FROM share_links WHERE id = ?`, [id]);
+    const user = await mod.usersRepo.createUser({ username: "acct-gone" });
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678", user.id);
+    const first = await createAdminLink(mod, apiKey.id);
+    const second = await createAdminLink(mod, apiKey.id);
+    expect(stored(first.id)).toMatchObject({ secretEnc: null });
+    expect((await readUrl(mod, first.id)).status).toBe(404);
+    await mod.adminIdRoute.DELETE(new Request("http://localhost/x", { method: "DELETE" }), ctx(second.id));
+    expect(stored(second.id).secretEnc).toBeNull();
+    const third = await createAdminLink(mod, apiKey.id);
+    await mod.usersRepo.deleteAccountUser(user.id);
+    expect(stored(third.id).secretEnc).toBeNull();
+    expect(stored(third.id).revokedAt).toBeTruthy();
+    expect((await readUrl(mod, "unknown")).status).toBe(404);
+  });
+
+  it("makes an older link visible only after it was opened with the right secret", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id);
+    db.run(`UPDATE share_links SET secretEnc = NULL WHERE id = ?`, [link.id]);
+    expect((await readUrl(mod, link.id)).status).toBe(409);
+    expect((await list(mod)).data.items[0].canReveal).toBe(false);
+    await mod.summaryRoute.GET(shareRequest(link.id, "summary", "wrong"), ctx(link.id));
+    expect((await readUrl(mod, link.id)).status).toBe(409);
+    await mod.summaryRoute.GET(shareRequest(link.id, "summary", link.secret), ctx(link.id));
+    expect((await readUrl(mod, link.id)).url).toBe(link.url);
+  });
+
+  it("changes the expiry and rejects bad values or dead links", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const link = await createAdminLink(mod, apiKey.id, 7);
+    const longer = await patch(mod, link.id, { expiresInDays: 90 });
+    const body = await longer.json();
+    expect(longer.status).toBe(200);
+    expect(Date.parse(body.data.link.expiresAt)).toBeGreaterThan(Date.now() + 89 * 86400000);
+    expect(JSON.stringify(body)).not.toMatch(/secret/i);
+    expect((await (await patch(mod, link.id, { expiresInDays: null })).json()).data.link.expiresAt).toBeNull();
+    for (const bad of [{ expiresInDays: 0 }, { expiresInDays: 366 }, { expiresInDays: "x" }, { other: 1 }]) {
+      expect((await patch(mod, link.id, bad)).status).toBe(400);
+    }
+    db.run(`UPDATE share_links SET expiresAt = ? WHERE id = ?`, [new Date(Date.now() - 1000).toISOString(), link.id]);
+    expect((await patch(mod, link.id, { expiresInDays: 30 })).status).toBe(404);
+    expect((await readUrl(mod, link.id)).status).toBe(404);
+  });
+
+  it("lists every status, active first, without secrets and with a cap on old links", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const user = await mod.usersRepo.createUser({ username: "acct-list", displayName: "Jane" });
+    const make = async (name, owner = null) => {
+      const key = await mod.apiKeysRepo.createApiKey(name, "machine-12345678", owner);
+      return { key, link: await createAdminLink(mod, key.id) };
+    };
+    const active = await make("active", user.id);
+    const paused = await make("paused");
+    const expired = await make("expired");
+    const revoked = await make("revoked");
+    const deleted = await make("deleted");
+    db.run(`UPDATE apiKeys SET isActive = 0 WHERE id = ?`, [paused.key.id]);
+    db.run(`UPDATE share_links SET expiresAt = '2020-01-01T00:00:00.000Z' WHERE id = ?`, [expired.link.id]);
+    await mod.shareRepo.revokeShareLink(revoked.link.id);
+    db.run(`DELETE FROM apiKeys WHERE id = ?`, [deleted.key.id]);
+    for (let i = 0; i < 55; i += 1) {
+      await mod.shareRepo.insertShareLink({ id: `old-${i}`, apiKeyId: revoked.key.id, secretHash: "h", createdAt: "2021-01-01T00:00:00.000Z", revokedAt: "2021-01-02T00:00:00.000Z" });
+    }
+    const body = await list(mod);
+    const { items } = body.data;
+    expect(Object.fromEntries(items.map((item) => [item.keyName, item.status]).reverse())).toEqual({ active: "active", paused: "paused", expired: "expired", revoked: "revoked" });
+    expect(items.slice(0, 2).map((item) => item.keyName).sort()).toEqual(["active", "paused"]);
+    expect(items).toHaveLength(52);
+    expect(items.find((item) => item.keyName === "active")).toMatchObject({ ownerName: "Jane", apiKeyId: active.key.id, canReveal: true });
+    const text = JSON.stringify(body);
+    expect(text).not.toMatch(/secret/i);
+    for (const entry of [active, paused, expired]) expect(text).not.toContain(entry.link.secret);
+  });
+});
+
+describe("usage series", () => {
+  it("adds up to the totals in every period and folds the fifth model into other", async () => {
+    const mod = await load();
+    const db = await mod.driver.getAdapter();
+    const now = new Date("2026-12-10T14:35:00.000Z");
+    const apiKey = await mod.apiKeysRepo.createApiKey("Laptop", "machine-12345678");
+    const other = await mod.apiKeysRepo.createApiKey("Other", "machine-12345678");
+    const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3600000).toISOString();
+    ["m1", "m2", "m3", "m4", "m5"].forEach((model, i) => {
+      for (const hours of [0, 5, 23, 24, 100, 500]) insertUsage(db, { apiKey: apiKey.key, model, provider: i % 2 ? "openai" : "anthropic", cost: 5 - i, input: 100, output: 10, timestamp: at(hours) });
+    });
+    insertUsage(db, { apiKey: apiKey.key, model: "m1", provider: "openai", cost: 1, input: 7, output: 3, timestamp: at(1) });
+    insertUsage(db, { apiKey: other.key, model: "m9", cost: 99, timestamp: at(1) });
+
+    for (const [period, points, requests, first, bucket] of [
+      ["24h", 24, 16, "2026-12-09T15:00:00.000Z", "hour"], ["7d", 7, 26, "2026-12-04T00:00:00.000Z", "day"], ["30d", 30, 31, "2026-11-11T00:00:00.000Z", "day"],
+    ]) {
+      const usage = await mod.service.getShareUsage(apiKey, period, { now });
+      expect(usage).toMatchObject({ period, bucket, seriesModels: ["m1", "m2", "m3", "m4"] });
+      expect(usage.series).toHaveLength(points);
+      expect(usage.series[0].t).toBe(first);
+      expect(usage.totals.requests).toBe(requests);
+      expect(usage.totals.tokens).toBe(usage.totals.inputTokens + usage.totals.outputTokens);
+      for (const field of ["requests", "tokens", "cost"]) {
+        const sum = usage.series.reduce((acc, point) => acc + point[field], 0);
+        const parts = usage.series.reduce((acc, point) => acc + point.other[field] + Object.values(point.models).reduce((a, m) => a + m[field], 0), 0);
+        expect(sum).toBeCloseTo(usage.totals[field], 5);
+        expect(parts).toBeCloseTo(usage.totals[field], 5);
+      }
+      expect(usage.series.some((point) => point.other.requests > 0)).toBe(true);
+      expect(usage.models.filter((row) => row.model === "m1")).toHaveLength(2);
+      expect(JSON.stringify(usage)).not.toContain("m9");
+    }
+    expect((await mod.service.getShareUsage(apiKey, "constructor", { now })).period).toBe("24h");
   });
 });
