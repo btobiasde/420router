@@ -198,6 +198,7 @@ export default function AccountPage() {
 
   const user = me?.user;
   const isUser = user?.role === "user";
+  const roleLabel = user?.role === "operator" ? "Operator" : "Admin";
   const rules = isUser ? (me?.rules || []) : [];
   const spend = me?.spend || { today: 0, week: 0, month: 0 };
   const limits = me?.limits || { rules: [], blocked: { providers: [], models: [] }, allowOnly: { providers: [], models: [] } };
@@ -268,7 +269,7 @@ export default function AccountPage() {
             </Badge>
           </>
         ) : (
-          <Badge variant="primary" size="sm" dot>Admin</Badge>
+          <Badge variant="primary" size="sm" dot>{roleLabel}</Badge>
         )}
       </div>
 
@@ -437,14 +438,14 @@ export default function AccountPage() {
           <ConnectGuide keys={keys} revealed={revealed} />
         </>
       ) : (
-        <Card title="Profile" subtitle="Admin account" icon="person" className="min-w-0">
+        <Card title="Profile" subtitle={`${roleLabel} account`} icon="person" className="min-w-0">
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px] max-w-md">
             <dt className="text-muted">Username</dt>
             <dd className="font-mono text-foreground">{user?.username || "-"}</dd>
             <dt className="text-muted">Role</dt>
-            <dd className="text-foreground">Admin</dd>
+            <dd className="text-foreground">{roleLabel}</dd>
           </dl>
-          <p className="mt-3 text-[12px] text-muted">Client accounts and spend limits are on Access.</p>
+          <p className="mt-3 text-[12px] text-muted">{user?.role === "operator" ? "You can view usage and combos and add providers." : "Client accounts and spend limits are on Access."}</p>
         </Card>
       )}
 

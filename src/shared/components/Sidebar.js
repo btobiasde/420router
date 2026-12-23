@@ -66,7 +66,7 @@ export default function Sidebar({ onClose }) {
     fetchJson("/api/auth/status")
       .then((data) => {
         if (cancelled || !data) return;
-        setRole(data.role === "admin" ? "admin" : "user");
+        setRole(data.role === "admin" || data.role === "operator" ? data.role : "user");
         setDisplayName(data?.displayName || data?.samlName || data?.samlEmail || data?.oidcName || data?.oidcEmail || "");
       })
       .catch(() => {});
@@ -83,7 +83,7 @@ export default function Sidebar({ onClose }) {
   const isActive = (item) => isNavActive(pathname, item);
   const features = { translator: enableTranslator };
   const visibleGroups = NAV_GROUPS
-    .filter((group) => !group.adminOnly || role === "admin")
+    .filter((group) => !group.adminOnly || role === "admin" || role === "operator")
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => isNavItemVisible(item, role, features)),
@@ -159,7 +159,7 @@ export default function Sidebar({ onClose }) {
     <aside className="relative flex h-full w-[232px] min-h-0 flex-col border-r border-w-10 bg-ground">
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-w-10 px-4">
         <Link
-          href={role === "user" ? ACCOUNT_HREF : "/dashboard"}
+          href={role === "operator" ? "/dashboard/usage" : role === "user" ? ACCOUNT_HREF : "/dashboard"}
           className="flex min-w-0 items-center gap-2.5"
           onClick={onClose}
         >

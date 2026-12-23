@@ -6,8 +6,11 @@ import { randomPassword, usernameError } from "./format.js";
 
 const ROLE_OPTIONS = [
   { value: "user", label: "User" },
+  { value: "operator", label: "Operator" },
   { value: "admin", label: "Admin" },
 ];
+const ROLE_LABELS = { admin: "Admin", operator: "Operator", user: "User" };
+const OPERATOR_HINT = "Can view usage and combos and add providers. Cannot delete providers, change settings or create API keys.";
 
 export default function NewUserModal({ isOpen, onClose, templates, onCreated }) {
   const [username, setUsername] = useState("");
@@ -46,7 +49,7 @@ export default function NewUserModal({ isOpen, onClose, templates, onCreated }) 
   const trimmedUsername = String(username || "").trim().toLowerCase();
   const usernameErr = usernameError(trimmedUsername);
   const displayNameErr = displayName.trim().length > 64 ? "Display name must be at most 64 characters" : "";
-  const passwordRequired = role === "admin";
+  const passwordRequired = role !== "user";
   const passwordErr = (passwordRequired && !password) || (password && (password.length < 8 || password.length > 200))
     ? "Password must be at least 8 characters"
     : "";
@@ -113,7 +116,7 @@ export default function NewUserModal({ isOpen, onClose, templates, onCreated }) 
               <dt className="text-muted">Username</dt>
               <dd className="font-mono text-foreground break-all">{result.user?.username}</dd>
               <dt className="text-muted">Role</dt>
-              <dd className="text-foreground">{result.user?.role === "admin" ? "Admin" : "User"}</dd>
+              <dd className="text-foreground">{ROLE_LABELS[result.user?.role] || "User"}</dd>
             </dl>
           </div>
           {result.password ? (
@@ -181,7 +184,7 @@ export default function NewUserModal({ isOpen, onClose, templates, onCreated }) 
                 disabled={!!saving || !templateOptions.length}
               />
             ) : (
-              <p className="text-[12px] text-muted self-end pb-2">Admins have no spend limits.</p>
+              <p className="text-[12px] text-muted self-end pb-2">{role === "operator" ? OPERATOR_HINT : "Admins have no spend limits."}</p>
             )}
           </div>
           <div className="flex flex-col gap-2 border-t border-w-10 pt-3">
@@ -194,8 +197,8 @@ export default function NewUserModal({ isOpen, onClose, templates, onCreated }) 
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 error={password || passwordRequired ? passwordErr : ""}
-                hint={role === "admin"
-                  ? "Required for admins. At least 8 characters."
+                hint={passwordRequired
+                  ? "Required for this role. At least 8 characters."
                   : "Optional. A password enables dashboard login. At least 8 characters."}
                 className="flex-1"
               />

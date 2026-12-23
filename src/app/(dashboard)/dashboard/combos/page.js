@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Card, Button, Input, ConfirmModal, Select, Pagination, EmptyState, PageHeader, Skeleton, Toggle, Badge } from "@/shared/components/ui";
+import { Card, Button, Input, ConfirmModal, Select, Pagination, EmptyState, PageHeader, CardSkeleton, Skeleton, Toggle, Badge } from "@/shared/components/ui";
 import CapacityBadges from "@/shared/components/CapacityBadges";
 import ComboFormModal from "@/shared/components/ComboFormModal";
 import { useNotificationStore } from "@/store/notificationStore";
@@ -11,6 +11,8 @@ import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import dynamic from "next/dynamic";
 import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
 import lazyDialog from "@/shared/components/lazyDialog";
+import OperatorCombos from "./OperatorCombos";
+import useDashboardRole from "@/shared/hooks/useDashboardRole";
 import ComboRow, { STRATEGY_OPTIONS } from "./components/ComboRow";
 
 const ModelSelectModal = lazyDialog(() => import("@/shared/components/ModelSelectModal"));
@@ -50,7 +52,7 @@ function normalizeCapEntry(entry) {
 
 const isLlmCombo = (combo) => !combo.kind || combo.kind === "llm";
 
-export default function CombosPage() {
+function AdminCombos() {
   const [cachedCombos] = useState(() => peekJson("/api/combos")?.combos);
   const [combos, setCombos] = useState(() => (cachedCombos || []).filter(isLlmCombo));
   const [loading, setLoading] = useState(!cachedCombos);
@@ -809,4 +811,10 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
       )}
     </Card>
   );
+}
+
+export default function CombosPage() {
+  const role = useDashboardRole();
+  if (!role) return <CardSkeleton />;
+  return role === "admin" ? <AdminCombos /> : <OperatorCombos />;
 }

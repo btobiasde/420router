@@ -41,6 +41,7 @@ function entryScore(entry, tokens) {
 
 async function loadResults(role) {
   const admin = role === "admin";
+  const canBrowse = admin || role === "operator";
   const features = {};
   if (admin) {
     try {
@@ -61,7 +62,7 @@ async function loadResults(role) {
     run: { type: "href", href: item.href },
   }));
 
-  if (admin) {
+  if (canBrowse) {
     const [providersRes, combosRes, nodesRes] = await Promise.all([
       fetchJson("/api/providers"),
       fetchJson("/api/combos"),
@@ -479,7 +480,7 @@ export default function CommandPalette({ role = "user", open: controlledOpen, on
 }
 
 CommandPalette.propTypes = {
-  role: PropTypes.oneOf(["admin", "user"]),
+  role: PropTypes.oneOf(["admin", "operator", "user"]),
   open: PropTypes.bool,
   onOpenChange: PropTypes.func,
 };

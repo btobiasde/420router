@@ -85,8 +85,11 @@ export const NAV_PAGES = [
   { prefix: "/dashboard/pxpipe", title: "PXPIPE", icon: "image", description: "Prompt compression pipeline stats and logs" },
 ];
 
+const OPERATOR_HREFS = ["/dashboard/usage", "/dashboard/combos", "/dashboard/providers", ACCOUNT_HREF];
+
 export function isNavItemVisible(item, role, features = {}) {
   if (!item) return false;
+  if (role === "operator") return OPERATOR_HREFS.includes(item.href);
   if (item.adminOnly && role !== "admin") return false;
   if (item.feature && !features[item.feature]) return false;
   return true;
@@ -94,9 +97,10 @@ export function isNavItemVisible(item, role, features = {}) {
 
 export function getNavItems(role, features = {}) {
   const admin = role === "admin";
+  const operator = role === "operator";
   const out = [];
   for (const group of NAV_GROUPS) {
-    if (group.adminOnly && !admin) continue;
+    if (group.adminOnly && !admin && !operator) continue;
     for (const item of group.items) {
       if (!isNavItemVisible(item, role, features)) continue;
       out.push({ ...item, group: group.id, groupLabel: group.label });

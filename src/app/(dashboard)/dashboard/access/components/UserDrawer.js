@@ -14,8 +14,11 @@ import {
 
 const ROLE_OPTIONS = [
   { value: "user", label: "User" },
+  { value: "operator", label: "Operator" },
   { value: "admin", label: "Admin" },
 ];
+const ROLE_LABELS = { admin: "Admin", operator: "Operator", user: "User" };
+const OPERATOR_HINT = "Can view usage and combos and add providers. Cannot delete providers, change settings or create API keys.";
 const DISCORD_ID_RE = /^\d{15,21}$/;
 
 async function requestJson(url, options) {
@@ -83,6 +86,7 @@ export default function UserDrawer({
   if (!isOpen || !user) return null;
 
   const isAdmin = role === "admin";
+  const isPlainUser = role === "user";
   const limitsValidation = validateDraft(limitsDraft);
   const usernameErr = usernameError(username);
   const displayNameErr = displayName.trim().length > 64 ? "Display name must be at most 64 characters" : "";
@@ -236,7 +240,7 @@ export default function UserDrawer({
               <span className="text-[13px] font-medium text-foreground">{user.displayName || user.username}</span>
               <span className="text-[12px] font-mono text-muted">@{user.username}</span>
               <Badge variant={user.role === "admin" ? "primary" : "default"} size="sm">
-                {user.role === "admin" ? "Admin" : "User"}
+                {ROLE_LABELS[user.role] || "User"}
               </Badge>
               <Badge variant={user.isActive ? "success" : "default"} size="sm">
                 {user.isActive ? "Active" : "Locked"}
@@ -268,7 +272,7 @@ export default function UserDrawer({
                 onChange={(event) => setRole(event.target.value)}
                 placeholder="Select a role"
               />
-              {!isAdmin ? (
+              {isPlainUser ? (
                 <Select
                   id="users-drawer-template"
                   label="Template"
@@ -280,6 +284,7 @@ export default function UserDrawer({
                 />
               ) : null}
             </div>
+            {role === "operator" ? <p className="text-[11px] text-muted">{OPERATOR_HINT}</p> : null}
             {isAdmin ? <p className="text-[11px] text-muted">Admins have no spend limits and can always sign in.</p> : null}
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -290,7 +295,7 @@ export default function UserDrawer({
               >
                 Save profile
               </Button>
-              {!isAdmin ? (
+              {isPlainUser ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -305,7 +310,7 @@ export default function UserDrawer({
             </div>
           </Section>
 
-          {!isAdmin ? (
+          {isPlainUser ? (
             <Section title="Limits" subtitle="Spend is measured in USD list-price cost across all keys of this user.">
               <LimitEditor
                 draft={limitsDraft}

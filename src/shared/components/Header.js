@@ -38,7 +38,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
   const [role, setRole] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
 
-  const providerName = useProviderName(role === "admin");
+  const providerName = useProviderName(role === "admin" || role === "operator");
   const pageInfo = useMemo(() => {
     const features = {};
     if (pathname === "/dashboard/translator") features.translator = true;
@@ -56,7 +56,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
         if (!cancelled) {
           setDisplayName(data?.displayName || data?.samlName || data?.samlEmail || data?.oidcName || data?.oidcEmail || "");
           setLoginMethod(data?.loginMethod || "");
-          setRole(data?.role === "admin" ? "admin" : "user");
+          setRole(data?.role === "admin" || data?.role === "operator" ? data.role : "user");
         }
       } catch {
         if (!cancelled) {

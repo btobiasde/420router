@@ -13,8 +13,10 @@ const PAGE_SIZE = 20;
 const ROLE_FILTERS = [
   { value: "all", label: "All" },
   { value: "admin", label: "Admin" },
+  { value: "operator", label: "Operator" },
   { value: "user", label: "User" },
 ];
+const ROLE_LABELS = { admin: "Admin", operator: "Operator", user: "User" };
 
 const STATUS_FILTERS = [
   { value: "all", label: "All" },
@@ -369,7 +371,7 @@ export default function UsersTab({ createSignal = 0 }) {
                           </td>
                           <td>
                             <Badge variant={user.role === "admin" ? "primary" : "default"} size="sm">
-                              {user.role === "admin" ? "Admin" : "User"}
+                              {ROLE_LABELS[user.role] || "User"}
                             </Badge>
                           </td>
                           <td>
@@ -429,7 +431,7 @@ export default function UsersTab({ createSignal = 0 }) {
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <Badge variant={user.role === "admin" ? "primary" : "default"} size="sm">
-                            {user.role === "admin" ? "Admin" : "User"}
+                            {ROLE_LABELS[user.role] || "User"}
                           </Badge>
                           <Badge variant={user.isActive ? "success" : "default"} size="sm">
                             {user.isActive ? "Active" : "Locked"}

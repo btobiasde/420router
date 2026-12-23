@@ -8,6 +8,7 @@ import { OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/config";
 import { AI_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS } from "@/shared/constants/providers";
 import { useNotificationStore } from "@/store/notificationStore";
 import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import useDashboardRole from "@/shared/hooks/useDashboardRole";
 import AddCompatibleModal from "./components/AddCompatibleModal";
 import ConnectedProviders from "./components/list/ConnectedProviders";
 import ProviderCatalog from "./components/list/ProviderCatalog";
@@ -83,6 +84,8 @@ export default function ProvidersPage() {
   const [testing, setTesting] = useState(false);
   const [testResults, setTestResults] = useState(null);
   const notify = useNotificationStore();
+  const role = useDashboardRole();
+  const isAdmin = role === "admin";
 
   const load = useCallback(async () => {
     const [providers, providerNodes] = await Promise.allSettled([fetchList("/api/providers"), fetchList("/api/provider-nodes")]);
@@ -169,9 +172,11 @@ export default function ProvidersPage() {
       description="Upstream accounts and API keys the router can route to."
       actions={(
         <>
-          <Button size="sm" variant="secondary" icon="play_arrow" loading={testing} disabled={testing || !connections?.length} onClick={handleTestAll}>
-            {testing ? "Testing" : "Test all"}
-          </Button>
+          {isAdmin ? (
+            <Button size="sm" variant="secondary" icon="play_arrow" loading={testing} disabled={testing || !connections?.length} onClick={handleTestAll}>
+              {testing ? "Testing" : "Test all"}
+            </Button>
+          ) : null}
           <Button size="sm" icon="add" onClick={() => setAddVariant("openai")}>Add custom</Button>
           <RowMenu
             label="More ways to add a provider"
@@ -202,7 +207,7 @@ export default function ProvidersPage() {
               ))}
             </div>
           ) : shown.length > 0 ? (
-            <ConnectedProviders providers={shown} onToggle={handleToggle} />
+            <ConnectedProviders providers={shown} onToggle={isAdmin ? handleToggle : undefined} />
           ) : (
             <EmptyState
               icon="dns"

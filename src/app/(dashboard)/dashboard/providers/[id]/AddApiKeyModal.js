@@ -8,7 +8,7 @@ import { planBulkAdd } from "@/shared/utils/bulkAdd";
 
 const BULK_PLACEHOLDER = `name1|sk-key1\nname2|sk-key2\nsk-key-only-auto-named`;
 
-export default function AddApiKeyModal({ isOpen, provider, providerName, isCompatible, isAnthropic, authType, authHint, website, proxyPools, error, existingNames, onSave, onBulkDone, onClose }) {
+export default function AddApiKeyModal({ isOpen, provider, providerName, isCompatible, isAnthropic, authType, authHint, website, proxyPools, error, existingNames, onSave, onBulkDone, onClose, restricted = false }) {
   const NONE_PROXY_POOL_VALUE = "__none__";
   const isOllamaLocal = provider === "ollama-local";
   const isCookie = authType === "cookie";
@@ -319,7 +319,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             </div>
           </div>
         )}
-        {provider === "commandcode" && (
+        {provider === "commandcode" && !restricted && (
           <div className="flex items-center justify-between gap-3 border border-w-10 bg-well p-3">
             <div>
               <div className="text-[12px] font-medium text-foreground">Command Code CLI detected?</div>
@@ -426,12 +426,14 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           <div className="border border-w-10 bg-well p-3">
             <h3 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">AWS Bedrock Credentials</h3>
             <div className="flex flex-col gap-3">
-              <Input
-                label="AWS Profile (SSO - recommended)"
-                value={bedrockData.profile}
-                onChange={(e) => setBedrockData({ ...bedrockData, profile: e.target.value })}
-                placeholder="my-sso-profile"
-              />
+              {!restricted && (
+                <Input
+                  label="AWS Profile (SSO - recommended)"
+                  value={bedrockData.profile}
+                  onChange={(e) => setBedrockData({ ...bedrockData, profile: e.target.value })}
+                  placeholder="my-sso-profile"
+                />
+              )}
               <Input
                 label="Region"
                 value={bedrockData.region}
@@ -439,11 +441,11 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
                 placeholder="us-east-1"
               />
             </div>
-            <p className="mt-2 text-[12px] text-muted">
+            {!restricted && <p className="mt-2 text-[12px] text-muted">
               Set a profile from <code className="font-mono text-w-70">~/.aws/config</code> and leave the API key empty, then run
               {" "}<code className="font-mono text-w-70">aws sso login --profile {bedrockData.profile || "my-sso-profile"}</code>.
               Credentials refresh automatically.
-            </p>
+            </p>}
             <div className="mt-4 flex flex-col gap-3">
               <Input
                 label="Access Key ID (only for static keys)"
@@ -497,6 +499,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           </div>
         )}
 
+        {!restricted && <>
         <Input
           label="Priority"
           type="number"
@@ -515,6 +518,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           placeholder="None (direct)"
           hint="Optional. Leave this on None and save the key. A proxy pool is not required."
         />
+        </>}
 
         <div className="flex gap-2">
           <Button onClick={handleSubmit} fullWidth disabled={saving || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) || (isCloudflareAi && !cloudflareData.accountId)}>
@@ -548,4 +552,5 @@ AddApiKeyModal.propTypes = {
   onSave: PropTypes.func.isRequired,
   onBulkDone: PropTypes.func,
   onClose: PropTypes.func.isRequired,
+  restricted: PropTypes.bool,
 };

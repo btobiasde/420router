@@ -13,6 +13,8 @@ import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
+import OperatorProvider from "./OperatorProvider";
+import useDashboardRole from "@/shared/hooks/useDashboardRole";
 import ModelRow from "./ModelRow";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -60,7 +62,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export default function ProviderDetailPage() {
+function AdminProviderDetail() {
   const params = useParams();
   const router = useRouter();
   const providerId = params.id;
@@ -2145,4 +2147,10 @@ export default function ProviderDetailPage() {
       />
     </div>
   );
+}
+
+export default function ProviderDetailPage() {
+  const role = useDashboardRole();
+  if (!role) return <CardSkeleton />;
+  return role === "admin" ? <AdminProviderDetail /> : <OperatorProvider />;
 }

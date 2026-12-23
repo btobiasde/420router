@@ -46,7 +46,9 @@ export default function ConnectedProviders({ providers, onToggle }) {
               </span>
               <span className="col-start-3 row-start-1 justify-self-end md:col-start-5 md:justify-self-start"><StateBadge stats={stats} /></span>
             </Link>
-            <Toggle size="sm" aria-label={`Use ${provider.name}`} checked={!stats.allDisabled} onChange={(active) => onToggle(provider.id, active)} />
+            {onToggle ? (
+              <Toggle size="sm" aria-label={`Use ${provider.name}`} checked={!stats.allDisabled} onChange={(active) => onToggle(provider.id, active)} />
+            ) : null}
           </li>
         );
       })}
@@ -56,5 +58,5 @@ export default function ConnectedProviders({ providers, onToggle }) {
 
 ConnectedProviders.propTypes = {
   providers: PropTypes.array.isRequired,
-  onToggle: PropTypes.func.isRequired,
+  onToggle: PropTypes.func,
 };
