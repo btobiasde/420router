@@ -1,5 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/auth/currentUser", () => ({ readSession: async () => ({ role: "admin" }) }));
+
 import {
   NOUS_CHAT_COMPLETIONS_URL,
   NOUS_VALIDATION_MODEL,

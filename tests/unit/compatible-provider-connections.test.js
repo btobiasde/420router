@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
+vi.mock("@/lib/auth/currentUser", () => ({ readSession: async () => ({ role: "admin" }) }));
+
 const originalDataDir = process.env.DATA_DIR;
 
 async function setupTestContext(nodeData) {

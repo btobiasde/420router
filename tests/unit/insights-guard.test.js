@@ -71,7 +71,7 @@ describe("insights API access", () => {
     it(`${path}: lets an admin session through`, async () => {
       mocks.verifyDashboardAuthToken.mockResolvedValue(true);
       mocks.getDashboardAuthSession.mockResolvedValue({ role: "admin", userId: "a1" });
-      mocks.getUserById.mockResolvedValue({ id: "a1", isActive: true });
+      mocks.getUserById.mockResolvedValue({ id: "a1", isActive: true, role: "admin" });
       const res = await proxy(request(path, { cookie: "jwt" }));
       expect(res).toBe(mocks.nextResponse);
     });
