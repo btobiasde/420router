@@ -15,6 +15,8 @@ const HEARTBEAT_INTERVAL_MS = 30000; // 30 seconds (matches CodeBuddy CLI)
 const CODEBUDDY_STALL_TIMEOUT_MS = 1200000; // 20 minutes (matches CodeBuddy CLI)
 const HEARTBEAT_PAYLOAD = ": heartbeat\n\n"; // SSE comment format
 const CLAUDE_PING_PAYLOAD = "event: ping\ndata: {\"type\":\"ping\"}\n\n";
+const LF = 10;
+const CR = 13;
 
 /**
  * Check if provider needs heartbeat mechanism
@@ -54,6 +56,11 @@ export function getCodeBuddySSEHeaders() {
  *
  * SSE comments (lines starting with ":") are ignored by SSE parsers but keep
  * the TCP connection alive through proxies and load balancers.
+ *
+ * The passthrough stream forwards events line by line, so a tick can fall between
+ * `event:` and `data:`. A heartbeat there ends the open event early and the client
+ * loses it (Claude Code: "The response stream was malformed"). Such a tick waits
+ * for the blank line that closes the event.
  */
 export function createHeartbeatInjector(intervalMs = HEARTBEAT_INTERVAL_MS, payload = HEARTBEAT_PAYLOAD) {
   const interval = intervalMs || HEARTBEAT_INTERVAL_MS;
@@ -63,6 +70,19 @@ export function createHeartbeatInjector(intervalMs = HEARTBEAT_INTERVAL_MS, payl
   let heartbeatCount = 0;
   let blockedTicks = 0;
   let stopped = false;
+  let trailingNewlines = 2; // nothing sent yet counts as "between two events"
+  let heartbeatDue = false;
+
+  const trackEventEnd = (chunk) => {
+    let newlines = 0;
+    for (let i = chunk.length - 1; i >= 0; i--) {
+      if (chunk[i] === CR) continue;
+      if (chunk[i] !== LF) { trailingNewlines = newlines; return; }
+      newlines += 1;
+      if (newlines === 2) { trailingNewlines = 2; return; }
+    }
+    trailingNewlines = Math.min(2, trailingNewlines + newlines);
+  };
 
   const stop = () => {
     stopped = true;
@@ -85,6 +105,11 @@ export function createHeartbeatInjector(intervalMs = HEARTBEAT_INTERVAL_MS, payl
       return;
     }
     blockedTicks = 0;
+    if (trailingNewlines < 2) {
+      heartbeatDue = true;
+      return;
+    }
+    heartbeatDue = false;
     try {
       controller.enqueue(new TextEncoder().encode(heartbeatPayload));
       heartbeatCount += 1;
@@ -109,6 +134,8 @@ export function createHeartbeatInjector(intervalMs = HEARTBEAT_INTERVAL_MS, payl
 
     transform(chunk, controller) {
       controller.enqueue(chunk);
+      trackEventEnd(chunk);
+      if (heartbeatDue && trailingNewlines === 2) inject(controller);
     },
 
     flush() {
