@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- One-hour cache writes of Claude are billed at their real price, twice the input price
 - Claude clients see real token counts on OpenAI-compatible providers, so automatic compaction starts at the right time
 - Claude Code requests to other Claude-format providers keep a stable prompt prefix
 - The last use of a model or key shows the exact time right after midnight
