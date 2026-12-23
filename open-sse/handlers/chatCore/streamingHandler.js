@@ -59,7 +59,7 @@ function buildTransformStream({ provider, sourceFormat, targetFormat, userAgent,
 /**
  * Handle streaming response — pipe provider SSE through transform stream to client.
  */
-export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, requestedModel, clientTool, pxpipe, reqTag, log, credentials }) {
+export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, requestedModel, clientTool, pxpipe, reqTag, log, credentials, onStreamReady }) {
   if (onRequestSuccess) {
     Promise.resolve()
       .then(onRequestSuccess)
@@ -102,6 +102,8 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   }
 
   const transformStream = buildTransformStream({ provider, sourceFormat, targetFormat, userAgent, reqLogger, toolNameMap, customToolNames, model, connectionId, body, onStreamComplete, apiKey, credentials });
+
+  onStreamReady?.(transformStream.finalizeInterrupted);
 
   // Terminal bytes when the stream aborts after HTTP 200 was already sent, so the
   // client sees a real error instead of a silently truncated stream.
@@ -152,7 +154,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 export function buildOnStreamComplete({ provider, model, connectionId, apiKey, clientIp, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, requestedModel, clientTool, pxpipe, savings, reqTag, log, sessionHandle = null }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-  const onStreamComplete = (contentObj, usage, ttftAt) => {
+  const onStreamComplete = (contentObj, usage, ttftAt, { interrupted = false } = {}) => {
     const latency = {
       ttft: ttftAt ? ttftAt - requestStartTime : Date.now() - requestStartTime,
       total: Date.now() - requestStartTime
@@ -169,7 +171,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, c
       providerResponse: safeContent,
       response: { content: safeContent, thinking: safeThinking, type: "streaming" },
       pxpipe,
-      status: "success"
+      status: interrupted ? "error" : "success"
     }, { id: streamDetailId })).catch(err => {
       console.error("[RequestDetail] Failed to update streaming content:", err.message);
     });
@@ -177,8 +179,8 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, c
     // Persist stream usage to DB (no console line; the "📊 done" line below is authoritative)
     saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, clientIp, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, label: "STREAM USAGE", silent: true });
     sessionHandle?.usage(usage, { ttftAt });
-    sessionHandle?.end({ ok: true });
-    if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency }));
+    sessionHandle?.end({ ok: !interrupted });
+    if (log?.line) log.line(reqTag, "📊", `${interrupted ? "INTERRUPTED · " : ""}${formatDoneLine({ usage, latency })}`);
   };
 
   return { onStreamComplete, streamDetailId };

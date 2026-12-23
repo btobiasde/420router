@@ -464,15 +464,20 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     recordRequestError({ provider, model, requestedModel: originalModel, connectionId, apiKey, clientTool, status, message, durationMs: Date.now() - requestStartTime });
   };
 
+  // Set once a response stream runs: books what an interrupted request has used.
+  let finalizeInterrupted = null;
+
   const streamController = createStreamController({
     onDisconnect: (reason) => {
       releaseSlot();
-      sessionHandle.end({ ok: false });
+      sessionHandle.end({ ok: false, aborted: true });
+      finalizeInterrupted?.();
       if (onDisconnect) onDisconnect(reason);
     },
     onError: (error) => {
       releaseSlot(true);
       sessionHandle.end({ ok: false });
+      finalizeInterrupted?.();
       recordFailure(HTTP_STATUS.BAD_GATEWAY, `Stream interrupted: ${error?.message || "unknown error"}`);
     },
     onSettled: () => releaseSlot(),
@@ -760,7 +765,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Streaming response: the session ends when the stream reports its usage
   // (onStreamComplete), or via the stream controller on error or disconnect.
   const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
-  return handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials });
+  return handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials, onStreamReady: (finalize) => { finalizeInterrupted = finalize; } });
 }
 
 export function isTokenExpiringSoon(expiresAt, bufferMs = 5 * 60 * 1000) {
