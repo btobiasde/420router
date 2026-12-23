@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ aliases: {}, throwOnAliases: false }));
+const state = vi.hoisted(() => ({ aliases: {}, throwOnAliases: false, nodes: [] }));
 
 vi.mock("@/lib/localDb", () => ({
   getModelAliases: async () => {
@@ -8,7 +8,7 @@ vi.mock("@/lib/localDb", () => ({
     return state.aliases;
   },
   getComboByName: async () => null,
-  getProviderNodes: async () => [],
+  getProviderNodes: async ({ type }) => state.nodes.filter((node) => node.type === type),
   getProviderConnections: async () => [],
 }));
 
@@ -20,6 +20,7 @@ describe("model rewrite rules", () => {
   beforeEach(() => {
     state.aliases = {};
     state.throwOnAliases = false;
+    state.nodes = [];
   });
 
   it("lifts a bare old point release onto the rule target", async () => {
@@ -60,6 +61,22 @@ describe("model rewrite rules", () => {
   it("fails open when the alias store throws", async () => {
     state.throwOnAliases = true;
     expect(await resolveUserRule("claude-opus-5")).toBeNull();
+  });
+
+  it("resolves the prefix of a custom provider in the target", async () => {
+    state.nodes = [
+      { id: "openai-compatible-chat-1", type: "openai-compatible", prefix: "os" },
+      { id: "anthropic-compatible-2", type: "anthropic-compatible", prefix: "an" },
+      { id: "openai-compatible-chat-3", type: "openai-compatible", prefix: "cc" },
+    ];
+    state.aliases = { "ocg/deepseek-v4.1-flash": "os/deepseek/deepseek-v4.1-flash", a: "an/m", b: "cc/claude-opus-5-5", c: "openai-compatible-chat-1/m" };
+    expect(await getModelInfo("ocg/deepseek-v4.1-flash")).toEqual({
+      provider: "openai-compatible-chat-1", model: "deepseek/deepseek-v4.1-flash", rule: "ocg/deepseek-v4.1-flash",
+    });
+    expect((await getModelInfo("a")).provider).toBe("anthropic-compatible-2");
+    expect((await getModelInfo("b")).provider).toBe("claude");
+    expect((await getModelInfo("c")).provider).toBe("openai-compatible-chat-1");
+    expect(await getModelInfo("os/x")).toEqual({ provider: "openai-compatible-chat-1", model: "x" });
   });
 
   it("ignores inherited object keys", async () => {
