@@ -9,6 +9,8 @@ export function toOpenAIFinish(reason, format) {
       switch (reason) {
         case CLAUDE_STOP.END_TURN: return OPENAI_FINISH.STOP;
         case CLAUDE_STOP.MAX_TOKENS: return OPENAI_FINISH.LENGTH;
+        // The answer was cut because the context window is full.
+        case "model_context_window_exceeded": return OPENAI_FINISH.LENGTH;
         case CLAUDE_STOP.TOOL_USE: return OPENAI_FINISH.TOOL_CALLS;
         case CLAUDE_STOP.STOP_SEQUENCE: return OPENAI_FINISH.STOP;
         // A refusal is a blocked turn, not a clean stop: with the default mapping an
