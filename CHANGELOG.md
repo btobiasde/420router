@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- Requests that are cancelled or break off mid-stream now appear in usage, costs and limits
+- Requests cancelled by the client no longer count as failed in the session list
 - One-hour cache writes of Claude are billed at their real price, twice the input price
 - Claude clients see real token counts on OpenAI-compatible providers, so automatic compaction starts at the right time
 - Claude Code requests to other Claude-format providers keep a stable prompt prefix
