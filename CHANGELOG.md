@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- Claude clients see real token counts on OpenAI-compatible providers, so automatic compaction starts at the right time
 - Claude Code requests to other Claude-format providers keep a stable prompt prefix
 - The last use of a model or key shows the exact time right after midnight
 - Compact requests keep the prompt cache: injected prompts and effort no longer change the cached prefix
