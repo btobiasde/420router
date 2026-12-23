@@ -8,7 +8,7 @@ import { usageSource } from "@/lib/db/repos/usageRollup.js";
 import { getUserPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getProviderConnections } from "@/lib/db/repos/connectionsRepo.js";
 import { getModelAliases } from "@/lib/db/repos/aliasRepo.js";
-import { PROVIDER_PRICING, getPricingForModel as builtinPricing } from "open-sse/providers/pricing.js";
+import { PROVIDER_PRICING, getPricingForModel as builtinPricing, assumedOneHourWrites } from "open-sse/providers/pricing.js";
 import { aggregateInsights } from "./compute.js";
 
 export const INSIGHT_PERIODS = {
@@ -28,7 +28,11 @@ function priceResolver(userPricing) {
   return (provider, model) => {
     const override = provider ? userPricing?.[provider]?.[model] : null;
     if (override && typeof override === "object") return override;
-    return builtinPricing(provider, model);
+    const pricing = builtinPricing(provider, model);
+    // The rollup has no 5m/1h split of cache writes. The router writes 1h entries on
+    // Anthropic, which cost twice the input price.
+    if (!pricing || !assumedOneHourWrites(provider, 1)) return pricing;
+    return { ...pricing, cache_creation: pricing.cache_creation_1h || pricing.input * 2 };
   };
 }
 
