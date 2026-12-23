@@ -2,7 +2,7 @@
 import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "../../config/defaultThinkingSignature.js";
 import { ROLE, CLAUDE_BLOCK } from "../schema/index.js";
 import { adjustMaxTokens } from "./maxTokens.js";
-import { applyCloaking } from "../../utils/claudeCloaking.js";
+import { applyCloaking, stripBillingHeader } from "../../utils/claudeCloaking.js";
 import { resolveSessionId } from "../../utils/sessionManager.js";
 import { isValidClaudeSignature } from "../../utils/claudeSignature.js";
 import { PROVIDERS } from "../../providers/index.js";
@@ -906,6 +906,11 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   if ((provider === "claude" || provider?.startsWith("anthropic-compatible")) && apiKey) {
     const sid = sessionId || resolveSessionId({ headers: rawHeaders, body, connectionId, scope: "claude" });
     body = applyCloaking(body, apiKey, sid);
+  } else if (provider !== "claude") {
+    // Claude Code's billing block changes on every request and comes first in the
+    // prompt. Other providers cache by prefix, so it must not reach them.
+    body = stripBillingHeader(body);
+    if (Array.isArray(body.system) && !body.system.length) delete body.system;
   }
 
   return body;
