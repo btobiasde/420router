@@ -51,7 +51,19 @@ export async function resolveUserRule(name) {
   if (!aliases || !Object.prototype.hasOwnProperty.call(aliases, key)) return null;
   const hit = resolveModelAliasFromMap(key, aliases);
   if (!hit?.provider || !hit?.model) return null;
-  return { ...hit, rule: key };
+  const node = await findNodeByPrefix(hit.provider);
+  return { ...hit, provider: node?.id || hit.provider, rule: key };
+}
+
+// Provider-node prefixes are user-defined. They must not override built-in
+// provider ids/aliases such as `cf`, `cloudflare-ai`, `openai`, or `hf`.
+async function findNodeByPrefix(prefix) {
+  if (!prefix || RESERVED_PROVIDER_PREFIXES.has(prefix)) return null;
+  for (const type of ["openai-compatible", "anthropic-compatible", "custom-embedding"]) {
+    const node = (await getProviderNodes({ type })).find((entry) => entry.prefix === prefix);
+    if (node) return node;
+  }
+  return null;
 }
 
 /**
@@ -88,27 +100,8 @@ export async function getModelInfo(modelStr) {
   const parsed = parseModel(raw);
 
   if (!parsed.isAlias) {
-    // Provider-node prefixes are user-defined. They must not override built-in
-    // provider ids/aliases such as `cf`, `cloudflare-ai`, `openai`, or `hf`.
-    if (!RESERVED_PROVIDER_PREFIXES.has(parsed.providerAlias)) {
-      const openaiNodes = await getProviderNodes({ type: "openai-compatible" });
-      const matchedOpenAI = openaiNodes.find((node) => node.prefix === parsed.providerAlias);
-      if (matchedOpenAI) {
-        return { provider: matchedOpenAI.id, model: parsed.model };
-      }
-
-      const anthropicNodes = await getProviderNodes({ type: "anthropic-compatible" });
-      const matchedAnthropic = anthropicNodes.find((node) => node.prefix === parsed.providerAlias);
-      if (matchedAnthropic) {
-        return { provider: matchedAnthropic.id, model: parsed.model };
-      }
-
-      const embeddingNodes = await getProviderNodes({ type: "custom-embedding" });
-      const matchedEmbedding = embeddingNodes.find((node) => node.prefix === parsed.providerAlias);
-      if (matchedEmbedding) {
-        return { provider: matchedEmbedding.id, model: parsed.model };
-      }
-    }
+    const node = await findNodeByPrefix(parsed.providerAlias);
+    if (node) return { provider: node.id, model: parsed.model };
     return {
       provider: parsed.provider,
       model: parsed.model
