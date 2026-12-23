@@ -3,7 +3,7 @@ import { FORMATS } from "../translator/formats.js";
 import { PROVIDERS } from "../config/providers.js";
 import { liftReasoningAliases } from "../translator/concerns/reasoning.js";
 import { appendRequestLog } from "@/lib/usageDb.js";
-import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBufferToUsage, filterUsageForFormat, COLORS } from "./usageTracking.js";
+import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBufferToUsage, filterUsageForFormat, claudeUsageFromOpenAI, COLORS } from "./usageTracking.js";
 import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, ensureStreamToolCallIds } from "./streamHelpers.js";
 import { restoreToolNames } from "./opencodeFingerprint.js";
 import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
@@ -155,6 +155,25 @@ export function createSSEStream(options = {}) {
       sseEmittedCount++;
     }
     finalizeStream();
+  };
+
+  // Chat upstreams send the real token counts after finish_reason. A Claude client
+  // reads them from message_delta (Claude Code decides on them when to compact), so
+  // the closing events wait for that trailer, [DONE] or the end of the stream.
+  const holdsClaudeEnd = mode === STREAM_MODE.TRANSLATE && targetFormat === FORMATS.OPENAI && sourceFormat === FORMATS.CLAUDE;
+  let heldEnd = [];
+  let heldEndTimer = null;
+  const releaseHeldEnd = (controller, usage = null) => {
+    if (heldEndTimer) { clearTimeout(heldEndTimer); heldEndTimer = null; }
+    const items = heldEnd;
+    heldEnd = [];
+    for (const item of items) {
+      if (usage && item.type === "message_delta") item.usage = filterUsageForFormat(addBufferToUsage(claudeUsageFromOpenAI(usage)), sourceFormat);
+      const output = formatSSE(item, sourceFormat);
+      reqLogger?.appendConvertedChunk?.(output);
+      controller.enqueue(sharedEncoder.encode(output));
+      sseEmittedCount++;
+    }
   };
 
   return new TransformStream({
@@ -350,6 +369,7 @@ export function createSSEStream(options = {}) {
         // For Ollama: done=true is the final chunk with finish_reason/usage, must translate
         // For other formats: done=true is the [DONE] sentinel, skip
         if (parsed && parsed.done && targetFormat !== FORMATS.OLLAMA) {
+          if (heldEnd.length) releaseHeldEnd(controller);
           // A direct Chat-to-Responses translation can defer response.completed
           // while waiting for a usage trailer. [DONE] ends that opportunity even
           // if the upstream keeps the HTTP connection open, so finish now.
@@ -417,6 +437,8 @@ export function createSSEStream(options = {}) {
         // Extract usage
         const extracted = extractUsage(parsed);
         if (extracted) state.usage = mergeUsage(state.usage, extracted); // Keep original usage for logging
+        if (heldEnd.length && extracted && !extracted.estimated && hasValidUsage(extracted)) releaseHeldEnd(controller, extracted);
+        const awaitsUsage = holdsClaudeEnd && (!hasValidUsage(extracted) || extracted.estimated === true);
 
         // Responses same-format passthrough: re-emit with original event framing
         if (keepsOpenAIResponsesFormat && openAIResponsesEventName) {
@@ -461,6 +483,15 @@ export function createSSEStream(options = {}) {
               // Add buffer and filter usage for client (but keep original in state.usage for logging)
               const buffered = addBufferToUsage(state.usage);
               item.usage = filterUsageForFormat(buffered, sourceFormat);
+            }
+
+            if (awaitsUsage && (item.type === "message_delta" || item.type === "message_stop")) {
+              heldEnd.push(item);
+              heldEndTimer ??= setTimeout(() => {
+                heldEndTimer = null;
+                try { releaseHeldEnd(controller); } catch { /* controller already closed */ }
+              }, PENDING_COMPLETION_FLUSH_MS);
+              continue;
             }
 
             const output = formatSSE(item, sourceFormat);
@@ -538,6 +569,7 @@ export function createSSEStream(options = {}) {
             // log a tail chunk's tokens instead of falling back to null.
             const extracted = extractUsage(parsed);
             if (extracted) state.usage = mergeUsage(state.usage, extracted);
+            if (heldEnd.length && extracted && !extracted.estimated && hasValidUsage(extracted)) releaseHeldEnd(controller, extracted);
 
             const translated = translateResponse(targetFormat, sourceFormat, parsed, state);
 
@@ -558,6 +590,8 @@ export function createSSEStream(options = {}) {
             }
           }
         }
+
+        if (heldEnd.length) releaseHeldEnd(controller);
 
         const flushed = translateResponse(targetFormat, sourceFormat, null, state);
 
