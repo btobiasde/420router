@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- Custom prompts with blank lines are no longer added again on every retry
+- Custom prompts always follow the client's own system prompt, so the prompt cache stays valid
+- The error page lists requests rejected by a key limit or an agent limit
 - Requests that are cancelled or break off mid-stream now appear in usage, costs and limits
 - Requests cancelled by the client no longer count as failed in the session list
 - One-hour cache writes of Claude are billed at their real price, twice the input price
