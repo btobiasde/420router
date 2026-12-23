@@ -8,6 +8,8 @@ import { usageSource } from "@/lib/db/repos/usageRollup.js";
 import { usageSnapshotForUser, clearAccessUsageCache } from "@/lib/access/enforce.js";
 import { listSessions } from "open-sse/services/liveSessions.js";
 import {
+  decryptShareSecret,
+  encryptShareSecret,
   generateShareId,
   generateShareSecret,
   hashShareSecret,
@@ -15,10 +17,13 @@ import {
 } from "./crypto.js";
 import {
   getActiveShareLinkForApiKey,
+  getShareLinkById,
   insertShareLink,
+  listShareLinks,
   replaceApiKeySecret,
   revokeActiveShareLinksForApiKey,
   revokeShareLink,
+  updateShareLinkExpiry,
 } from "./repo.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,6 +31,7 @@ const EXPIRY_MIN_DAYS = 1;
 const EXPIRY_MAX_DAYS = 365;
 const RECENT_LIMIT = 20;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const INACTIVE_LIST_LIMIT = 50;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const USAGE_PERIODS = {
   today: { days: 1, series: false },
@@ -53,6 +59,12 @@ function parseExpiresInDays(value) {
   return { ok: true, days };
 }
 
+const EXPIRY_MESSAGE = "expiresInDays must be a whole number from 1 to 365, or null";
+
+function expiryDate(days, now) {
+  return days === null ? null : new Date(now.getTime() + days * DAY_MS).toISOString();
+}
+
 export function linkMeta(link) {
   if (!link) return null;
   return {
@@ -60,24 +72,66 @@ export function linkMeta(link) {
     createdAt: link.createdAt,
     expiresAt: link.expiresAt || null,
     lastUsedAt: link.lastUsedAt || null,
+    canReveal: isLinkActive(link) && decryptShareSecret(link.secretEnc, link.id) !== null,
   };
+}
+
+function isLinkActive(link, now = new Date()) {
+  return !link.revokedAt && (!link.expiresAt || Date.parse(link.expiresAt) > now.getTime());
+}
+
+function linkStatus(link, now) {
+  if (link.revokedAt) return "revoked";
+  if (!isLinkActive(link, now)) return "expired";
+  return link.keyActive ? "active" : "paused";
+}
+
+export async function listShareLinkItems(now = new Date()) {
+  const links = await listShareLinks({ inactiveLimit: INACTIVE_LIST_LIMIT, nowIso: now.toISOString() });
+  return links.map((link) => ({
+    ...linkMeta(link),
+    apiKeyId: link.apiKeyId,
+    keyName: link.keyName,
+    ownerName: link.ownerName,
+    revokedAt: link.revokedAt,
+    status: linkStatus(link, now),
+  }));
+}
+
+export async function revealShareSecret(id) {
+  const link = await getShareLinkById(id);
+  if (!link || !isLinkActive(link)) return { error: "Share link not found", status: 404 };
+  const secret = decryptShareSecret(link.secretEnc, link.id);
+  if (!secret) return { error: "This link cannot be shown until it has been opened once", status: 409 };
+  return { secret };
+}
+
+export async function changeShareLinkExpiry(id, expiresInDays, now = new Date()) {
+  const parsed = parseExpiresInDays(expiresInDays);
+  if (!parsed.ok) return { error: EXPIRY_MESSAGE, status: 400 };
+  if (!(await updateShareLinkExpiry(id, expiryDate(parsed.days, now), now.toISOString()))) {
+    return { error: "Share link not found", status: 404 };
+  }
+  return { link: linkMeta(await getShareLinkById(id)) };
 }
 
 export async function createShareLink({ apiKeyId, expiresInDays = null } = {}, { createdBy = null, now = new Date() } = {}) {
   if (typeof apiKeyId !== "string" || !apiKeyId.trim()) return { error: "apiKeyId is required", status: 400 };
   const parsed = parseExpiresInDays(expiresInDays);
-  if (!parsed.ok) return { error: "expiresInDays must be a whole number from 1 to 365, or null", status: 400 };
+  if (!parsed.ok) return { error: EXPIRY_MESSAGE, status: 400 };
 
   const apiKey = await getApiKeyById(apiKeyId.trim());
   if (!apiKey) return { error: "Key not found", status: 404 };
 
   const nowIso = now.toISOString();
-  const expiresAt = parsed.days === null ? null : new Date(now.getTime() + parsed.days * DAY_MS).toISOString();
+  const expiresAt = expiryDate(parsed.days, now);
   const secret = generateShareSecret();
+  const id = generateShareId();
   const link = {
-    id: generateShareId(),
+    id,
     apiKeyId: apiKey.id,
     secretHash: hashShareSecret(secret),
+    secretEnc: encryptShareSecret(secret, id),
     createdAt: nowIso,
     createdBy: createdBy || null,
     expiresAt,

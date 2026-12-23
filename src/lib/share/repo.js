@@ -9,6 +9,7 @@ function rowToLink(row) {
     id: row.id,
     apiKeyId: row.apiKeyId,
     secretHash: row.secretHash,
+    secretEnc: row.secretEnc || null,
     createdAt: row.createdAt,
     createdBy: row.createdBy || null,
     expiresAt: row.expiresAt || null,
@@ -43,15 +44,53 @@ export async function listShareLinksForApiKey(apiKeyId) {
     .map(rowToLink);
 }
 
+const LISTED_LINK = `SELECT l.*, k.name AS keyName, k.isActive AS keyActive, COALESCE(u.displayName, u.username) AS ownerName
+  FROM share_links l
+  JOIN apiKeys k ON k.id = l.apiKeyId
+  LEFT JOIN users u ON u.id = k.ownerUserId`;
+
+export async function listShareLinks({ inactiveLimit, nowIso = new Date().toISOString() }) {
+  const db = await getAdapter();
+  const active = db.all(
+    `${LISTED_LINK} WHERE l.revokedAt IS NULL AND (l.expiresAt IS NULL OR l.expiresAt > ?) ORDER BY l.createdAt DESC`,
+    [nowIso]
+  );
+  const inactive = db.all(
+    `${LISTED_LINK} WHERE l.revokedAt IS NOT NULL OR l.expiresAt <= ? ORDER BY l.createdAt DESC LIMIT ?`,
+    [nowIso, inactiveLimit]
+  );
+  return [...active, ...inactive].map((row) => ({
+    ...rowToLink(row),
+    keyName: row.keyName || "API key",
+    keyActive: row.keyActive === 1 || row.keyActive === true,
+    ownerName: row.ownerName || null,
+  }));
+}
+
+export async function storeShareLinkSecret(id, secretEnc) {
+  const db = await getAdapter();
+  db.run(`UPDATE share_links SET secretEnc = ? WHERE id = ? AND secretEnc IS NULL AND revokedAt IS NULL`, [secretEnc, id]);
+}
+
+export async function updateShareLinkExpiry(id, expiresAt, nowIso = new Date().toISOString()) {
+  const db = await getAdapter();
+  const res = db.run(
+    `UPDATE share_links SET expiresAt = ? WHERE id = ? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt > ?)`,
+    [expiresAt, id, nowIso]
+  );
+  return (res?.changes ?? 0) > 0;
+}
+
 export async function insertShareLink(link) {
   const db = await getAdapter();
   db.run(
-    `INSERT INTO share_links(id, apiKeyId, secretHash, createdAt, createdBy, expiresAt, revokedAt, lastUsedAt)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO share_links(id, apiKeyId, secretHash, secretEnc, createdAt, createdBy, expiresAt, revokedAt, lastUsedAt)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       link.id,
       link.apiKeyId,
       link.secretHash,
+      link.secretEnc || null,
       link.createdAt,
       link.createdBy || null,
       link.expiresAt || null,
@@ -65,14 +104,14 @@ export async function insertShareLink(link) {
 export async function revokeShareLink(id, revokedAt = new Date().toISOString()) {
   if (!id) return false;
   const db = await getAdapter();
-  const res = db.run(`UPDATE share_links SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL`, [revokedAt, id]);
+  const res = db.run(`UPDATE share_links SET revokedAt = ?, secretEnc = NULL WHERE id = ? AND revokedAt IS NULL`, [revokedAt, id]);
   return (res?.changes ?? 0) > 0;
 }
 
 export async function revokeActiveShareLinksForApiKey(apiKeyId, revokedAt = new Date().toISOString()) {
   if (!apiKeyId) return 0;
   const db = await getAdapter();
-  const res = db.run(`UPDATE share_links SET revokedAt = ? WHERE apiKeyId = ? AND revokedAt IS NULL`, [revokedAt, apiKeyId]);
+  const res = db.run(`UPDATE share_links SET revokedAt = ?, secretEnc = NULL WHERE apiKeyId = ? AND revokedAt IS NULL`, [revokedAt, apiKeyId]);
   return res?.changes ?? 0;
 }
 

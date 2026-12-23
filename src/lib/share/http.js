@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { getClientIp } from "@/lib/auth/loginLimiter";
 import { getApiKeyById } from "@/lib/db/repos/apiKeysRepo.js";
-import { getShareLinkById, touchShareLinkLastUsed } from "./repo.js";
-import { shareSecretMatches } from "./crypto.js";
+import { getShareLinkById, storeShareLinkSecret, touchShareLinkLastUsed } from "./repo.js";
+import { encryptShareSecret, shareSecretMatches } from "./crypto.js";
 import { SHARE_READ_RATE, SHARE_REGENERATE_RATE, takeShareRateSlot } from "./rateLimit.js";
 
 export const INVALID_LINK_MESSAGE = "Invalid or revoked link";
@@ -43,6 +43,15 @@ export async function resolveActiveShare(id, request, { regenerate = false } = {
 
   const presented = request.headers.get("x-share-secret") || "";
   if (!shareSecretMatches(presented, link.secretHash)) return { response: shareFail() };
+
+  // Links from before secretEnc existed become visible to admins once opened.
+  if (!link.secretEnc) {
+    try {
+      await storeShareLinkSecret(link.id, encryptShareSecret(presented, link.id));
+    } catch (error) {
+      console.log(`[share] could not store link for display: ${error?.message || error}`);
+    }
+  }
 
   await touchShareLinkLastUsed(link.id, nowMs);
   return { link, apiKey };

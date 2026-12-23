@@ -7,6 +7,7 @@ import {
   buildShareUrl,
   createShareLink,
   getActiveShareLinkMeta,
+  listShareLinkItems,
 } from "@/lib/share/service.js";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,9 @@ export async function GET(request) {
   if (!(await requireAdmin())) return accessFail("Unauthorized", 401);
   try {
     const apiKeyId = new URL(request.url).searchParams.get("apiKeyId") || "";
-    if (!apiKeyId) return accessFail("apiKeyId is required", 400);
+    if (!apiKeyId) {
+      return NextResponse.json({ success: true, data: { items: await listShareLinkItems() }, message: "Share links loaded" });
+    }
     const apiKey = await getApiKeyById(apiKeyId);
     if (!apiKey) return accessFail("Key not found", 404);
     const link = await getActiveShareLinkMeta(apiKey.id);

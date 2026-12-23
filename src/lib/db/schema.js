@@ -213,6 +213,9 @@ export const TABLES = {
       id: "TEXT PRIMARY KEY",
       apiKeyId: "TEXT NOT NULL",
       secretHash: "TEXT NOT NULL",
+      // Encrypted copy of the secret so an admin can show the link again. Never
+      // used to authenticate; cleared when the link is revoked.
+      secretEnc: "TEXT",
       createdAt: "TEXT NOT NULL",
       createdBy: "TEXT",
       expiresAt: "TEXT",

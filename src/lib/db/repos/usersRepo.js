@@ -223,7 +223,7 @@ export async function deleteAccountUser(id, { allowAdmin = false } = {}) {
     const hasShareLinks = db.get(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'share_links'`);
     if (hasShareLinks) {
       db.run(
-        `UPDATE share_links SET revokedAt = ? WHERE revokedAt IS NULL AND apiKeyId IN (SELECT id FROM apiKeys WHERE ownerUserId = ?)`,
+        `UPDATE share_links SET revokedAt = ?, secretEnc = NULL WHERE revokedAt IS NULL AND apiKeyId IN (SELECT id FROM apiKeys WHERE ownerUserId = ?)`,
         [new Date().toISOString(), id]
       );
     }
