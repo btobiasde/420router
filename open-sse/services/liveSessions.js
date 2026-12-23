@@ -26,6 +26,7 @@ import { ROLE } from "../translator/schema/index.js";
 const SESSION_CAP = 2000;
 const SESSION_CONNECTIONS_KEPT = 10;
 const IDLE_MS = 60 * 60 * 1000;
+const CACHE_WARM_MS = 60 * 60 * 1000;
 const HANDLE_MAX_MS = 2 * 60 * 60 * 1000;
 const FLUSH_INTERVAL_MS = 15 * 1000;
 const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -471,6 +472,19 @@ export function listSessions({ includeInactive = false } = {}) {
 export function getSession(id) {
   const s = g.sessions.get(id);
   return s ? { ...s, status: sessionStatus(s) } : null;
+}
+
+/**
+ * Account that served this conversation last on this provider, while its prompt
+ * cache can still be warm. Null when there is none.
+ */
+export function warmConnectionFor(sessionId, provider, now = Date.now()) {
+  let best = null;
+  for (const [id, c] of Object.entries(g.sessions.get(sessionId)?.connections || {})) {
+    if (c.provider !== provider || now - c.lastAt > CACHE_WARM_MS) continue;
+    if (!best || c.lastAt > best.lastAt) best = { id, lastAt: c.lastAt };
+  }
+  return best?.id || null;
 }
 
 export function flushSessions() {
