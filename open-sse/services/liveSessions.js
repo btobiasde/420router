@@ -27,6 +27,7 @@ const SESSION_CAP = 2000;
 const SESSION_CONNECTIONS_KEPT = 10;
 const IDLE_MS = 60 * 60 * 1000;
 const CACHE_WARM_MS = 60 * 60 * 1000;
+const EFFORT_CHANGES_KEPT = 50;
 const HANDLE_MAX_MS = 2 * 60 * 60 * 1000;
 const FLUSH_INTERVAL_MS = 15 * 1000;
 const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -47,6 +48,7 @@ const g = (globalThis.__liveSessions ??= {
   sessions: new Map(),
   dirty: new Set(),
   instructions: new Map(),
+  efforts: new Map(),
   draining: false,
   drainStartedAt: null,
   inFlight: 0,
@@ -84,6 +86,7 @@ export function configureSessionStore(store) {
           g.dirty.add(s.id);
         }
         g.sessions.set(s.id, s);
+        if (s.effortLog) g.efforts.set(effortKey(s.id, s.effortLog.model), s.effortLog);
       }
       for (const ins of store.loadInstructions?.(Date.now() - INSTRUCTION_RETENTION_MS) || []) {
         if (!g.instructions.has(ins.id)) g.instructions.set(ins.id, ins);
@@ -100,11 +103,14 @@ export function configureSessionStore(store) {
 export function resetLiveSessions() {
   if (g.timer) clearInterval(g.timer);
   Object.assign(g, {
-    sessions: new Map(), dirty: new Set(), instructions: new Map(),
+    sessions: new Map(), dirty: new Set(), instructions: new Map(), efforts: new Map(),
     draining: false, drainStartedAt: null, inFlight: 0, loaded: false, timer: null, store: null,
     ring: null, ringSize: 0, ringHead: 0, ringSeeded: false, ringPrunedAt: 0,
   });
 }
+
+// Caches are per model, so a side request on another model has its own log.
+const effortKey = (sessionId, model) => `${sessionId}|${model}`;
 
 function messagesOf(body) {
   if (Array.isArray(body?.messages)) return body.messages;
@@ -378,6 +384,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
         }
       }
       s.effort = effort || s.effort;
+      s.effortLog = g.efforts.get(effortKey(sessionId, model)) || s.effortLog || null;
       s.messages = messagesOf(body).length || s.messages;
       if (apiKeyName) s.apiKeyName = apiKeyName;
       g.dirty.add(sessionId);
@@ -486,6 +493,45 @@ export function warmConnectionFor(sessionId, provider, now = Date.now()) {
     if (!best || c.lastAt > best.lastAt) best = { id, lastAt: c.lastAt };
   }
   return best?.id || null;
+}
+
+/**
+ * Effort of a conversation without losing its prompt cache. A changed top-level
+ * effort drops the cache of the whole history, so the level the conversation
+ * started with stays and each change is a system message at the point where it
+ * happened, sent again at that place on every later request.
+ * Returns the messages and top-level effort to send, or null to send as is.
+ */
+export function planSessionEffort(sessionId, { model, effort, messages }, now = Date.now()) {
+  return safe(() => {
+    if (!sessionId || !effort || !Array.isArray(messages) || !messages.length) return null;
+    const key = effortKey(sessionId, model);
+    let log = g.efforts.get(key);
+    const count = messages.length;
+    // A cold cache has nothing to protect. A place inside a tool exchange means the
+    // client rewrote its history.
+    const fits = ({ at }) => messages[at - 1]?.role === ROLE.USER && (at === count || messages[at].role === ROLE.ASSISTANT);
+    const kept = log?.changes.filter(({ at }) => at <= count) || [];
+    if (!log || now - log.lastAt > CACHE_WARM_MS || kept.length > EFFORT_CHANGES_KEPT || !kept.every(fits)) {
+      log = { model, base: effort, changes: [] };
+    } else {
+      log = { ...log, changes: kept };
+    }
+    const current = log.changes.at(-1)?.effort || log.base;
+    if (effort !== current && !fits({ at: count })) log = { model, base: effort, changes: [] };
+    else if (effort !== current) log.changes = [...log.changes.filter(({ at }) => at !== count), { at: count, effort }];
+    log.lastAt = now;
+    g.efforts.delete(key);
+    g.efforts.set(key, log);
+    if (g.efforts.size > SESSION_CAP) g.efforts.delete(g.efforts.keys().next().value);
+    if (!log.changes.length) return null;
+
+    const out = [...messages];
+    for (const { at, effort: level } of log.changes.toReversed()) {
+      out.splice(at, 0, { role: ROLE.SYSTEM, content: [], output_config: { effort: level } });
+    }
+    return { effort: log.base, messages: out };
+  });
 }
 
 export function flushSessions() {

@@ -7,7 +7,7 @@ import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
 const SESSION_FIELDS = [
   "id", "apiKeyId", "apiKeyName", "clientTool", "clientSessionId", "startedAt", "lastSeenAt",
-  "requests", "model", "provider", "connectionId", "connections", "effort", "messages", "contextTokens",
+  "requests", "model", "provider", "connectionId", "connections", "effort", "effortLog", "messages", "contextTokens",
   "promptTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "rewrites", "errors",
   "lastLatencyMs", "lastTtftMs", "timings",
 ];
