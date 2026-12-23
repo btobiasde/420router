@@ -6,6 +6,7 @@ import {
   deleteProviderConnection,
 } from "@/models";
 import { toProviderConnectionResponse, usesAwsCredentialForm, isSensitiveProviderDataKey } from "@/lib/providerConnectionResponse";
+import { readSession } from "@/lib/auth/currentUser";
 import { validateUsageCaps } from "open-sse/services/usageCaps.js";
 
 function normalizeProxyConfig(body = {}) {
@@ -71,7 +72,12 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ connection: toProviderConnectionResponse(connection) });
+    const safe = toProviderConnectionResponse(connection);
+    if ((await readSession())?.role === "operator" && safe.providerSpecificData) {
+      delete safe.providerSpecificData.connectionProxyUrl;
+      delete safe.providerSpecificData.connectionNoProxy;
+    }
+    return NextResponse.json({ connection: safe });
   } catch (error) {
     console.log("Error fetching connection:", error);
     return NextResponse.json({ error: "Failed to fetch connection" }, { status: 500 });

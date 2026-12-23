@@ -1,5 +1,6 @@
 import { scheduleFields } from "@/lib/accountSchedule/state.js";
 import { NextResponse } from "next/server";
+import { readSession } from "@/lib/auth/currentUser";
 import { getProviderConnections } from "@/lib/localDb";
 import { backfillCodexEmails } from "@/lib/oauth/providers";
 import { USAGE_APIKEY_PROVIDERS, USAGE_SUPPORTED_PROVIDERS, isOpenAICompatibleProvider } from "@/shared/constants/providers";
@@ -114,6 +115,12 @@ export async function GET(request) {
     const currentPage = Math.min(page, totalPages);
     const offset = (currentPage - 1) * pageSize;
     const pageConnections = sortedConnections.slice(offset, offset + pageSize).map(sanitize);
+    if ((await readSession())?.role === "operator") {
+      for (const { providerSpecificData } of pageConnections) {
+        delete providerSpecificData?.connectionProxyUrl;
+        delete providerSpecificData?.connectionNoProxy;
+      }
+    }
 
     return NextResponse.json({
       connections: pageConnections,

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
+import { readSession } from "@/lib/auth/currentUser";
+import { operatorUrlError } from "@/lib/auth/operatorProviders.js";
 import { isLocalRequest } from "@/dashboardGuard";
 
 // Fetch with timeout wrapper
@@ -73,6 +75,10 @@ export async function POST(request) {
       } catch {
         return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
       }
+    }
+
+    if ((await readSession())?.role === "operator" && await operatorUrlError(baseUrl)) {
+      return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
     }
 
     // Custom Embedding Validation - test POST /embeddings directly

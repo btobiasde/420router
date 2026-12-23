@@ -13,6 +13,8 @@ import {
   getNousApiKeyValidationError,
   isNousApiKeyAccepted,
 } from "open-sse/services/nous.js";
+import { readSession } from "@/lib/auth/currentUser";
+import { operatorConnectionInput } from "@/lib/auth/operatorProviders.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { createKimiApiKeyProbe, isKimiApiKeyAccepted } from "open-sse/services/kimi.js";
 
@@ -94,6 +96,10 @@ async function probeMediaProvider(provider, apiKey) {
 export async function POST(request) {
   try {
     const body = await request.json();
+    if ((await readSession())?.role === "operator") {
+      const input = operatorConnectionInput(body);
+      if (input.error) return NextResponse.json({ error: input.error }, { status: 403 });
+    }
     const provider = normalizeProviderId(body.provider);
     const { apiKey, providerSpecificData } = body;
 

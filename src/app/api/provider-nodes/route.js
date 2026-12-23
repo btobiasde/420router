@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createProviderNode, getProviderNodes } from "@/models";
 import { OPENAI_COMPATIBLE_PREFIX, ANTHROPIC_COMPATIBLE_PREFIX, CUSTOM_EMBEDDING_PREFIX } from "@/shared/constants/providers";
+import { readSession } from "@/lib/auth/currentUser";
+import { operatorNodeError } from "@/lib/auth/operatorProviders.js";
 import { generateId } from "@/shared/utils";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +42,11 @@ export async function POST(request) {
 
     if (!prefix?.trim()) {
       return NextResponse.json({ error: "Prefix is required" }, { status: 400 });
+    }
+
+    if ((await readSession())?.role === "operator") {
+      const reason = await operatorNodeError({ baseUrl, prefix }, await getProviderNodes());
+      if (reason) return NextResponse.json({ error: reason }, { status: 400 });
     }
 
     // Determine type

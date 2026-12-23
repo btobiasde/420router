@@ -11,7 +11,11 @@ import { AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompat
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
 import { scheduleFields } from "@/lib/accountSchedule/state.js";
+import { readSession } from "@/lib/auth/currentUser";
+import { operatorConnectionInput } from "@/lib/auth/operatorProviders.js";
 import { getKeyBudget } from "@/lib/keyBudget";
+
+const isOperator = async () => (await readSession())?.role === "operator";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +57,7 @@ async function normalizeProxyPoolId(proxyPoolId) {
 export async function GET() {
   try {
     const connections = await getProviderConnections();
+    const operator = await isOperator();
 
     // Build nodeNameMap for compatible providers (id → name)
     let nodeNameMap = {};
@@ -70,8 +75,14 @@ export async function GET() {
         ? (c.name || nodeNameMap[c.provider] || c.providerSpecificData?.nodeName || c.provider)
         : c.name;
       const budget = c.authType === "apikey" ? await getKeyBudget(c).catch(() => null) : null;
+      const safe = toProviderConnectionResponse(c);
+      // Proxy URLs can carry a password.
+      if (operator && safe.providerSpecificData) {
+        delete safe.providerSpecificData.connectionProxyUrl;
+        delete safe.providerSpecificData.connectionNoProxy;
+      }
       return {
-        ...toProviderConnectionResponse(c),
+        ...safe,
         ...scheduleFields(c),
         name,
         ...(budget ? { budget } : {}),
@@ -88,7 +99,13 @@ export async function GET() {
 // POST /api/providers - Create new connection (API Key only, OAuth via separate flow)
 export async function POST(request) {
   try {
-    const body = await request.json();
+    let body = await request.json();
+    const operator = await isOperator();
+    if (operator) {
+      const input = operatorConnectionInput(body);
+      if (input.error) return NextResponse.json({ error: input.error }, { status: 403 });
+      body = input.body;
+    }
     const provider = normalizeProviderId(body.provider);
     const { apiKey, name, displayName, priority, globalPriority, defaultModel, testStatus } = body;
     const proxyConfig = normalizeProxyConfig(body);
@@ -184,7 +201,7 @@ export async function POST(request) {
       authType: isWebCookieProvider ? "cookie" : "apikey",
       name: connectionName,
       apiKey: apiKey || "",
-      priority: priority || 1,
+      priority: operator ? undefined : (priority || 1),
       globalPriority: globalPriority || null,
       defaultModel: defaultModel || null,
       providerSpecificData: mergedProviderSpecificData,
