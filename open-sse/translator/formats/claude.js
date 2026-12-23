@@ -9,6 +9,7 @@ import { PROVIDERS } from "../../providers/index.js";
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { isDeepSeekModel } from "../../providers/models/helpers.js";
 import { DEFAULT_MAX_TOKENS, DEFAULT_MIN_TOKENS } from "../../config/runtimeConfig.js";
+import { planSessionEffort } from "../../services/liveSessions.js";
 
 const CACHE_CONTROL_5M = { type: "ephemeral" };
 const CACHE_CONTROL_1H = { type: "ephemeral", ttl: "1h" };
@@ -264,6 +265,24 @@ const PER_MESSAGE_EFFORT_MODELS = /claude-(?:(?:fable|mythos)-5[-.][12]|opus-5(?
 
 export function supportsPerMessageEffort(model = "", provider = null) {
   return provider === "claude" && PER_MESSAGE_EFFORT_MODELS.test(model);
+}
+
+const isEffortMessage = (msg) => msg?.role === ROLE.SYSTEM && !!msg.output_config?.effort;
+
+// Runs after the cache breakpoints are set: effort messages must not move them.
+export function keepEffortCached(body, provider, sessionId) {
+  if (!supportsPerMessageEffort(body?.model, provider) || !Array.isArray(body.messages)) return;
+  if (body.thinking && body.thinking.type !== "adaptive") return;
+  // The compact request brings its own message, valid for this one request only.
+  const compact = body.messages.filter(isEffortMessage);
+  const plan = planSessionEffort(sessionId, {
+    model: body.model,
+    effort: body.output_config?.effort,
+    messages: compact.length ? body.messages.filter((msg) => !isEffortMessage(msg)) : body.messages,
+  });
+  if (!plan) return;
+  body.messages = [...plan.messages, ...compact];
+  body.output_config = { ...body.output_config, effort: plan.effort };
 }
 
 function capCompactThinking(body, model = "", provider = null) {
