@@ -28,6 +28,7 @@ import { HTTP_STATUS, AGENT_LIMIT_HEADER } from "open-sse/config/runtimeConfig.j
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity, clientSessionIdOf } from "open-sse/utils/sessionManager.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
+import { recordRequestError } from "@/lib/db/repos/requestErrorsRepo.js";
 import { sessionKeyFor, warmConnectionFor } from "open-sse/services/liveSessions.js";
 import { ensureSessionStore } from "@/lib/db/repos/sessionsRepo.js";
 import * as log from "../utils/logger.js";
@@ -453,6 +454,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   if (options.liveSession?.timing) options.liveSession.timing.waitMs += slot.waitedMs;
   if (slot.aborted) return errorResponse(499, "Client closed request");
   if (slot.blocked) {
+    // A full combo member is no failure, the combo tries its next model.
+    if (mayQueue) recordRequestError({ provider, model, requestedModel: options.requestedModel || model, apiKey, status: HTTP_STATUS.RATE_LIMITED, message: `Agent limit reached: ${slot.blocked.running} of ${slot.blocked.max} running`, durationMs: slot.waitedMs });
     log.warn("CHAT", `[${provider}/${model}] agent limit reached for ${slot.blocked.scope} (${slot.blocked.running}/${slot.blocked.max})`);
     return agentLimitResponse(slot.blocked);
   }
