@@ -22,7 +22,7 @@ function createChunk(state, delta, finishReason = null) {
 // prompt when cached_tokens is absent, so without it the stored prompt counted
 // the cache twice (Cursor showed ~45% cache read while the real rate was ~97%).
 // prompt_tokens_details carries the cache to OpenAI clients.
-function foldedClaudeUsage({ promptTokens, outputTokens, inputTokens, cacheReadTokens, cacheCreationTokens }) {
+function foldedClaudeUsage({ promptTokens, outputTokens, inputTokens, cacheReadTokens, cacheCreationTokens, oneHourTokens = 0 }) {
   const usage = {
     prompt_tokens: promptTokens,
     completion_tokens: outputTokens,
@@ -33,6 +33,7 @@ function foldedClaudeUsage({ promptTokens, outputTokens, inputTokens, cacheReadT
   };
   if (cacheReadTokens > 0) usage.cache_read_input_tokens = cacheReadTokens;
   if (cacheCreationTokens > 0) usage.cache_creation_input_tokens = cacheCreationTokens;
+  if (oneHourTokens > 0) usage.cache_creation_1h_input_tokens = oneHourTokens;
   if (cacheReadTokens > 0 || cacheCreationTokens > 0) {
     usage.prompt_tokens_details = {};
     if (cacheReadTokens > 0) usage.prompt_tokens_details.cached_tokens = cacheReadTokens;
@@ -61,7 +62,7 @@ export function claudeToOpenAIResponse(chunk, state) {
         const cacheReadTokens = typeof startUsage.cache_read_input_tokens === "number" ? startUsage.cache_read_input_tokens : 0;
         const cacheCreationTokens = typeof startUsage.cache_creation_input_tokens === "number" ? startUsage.cache_creation_input_tokens : 0;
         const promptTokens = inputTokens + cacheReadTokens + cacheCreationTokens;
-        state.usage = foldedClaudeUsage({ promptTokens, outputTokens: 0, inputTokens, cacheReadTokens, cacheCreationTokens });
+        state.usage = foldedClaudeUsage({ promptTokens, outputTokens: 0, inputTokens, cacheReadTokens, cacheCreationTokens, oneHourTokens: startUsage.cache_creation?.ephemeral_1h_input_tokens });
       }
       results.push(createChunk(state, { role: ROLE.ASSISTANT }));
       break;
@@ -145,7 +146,7 @@ export function claudeToOpenAIResponse(chunk, state) {
 
         // prompt_tokens = input_tokens + cache_read + cache_creation (all prompt-side tokens)
         const promptTokens = inputTokens + cacheReadTokens + cacheCreationTokens;
-        state.usage = foldedClaudeUsage({ promptTokens, outputTokens, inputTokens, cacheReadTokens, cacheCreationTokens });
+        state.usage = foldedClaudeUsage({ promptTokens, outputTokens, inputTokens, cacheReadTokens, cacheCreationTokens, oneHourTokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens ?? prev.cache_creation_1h_input_tokens });
       }
 
       if (chunk.delta?.stop_reason) {
