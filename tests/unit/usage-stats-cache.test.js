@@ -83,4 +83,13 @@ describe("usage stats cache", () => {
     expect(entry?.requests).toBe(3);
     expect(entry.lastUsed).toBe(newest);
   });
+
+  it("shows the exact time right after local midnight", async () => {
+    const now = new Date();
+    const timestamp = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 1).toISOString();
+    const model = `midnight-${now.getTime()}`;
+    await save({ model, timestamp });
+    const stats = await db.getUsageStats("all");
+    expect(Object.values(stats.byModel).find((m) => m.rawModel === model)?.lastUsed).toBe(timestamp);
+  });
 });

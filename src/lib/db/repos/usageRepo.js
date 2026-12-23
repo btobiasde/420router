@@ -674,7 +674,10 @@ async function computeUsageStats(period) {
         GROUP BY 1, 2, 3, 4, 5, 6`,
       usage.params
     );
-    const newer = (ts, prev) => !prev || toMs(ts) > toMs(prev);
+    // A day key ("2026-12-23") is a local date without a time. Parsed as UTC it can
+    // lie after the exact timestamp of the same request, so the timestamp always wins.
+    const isDayKey = (value) => String(value).length === 10;
+    const newer = (ts, prev) => !prev || isDayKey(prev) || toMs(ts) > toMs(prev);
     for (const e of histRows) {
       const ts = e.timestamp;
       const modelKey = e.provider ? `${e.model} (${e.provider})` : e.model;
