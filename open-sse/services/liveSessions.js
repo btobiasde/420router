@@ -389,7 +389,8 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
     let firstByteAt = null;
     let ok = true;
     const dispatchAt = Date.now();
-    const end = ({ ok: success = true } = {}) => {
+    // `aborted`: the client stopped the request itself, which is no failure.
+    const end = ({ ok: success = true, aborted = false } = {}) => {
       if (ended) return;
       ended = true;
       clearTimeout(watchdog);
@@ -400,7 +401,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       s.inFlight = Math.max(0, s.inFlight - 1);
       s.lastSeenAt = endAt;
       s.requests++;
-      if (!ok) s.errors++;
+      if (!ok && !aborted) s.errors++;
       s.lastLatencyMs = endAt - startedAt;
       const t = buildTiming({
         receivedAt: timing?.receivedAt ?? startedAt,
