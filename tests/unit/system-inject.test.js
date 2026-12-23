@@ -131,10 +131,9 @@ describe("system-inject responses input[]", () => {
     const body = { input: [{ type: RESPONSES_ITEM.MESSAGE, role: ROLE.SYSTEM, content: [{ type: RESPONSES_ITEM.INPUT_TEXT, text: "base" }] }] };
     injectSystemPrompt(body, FORMATS.OPENAI, P1);
     injectSystemPrompt(body, FORMATS.OPENAI, P1);
-    const sys = body.input[0];
-    expect(sys.content.filter(c => c.text === P1).length).toBe(1);
+    expect(body.input[0].content.filter(c => c.text === P1).length).toBe(1);
     injectSystemPrompt(body, FORMATS.OPENAI, P2);
-    expect(sys.content.filter(c => c.text === P2).length).toBe(1);
+    expect(body.input[0].content.filter(c => c.text === P2).length).toBe(1);
   });
 });
 
@@ -183,13 +182,12 @@ describe("system-inject claude", () => {
     expect(body.system).toBe(`base${SEP}${P1}${SEP}${P2}`);
   });
 
-  it("array system uses CLAUDE_BLOCK.TEXT and inserts before last cache_control", () => {
+  it("array system uses CLAUDE_BLOCK.TEXT and moves the last cache_control along", () => {
     const body = { system: [{ type: CLAUDE_BLOCK.TEXT, text: "a" }, { type: CLAUDE_BLOCK.TEXT, text: "b", cache_control: { type: "ephemeral" } }, { type: CLAUDE_BLOCK.TEXT, text: "c", cache_control: { type: "ephemeral" } }] };
     injectSystemPrompt(body, FORMATS.CLAUDE, P1);
-    // should be inserted before last cache_control (index 2)
-    expect(body.system[2]).toEqual({ type: CLAUDE_BLOCK.TEXT, text: P1 });
-    expect(body.system[3].text).toBe("c");
-    expect(body.system[3].cache_control).toBeDefined();
+    expect(body.system[1].cache_control).toBeDefined();
+    expect(body.system[2]).toEqual({ type: CLAUDE_BLOCK.TEXT, text: "c" });
+    expect(body.system[3]).toEqual({ type: CLAUDE_BLOCK.TEXT, text: P1, cache_control: { type: "ephemeral" } });
   });
 
   it("array without cache_control appends", () => {

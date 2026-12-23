@@ -1,6 +1,12 @@
 // Shared system-prompt injector: appends an instruction into the system message of
 // the final request body, dispatching by format so it works for translated and
-// native-passthrough flows. Used by caveman.js and ponytail.js.
+// native-passthrough flows. Used by caveman.js, ponytail.js and customPrompt.js.
+//
+// Two rules keep the provider's prompt cache intact:
+// - The prompt always goes behind the client's own system text, whatever cache
+//   markers the client sent.
+// - Messages and system blocks are replaced, never changed in place. Account and
+//   combo retries reuse the client's body, so an in-place change would reach them.
 
 import { FORMATS } from "../translator/formats.js";
 import { OPENAI_BLOCK, CLAUDE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
@@ -70,12 +76,11 @@ function isKiroBody(body) {
   return historyTurn || !!(cs.currentMessage && cs.currentMessage.userInputMessage);
 }
 
-// Exact idempotency: prompt present as its own SEP-delimited segment (or the
-// whole string), not as a substring of unrelated text.
+// Exact idempotency: prompt present between SEP delimiters or the string's ends,
+// not as a substring of unrelated text. The prompt may contain blank lines itself.
 function hasPrompt(haystack, prompt) {
   if (!haystack || typeof haystack !== "string") return false;
-  if (haystack === prompt) return true;
-  return haystack.split(SEP).includes(prompt);
+  return `${SEP}${haystack}${SEP}`.includes(`${SEP}${prompt}${SEP}`);
 }
 
 function dedupStringAppend(curr, prompt) {
@@ -104,12 +109,10 @@ function injectChatSystem(body, prompt) {
     if (containsPromptInMessages(arr, prompt)) return;
     let idx = -1;
     try { idx = arr.findIndex(m => m && (m.role === ROLE.SYSTEM || m.role === ROLE.DEVELOPER)); } catch (_) { return; }
-    if (idx >= 0) {
-      appendToChatMessage(arr[idx], prompt);
-    } else {
-      // create typed system message at index 0; fail-open on frozen/proxy
-      try { arr.unshift({ role: ROLE.SYSTEM, content: prompt }); } catch (_) {}
-    }
+    const messages = idx >= 0
+      ? arr.with(idx, withChatPrompt(arr[idx], prompt))
+      : [{ role: ROLE.SYSTEM, content: prompt }, ...arr];
+    try { body.messages = messages; } catch (_) { /* frozen/proxy fail-open */ }
   } catch (_) {}
 }
 
@@ -129,27 +132,11 @@ function containsPromptInMessages(arr, prompt) {
   return false;
 }
 
-function appendToChatMessage(msg, prompt) {
-  try {
-    if (!msg || typeof msg !== "object") return;
-    const c = msg.content;
-    if (typeof c === "string") {
-      const next = dedupStringAppend(c, prompt);
-      if (next === c) return;
-      // avoid partial mutation: try assignment, bail if setter throws
-      try { msg.content = next; } catch (_) {}
-      return;
-    }
-    if (Array.isArray(c)) {
-      // already deduped at message level; but guard block-level too
-      try {
-        if (c.some(b => b && b.text === prompt)) return;
-      } catch (_) {}
-      try { c.push({ type: OPENAI_BLOCK.TEXT, text: prompt }); } catch (_) {}
-      return;
-    }
-    try { msg.content = prompt; } catch (_) {}
-  } catch (_) {}
+function withChatPrompt(msg, prompt) {
+  const c = msg.content;
+  if (typeof c === "string") return { ...msg, content: dedupStringAppend(c, prompt) };
+  if (Array.isArray(c)) return { ...msg, content: [...c, { type: OPENAI_BLOCK.TEXT, text: prompt }] };
+  return { ...msg, content: prompt };
 }
 
 // ---- Responses input[] ----
@@ -164,12 +151,10 @@ function injectResponsesInputSystem(body, prompt) {
     try {
       idx = arr.findIndex(m => m && m.type === RESPONSES_ITEM.MESSAGE && (m.role === ROLE.SYSTEM || m.role === ROLE.DEVELOPER));
     } catch (_) { return; }
-    if (idx >= 0) {
-      appendToResponsesMessage(arr[idx], prompt);
-    } else {
-      const msg = { type: RESPONSES_ITEM.MESSAGE, role: ROLE.SYSTEM, content: [{ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }] };
-      try { arr.unshift(msg); } catch (_) {}
-    }
+    const input = idx >= 0
+      ? arr.with(idx, withResponsesPrompt(arr[idx], prompt))
+      : [{ type: RESPONSES_ITEM.MESSAGE, role: ROLE.SYSTEM, content: [{ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }] }, ...arr];
+    try { body.input = input; } catch (_) { /* frozen/proxy fail-open */ }
   } catch (_) {}
 }
 
@@ -190,23 +175,10 @@ function containsPromptInResponsesInput(arr, prompt) {
   return false;
 }
 
-function appendToResponsesMessage(msg, prompt) {
-  try {
-    if (!msg || typeof msg !== "object") return;
-    const c = msg.content;
-    if (typeof c === "string") {
-      const next = dedupStringAppend(c, prompt);
-      if (next === c) return;
-      try { msg.content = next; } catch (_) {}
-      return;
-    }
-    if (Array.isArray(c)) {
-      try { if (c.some(b => b && b.text === prompt)) return; } catch (_) {}
-      try { c.push({ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }); } catch (_) {}
-      return;
-    }
-    try { msg.content = [{ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }]; } catch (_) {}
-  } catch (_) {}
+function withResponsesPrompt(msg, prompt) {
+  const c = msg.content;
+  if (typeof c === "string") return { ...msg, content: dedupStringAppend(c, prompt) };
+  return { ...msg, content: [...(Array.isArray(c) ? c : []), { type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }] };
 }
 
 // ---- Claude ----
@@ -222,16 +194,15 @@ function injectClaudeSystem(body, prompt) {
     if (Array.isArray(sys)) {
       try { if (sys.some(b => b && b.text === prompt)) return; } catch (_) {}
       const block = { type: CLAUDE_BLOCK.TEXT, text: prompt };
-      let lastCacheIdx = -1;
-      try {
-        for (let i = sys.length - 1; i >= 0; i--) {
-          if (sys[i]?.cache_control) { lastCacheIdx = i; break; }
-        }
-      } catch (_) {}
-      try {
-        if (lastCacheIdx >= 0) sys.splice(lastCacheIdx, 0, block);
-        else sys.push(block);
-      } catch (_) {}
+      let blocks = sys;
+      const last = sys.at(-1);
+      if (last?.cache_control) {
+        // The breakpoint at the end moves along, so it still covers the whole system.
+        const { cache_control, ...rest } = last;
+        block.cache_control = cache_control;
+        blocks = sys.with(-1, rest);
+      }
+      try { body.system = [...blocks, block]; } catch (_) { /* frozen/proxy fail-open */ }
       return;
     }
     // absent/null
@@ -244,7 +215,10 @@ function injectGeminiSystem(body, prompt) {
   try {
     let target = body;
     try {
-      if (body.request && typeof body.request === "object") target = body.request;
+      if (body.request && typeof body.request === "object") {
+        body.request = { ...body.request };
+        target = body.request;
+      }
     } catch (_) {}
     let useSnake = false;
     try { useSnake = Object.prototype.hasOwnProperty.call(target, "system_instruction"); } catch (_) {}
@@ -253,7 +227,7 @@ function injectGeminiSystem(body, prompt) {
     try { sys = target[key]; } catch (_) { sys = undefined; }
     if (sys && Array.isArray(sys.parts)) {
       try { if (sys.parts.some(p => p && p.text === prompt)) return; } catch (_) {}
-      try { sys.parts.push({ text: prompt }); } catch (_) {}
+      try { target[key] = { ...sys, parts: [...sys.parts, { text: prompt }] }; } catch (_) {}
       return;
     }
     try { target[key] = { parts: [{ text: prompt }] }; } catch (_) {}
