@@ -11,9 +11,12 @@
 - Several Discord webhooks per alert
 - Agent limits per provider and per model
 - Guides for limits, resets and peak prices
+- Running conversations stay on the account that holds their prompt cache
 
 ### Fixed
 
+- Claude Code requests to other Claude-format providers keep a stable prompt prefix
+- The last use of a model or key shows the exact time right after midnight
 - Compact requests keep the prompt cache: injected prompts and effort no longer change the cached prefix
 - Tool results of Claude conversations are written to the prompt cache once instead of twice
 - OpenAI-compatible providers report real usage with cached tokens instead of an estimate
