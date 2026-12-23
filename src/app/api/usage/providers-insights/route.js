@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { requireAdmin } from "@/lib/auth/currentUser";
+import { requireUsageViewer } from "@/lib/auth/currentUser";
 import { getProviderConnections, getProviderNodes, getApiKeys } from "@/lib/localDb";
 import { getAdapter } from "@/lib/db/driver.js";
 import {
@@ -466,7 +466,7 @@ function buildResponse(db, { query, nowMs, names }) {
 }
 
 export async function GET(request) {
-  const session = await requireAdmin();
+  const session = await requireUsageViewer();
   if (!session) return fail("Unauthorized", 401);
 
   try {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth/currentUser";
+import { requireUsageViewer } from "@/lib/auth/currentUser";
 import { getAdapter } from "@/lib/db/driver.js";
 import { loadDisplayNames } from "@/lib/overview/names.js";
 import { buildErrorReport, ERROR_PAGE_SIZES, ERROR_PERIODS } from "@/lib/overview/errors.js";
@@ -32,7 +32,7 @@ function parseQuery(params) {
 }
 
 export async function GET(request) {
-  if (!(await requireAdmin())) return fail("Forbidden", 403);
+  if (!(await requireUsageViewer())) return fail("Forbidden", 403);
   const { query, error } = parseQuery(new URL(request.url).searchParams);
   if (error) return fail(error, 400);
   try {
