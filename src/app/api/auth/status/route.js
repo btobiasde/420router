@@ -31,7 +31,7 @@ export async function GET() {
     const samlName = String(session?.samlName || "").trim();
     const samlEmail = String(session?.samlEmail || "").trim();
     const discordName = String(session?.discordName || "").trim();
-    const role = session.role === "user" && session.userId ? "user" : "admin";
+    const role = session.userId && ["user", "operator"].includes(session.role) ? session.role : "admin";
     const username = String(session.username || "").trim();
 
     return NextResponse.json({

@@ -18,7 +18,7 @@ import { writeAudit } from "./audit.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DISCORD_ID = /^\d{15,21}$/;
-const ROLES = ["user", "admin"];
+const ROLES = ["user", "operator", "admin"];
 const SELF_MESSAGE = "You cannot lock, demote or delete your own account";
 const LAST_ADMIN_MESSAGE = "At least one active admin must remain";
 
@@ -119,7 +119,7 @@ export async function createManagedUser(body = {}, actor = null) {
   const role = parseRole(body.role === undefined || body.role === null || body.role === "" ? "user" : body.role);
   if (await getUserByUsername(username)) return { status: 409, error: "Username already exists" };
   const hasPassword = body.password !== undefined && body.password !== null && body.password !== "";
-  if (role === "admin" && !hasPassword) throw new Error("Password is required for admin users");
+  if (role !== "user" && !hasPassword) throw new Error(`Password is required for ${role} users`);
   const password = hasPassword ? parsePassword(body.password) : null;
   let planId = null;
   let limits = null;

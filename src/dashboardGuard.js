@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { safeEqual } from "@/lib/auth/safeEqual.js";
 import { getSettings, validateApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
+import { OPERATOR_HOME, operatorApiAllowed, operatorPageAllowed } from "@/lib/auth/operatorPolicy.js";
 import { verifyDashboardAuthToken, getDashboardAuthSession } from "@/lib/auth/dashboardSession";
 import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
 import { getUserById } from "@/lib/db/repos/usersRepo.js";
@@ -198,14 +199,13 @@ async function sessionRole(request) {
   const session = await getDashboardAuthSession(token);
   if (!session) return null;
   if (!session.userId) {
-    return session.role === "user" ? "invalid" : "admin";
+    return session.role === "user" || session.role === "operator" ? "invalid" : "admin";
   }
   const user = await getUserById(session.userId);
   if (!user || !user.isActive) return "invalid";
   if (user.role !== "admin" && user.loginEnabled === false) return "invalid";
   if ((Number(session.sv) || 0) !== (Number(user.sessionVersion) || 0)) return "invalid";
-  if (user.role === "admin" || user.role === "user") return user.role;
-  return session.role === "user" ? "user" : "admin";
+  return user.role === "admin" || user.role === "operator" ? user.role : "user";
 }
 
 function userApiAllowed(pathname) {
@@ -277,7 +277,7 @@ export async function proxy(request) {
   // Docker hosts can show "MITM will not work here" instead of a bare 403.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
     const role = await sessionRole(request);
-    if (role === "user" || role === "invalid") {
+    if (role === "user" || role === "operator" || role === "invalid") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     const mitmStatusGet = (request.method || "GET").toUpperCase() === "GET" && pathname === "/api/cli-tools/antigravity-mitm";
@@ -290,7 +290,7 @@ export async function proxy(request) {
   if (ALWAYS_PROTECTED.some((p) => pathname.startsWith(p))) {
     if (await hasValidCliToken(request)) return NextResponse.next();
     const role = await sessionRole(request);
-    if (role === "user" || role === "invalid") {
+    if (role === "user" || role === "operator" || role === "invalid") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     if (role === "admin") return NextResponse.next();
@@ -328,6 +328,10 @@ export async function proxy(request) {
     if (role === "user") {
       if (userApiAllowed(pathname)) return NextResponse.next();
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (role === "operator") {
+      if (operatorApiAllowed(pathname, request.method)) return NextResponse.next();
+      return NextResponse.json({ error: "Your role does not allow this", message: "Your role does not allow this" }, { status: 403 });
     }
     if (role === "invalid") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     if (role === "admin" || await isAuthenticated(request)) return NextResponse.next();
@@ -367,6 +371,11 @@ export async function proxy(request) {
         return NextResponse.redirect(new URL("/dashboard/account", request.url));
       }
       return NextResponse.next();
+    }
+
+    if (role === "operator") {
+      if (operatorPageAllowed(pathname)) return NextResponse.next();
+      return NextResponse.redirect(new URL(OPERATOR_HOME, request.url));
     }
 
     // If login not required, allow through

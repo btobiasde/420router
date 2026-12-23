@@ -14,6 +14,7 @@ export async function GET(request, { params }) {
   try {
     const { id } = await params;
     const session = await readSession();
+    if (session?.role === "operator") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     if (session?.role === "user") {
       const loaded = await loadOwnedKey(id);
       if (loaded.status) return NextResponse.json({ error: loaded.error }, { status: loaded.status });
@@ -42,6 +43,7 @@ export async function PUT(request, { params }) {
     const { id } = await params;
     const body = await request.json();
     const session = await readSession();
+    if (session?.role === "operator") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
     if (session?.role === "user") {
       const loaded = await loadOwnedKey(id);
@@ -121,6 +123,7 @@ export async function DELETE(request, { params }) {
   try {
     const { id } = await params;
     const session = await readSession();
+    if (session?.role === "operator") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     if (session?.role === "user") {
       const loaded = await loadOwnedKey(id);
       if (loaded.status) return NextResponse.json({ error: loaded.error }, { status: loaded.status });

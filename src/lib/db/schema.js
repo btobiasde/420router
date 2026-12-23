@@ -120,6 +120,9 @@ export const TABLES = {
       username: "TEXT NOT NULL UNIQUE",
       passwordHash: "TEXT NOT NULL",
       role: "TEXT NOT NULL",
+      // An operator is stored as role "user" plus this flag: a version that does
+      // not know the role treats the login as a plain user, never as an admin.
+      operator: "INTEGER DEFAULT 0",
       planId: "TEXT",
       isActive: "INTEGER DEFAULT 1",
       tokenLimit: "INTEGER",

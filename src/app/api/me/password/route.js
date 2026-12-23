@@ -18,7 +18,7 @@ export async function POST(request) {
     const newPassword = parsePassword(body?.newPassword);
     if (!currentPassword) return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
 
-    if (session.role === "user") {
+    if (session.role !== "admin") {
       const user = await getUserById(session.userId);
       if (!user || !user.isActive) {
         return NextResponse.json({ error: "Account disabled" }, { status: 403 });

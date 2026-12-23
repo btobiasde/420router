@@ -13,7 +13,7 @@ function publicUser(row) {
     username: row.username,
     displayName: row.displayName || null,
     note: row.note || null,
-    role: row.role,
+    role: row.role !== "admin" && row.operator === 1 ? "operator" : row.role,
     planId: row.planId || null,
     isActive: row.isActive === 1 || row.isActive === true,
     loginEnabled: row.loginEnabled === 1 || row.loginEnabled === true,
@@ -129,8 +129,8 @@ export async function createUser({
     updatedAt: now,
   };
   db.run(
-    `INSERT INTO users(id, username, passwordHash, role, planId, isActive, tokenLimit, providerLimits, displayName, note, loginEnabled, limits, createdAt, updatedAt)
-     VALUES(?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users(id, username, passwordHash, role, planId, isActive, tokenLimit, providerLimits, displayName, note, loginEnabled, limits, createdAt, updatedAt, operator)
+     VALUES(?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       user.id,
       user.username,
@@ -145,6 +145,7 @@ export async function createUser({
       user.limits == null ? null : stringifyJson(user.limits),
       user.createdAt,
       user.updatedAt,
+      role === "operator" ? 1 : 0,
     ]
   );
   return getUserById(user.id);
@@ -242,6 +243,7 @@ export async function updateManagedUser(id, patch = {}, password, { bumpSession 
   const currentRole = current.role === "admin" ? "admin" : "user";
   const currentLogin = current.loginEnabled === 1 || current.loginEnabled === true;
   const nextRole = has("role") ? (patch.role === "admin" ? "admin" : "user") : currentRole;
+  const nextOperator = nextRole !== "admin" && (has("role") ? patch.role === "operator" : current.operator === 1);
   let nextLogin;
   if (nextRole === "admin") {
     nextLogin = true;
@@ -271,7 +273,7 @@ export async function updateManagedUser(id, patch = {}, password, { bumpSession 
   const nextUsername = has("username") ? patch.username : current.username;
   const nextVersion = (Number(current.sessionVersion) || 0) + (bumpSession ? 1 : 0);
   db.run(
-    `UPDATE users SET username = ?, role = ?, planId = ?, isActive = ?, displayName = ?, loginEnabled = ?, limits = ?, passwordHash = ?, sessionVersion = ?, updatedAt = ? WHERE id = ?`,
+    `UPDATE users SET username = ?, role = ?, planId = ?, isActive = ?, displayName = ?, loginEnabled = ?, limits = ?, passwordHash = ?, sessionVersion = ?, updatedAt = ?, operator = ? WHERE id = ?`,
     [
       nextUsername,
       nextRole,
@@ -283,6 +285,7 @@ export async function updateManagedUser(id, patch = {}, password, { bumpSession 
       nextHash,
       nextVersion,
       new Date().toISOString(),
+      nextOperator ? 1 : 0,
       id,
     ]
   );

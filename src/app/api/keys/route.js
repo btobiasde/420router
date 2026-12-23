@@ -64,6 +64,7 @@ async function withUsage(rows) {
 export async function GET() {
   try {
     const session = await readSession();
+    if (session?.role === "operator") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     if (session?.role === "user") {
       const { getApiKeysByOwner } = await import("@/lib/db/repos/apiKeysRepo.js");
       const keys = await getApiKeysByOwner(session.userId);
@@ -82,6 +83,7 @@ export async function GET() {
 export async function POST(request) {
   try {
     const session = await readSession();
+    if (session?.role === "operator") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     const body = await request.json();
     const machineId = await getConsistentMachineId();
 

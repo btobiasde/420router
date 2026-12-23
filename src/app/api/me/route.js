@@ -10,7 +10,7 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   let user = null;
-  if (session.role === "user") {
+  if (session.role !== "admin") {
     user = await getUserById(session.userId);
     if (!user || !user.isActive) {
       return NextResponse.json({ error: "Account disabled" }, { status: 403 });
