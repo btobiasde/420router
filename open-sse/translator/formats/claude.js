@@ -8,7 +8,7 @@ import { isValidClaudeSignature } from "../../utils/claudeSignature.js";
 import { PROVIDERS } from "../../providers/index.js";
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { isDeepSeekModel } from "../../providers/models/helpers.js";
-import { DEFAULT_MAX_TOKENS } from "../../config/runtimeConfig.js";
+import { DEFAULT_MAX_TOKENS, DEFAULT_MIN_TOKENS } from "../../config/runtimeConfig.js";
 
 const CACHE_CONTROL_5M = { type: "ephemeral" };
 const CACHE_CONTROL_1H = { type: "ephemeral", ttl: "1h" };
@@ -690,6 +690,10 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   // conservative 64000 default.
   if (body.max_tokens) {
     const ceiling = modelCaps.maxOutput || DEFAULT_MAX_TOKENS;
+    // Kilo Code and OpenCode cap every answer at 32000 tokens, thinking included. A file
+    // written in one tool call is cut there, Anthropic drops the unfinished arguments,
+    // and the agent repeats the same call. Such requests get the model's full limit.
+    if (provider === "claude" && body.tools?.length && body.max_tokens === DEFAULT_MIN_TOKENS) body.max_tokens = ceiling;
     if (body.max_tokens > ceiling) body.max_tokens = ceiling;
 
     // Reconcile against thinking budget. applyThinking (thinkingUnified.js) runs
