@@ -12,9 +12,21 @@
 - Agent limits per provider and per model
 - Guides for limits, resets and peak prices
 - Running conversations stay on the account that holds their prompt cache
+- Share links can be created, shown again, extended and revoked from the Endpoint page
+- Share page with a chart by model, cache hit rate, token mix and a 24 hour view
+- Operator role: sees usage and combos and adds providers, but cannot delete or change anything
+- Guide for share links and operators
+- About page in the settings with version, license and credits
+
+### Changed
+
+- The 420router name in the sidebar opens the repository
 
 ### Fixed
 
+- Reroute rules can point at custom providers by their prefix
+- The share page can be scrolled
+- The menu of an API key is no longer cut off in short lists
 - Changing the effort inside a Claude conversation no longer throws away its prompt cache
 - Kilo Code and OpenCode get Claude's full output limit, so large files are no longer cut at 32,000 tokens
 - OpenAI clients see `length` when a Claude answer ends because the context window is full
