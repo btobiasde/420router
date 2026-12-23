@@ -550,6 +550,12 @@ export function formatCost(cost) {
  * @param {number} [atMs] time of the request, selects the peak or off-peak rates
  * @returns {number} cost in dollars
  */
+// Totals without the 5m/1h split: on Anthropic itself the router sets every cache
+// breakpoint to 1h, see translator/formats/claude.js.
+export function assumedOneHourWrites(provider, cacheWriteTokens) {
+  return provider === "claude" ? cacheWriteTokens || 0 : 0;
+}
+
 export function calculateCostFromTokens(tokens, pricing, atMs = Date.now()) {
   if (!tokens || !pricing) return 0;
 

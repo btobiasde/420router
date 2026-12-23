@@ -9,7 +9,7 @@ import {
   getLiveTimings,
   getLiveRingOldestAt,
 } from "./liveSessions.js";
-import { getPricingForModel, calculateCostFromTokens } from "../providers/pricing.js";
+import { getPricingForModel, calculateCostFromTokens, assumedOneHourWrites } from "../providers/pricing.js";
 import { getRouterHealth } from "./routerHealth.js";
 
 const OTHER_KEY = "__other";
@@ -75,6 +75,7 @@ function rowCost(row, pricingCache = null) {
       prompt_tokens: row.contextTokens || 0,
       cached_tokens: row.cacheReadTokens || 0,
       cache_creation_input_tokens: row.cacheWriteTokens || 0,
+      cache_creation_1h_input_tokens: assumedOneHourWrites(row.provider, row.cacheWriteTokens),
       completion_tokens: row.outTokens || 0,
     },
     pricing,

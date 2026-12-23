@@ -6,7 +6,7 @@ import { getProviderNodes } from "@/lib/db/repos/nodesRepo.js";
 import { getProviderByAlias, AI_PROVIDERS } from "@/shared/constants/providers";
 import { listSessions, getSession, listInstructions, drainStatus, summarizeTimings } from "open-sse/services/liveSessions.js";
 import { getRouterHealth } from "open-sse/services/routerHealth.js";
-import { getPricingForModel, calculateCostFromTokens } from "open-sse/providers/pricing.js";
+import { getPricingForModel, calculateCostFromTokens, assumedOneHourWrites } from "open-sse/providers/pricing.js";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,7 @@ function costOf(s) {
     prompt_tokens: s.promptTokens,
     cached_tokens: s.cacheReadTokens,
     cache_creation_input_tokens: s.cacheWriteTokens,
+    cache_creation_1h_input_tokens: assumedOneHourWrites(s.provider, s.cacheWriteTokens),
     completion_tokens: s.outputTokens,
   }, pricing, s.lastSeenAt);
 }
