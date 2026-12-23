@@ -24,6 +24,7 @@
 
 ### Fixed
 
+- Claude Code no longer stops with "The response stream was malformed": keep-alive pings are only sent between two events
 - Reroute rules can point at custom providers by their prefix
 - The share page can be scrolled
 - The menu of an API key is no longer cut off in short lists
