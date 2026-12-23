@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- Changing the effort inside a Claude conversation no longer throws away its prompt cache
+- Kilo Code and OpenCode get Claude's full output limit, so large files are no longer cut at 32,000 tokens
+- OpenAI clients see `length` when a Claude answer ends because the context window is full
 - Custom prompts with blank lines are no longer added again on every retry
 - Custom prompts always follow the client's own system prompt, so the prompt cache stays valid
 - The error page lists requests rejected by a key limit or an agent limit
