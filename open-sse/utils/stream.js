@@ -317,6 +317,13 @@ export function createSSEStream(options = {}) {
                 accumulatedThinking += reasoning;
               }
 
+              // Anthropic events of a same-format passthrough: without them a cut-off answer
+              // was booked with the output count of message_start.
+              const claudeDelta = parsed.type === "content_block_delta" ? parsed.delta : null;
+              if (typeof claudeDelta?.text === "string") { totalContentLength += claudeDelta.text.length; accumulatedContent += claudeDelta.text; }
+              if (typeof claudeDelta?.thinking === "string") { totalContentLength += claudeDelta.thinking.length; accumulatedThinking += claudeDelta.thinking; }
+              if (typeof claudeDelta?.partial_json === "string") totalContentLength += claudeDelta.partial_json.length;
+
               const extracted = extractUsage(parsed);
               if (extracted) {
                 usage = mergeUsage(usage, extracted);
