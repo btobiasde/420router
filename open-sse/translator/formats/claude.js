@@ -4,7 +4,7 @@ import { ROLE, CLAUDE_BLOCK } from "../schema/index.js";
 import { adjustMaxTokens } from "./maxTokens.js";
 import { applyCloaking, stripBillingHeader } from "../../utils/claudeCloaking.js";
 import { resolveSessionId } from "../../utils/sessionManager.js";
-import { isValidClaudeSignature } from "../../utils/claudeSignature.js";
+import { isValidClaudeSignature, isChainedClaudeSignature } from "../../utils/claudeSignature.js";
 import { PROVIDERS } from "../../providers/index.js";
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { isDeepSeekModel } from "../../providers/models/helpers.js";
@@ -177,6 +177,29 @@ function isAdaptiveThinkingUnsupported(model = "") {
   if (!/haiku/i.test(model)) return false;
   const m = String(model).match(/haiku[-._]?(\d+)|(?<![\d.])(\d+)(?:[-._]\d+)?[-._]?haiku/i);
   return m ? Number(m[1] || m[2]) < 5 : true;
+}
+
+// Anthropic returns most thinking blocks without text; the reasoning is in the
+// signature (redacted_thinking: in `data`). Such a block belongs in the history.
+function isSignedByClaude(block) {
+  return isValidClaudeSignature(block.signature ?? block.data);
+}
+
+// These models check that nothing in front of a thinking block has changed since they
+// wrote it and answer 400 otherwise. Clients do change their history (Kilo Code clears
+// old tool outputs), so Anthropic is asked to leave out the affected blocks instead.
+const HISTORY_CHECK_MODELS = /claude-(?:(?:fable|mythos)-5[-.][12]|(?:opus|sonnet)-5[-.][56]|haiku-5[-.]5)(?!\d)/i;
+
+export function tolerateHistoryEdits(body, provider) {
+  if (provider !== "claude" || !HISTORY_CHECK_MODELS.test(body?.model || "")) return;
+  const { thinking } = body;
+  if (thinking ? thinking.type !== "adaptive" || thinking.block_binding : !hasThinkingBlock(body)) return;
+  body.thinking = { type: "adaptive", ...thinking, block_binding: { prefix_mismatch_behavior: "drop_block" } };
+}
+
+function hasThinkingBlock(body) {
+  return !!body.messages?.some((msg) => Array.isArray(msg?.content)
+    && msg.content.some((block) => block?.type === CLAUDE_BLOCK.THINKING || block?.type === CLAUDE_BLOCK.REDACTED_THINKING));
 }
 
 function handlesThinkingBlocks(provider) {
@@ -431,6 +454,7 @@ export function normalizeClaudePassthrough(body, model = "", provider = null) {
   // 5. Drop thinking blocks whose signature is not Claude's (combo mixes models,
   // so foreign signatures leak into history and Anthropic rejects them).
   const thinkingEnabled = body.thinking?.type === "enabled";
+  const isClaudeNative = provider === "claude";
   const droppedServerToolUseIds = new Set();
   if (Array.isArray(body.messages)) {
     for (const msg of body.messages) {
@@ -440,7 +464,9 @@ export function normalizeClaudePassthrough(body, model = "", provider = null) {
       const kept = [];
       for (const block of msg.content) {
         if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) {
-          if (isValidClaudeSignature(block.signature)) {
+          // Other endpoints reject blocks without text. A history with only some of the
+          // chained blocks is invalid, so they get none of them.
+          if (isClaudeNative ? isSignedByClaude(block) : isValidClaudeSignature(block.signature) && !isChainedClaudeSignature(block.signature)) {
             hasKeptThinking = true;
             kept.push(block);
           }
@@ -479,16 +505,16 @@ export function normalizeClaudePassthrough(body, model = "", provider = null) {
   // Anthropic rejects `messages.N.content` blocks with empty text (400
   // "text content blocks must be non-empty"); a message whose blocks were all
   // stripped above must be dropped, not padded with an empty placeholder.
-  // The same applies to thinking blocks: Anthropic rejects a block with no visible
-  // text (400 "each thinking block must contain non-whitespace thinking"), and such
-  // a block rides along in the client's replayed history on every later turn.
+  // Other Claude-format endpoints also reject thinking blocks with no visible text
+  // (400 "each thinking block must contain non-whitespace thinking"), and such a block
+  // rides along in the client's replayed history on every later turn.
   if (Array.isArray(body.messages)) {
     body.messages = body.messages.filter(msg => {
       if (typeof msg.content === "string") return msg.content.trim().length > 0;
       if (!Array.isArray(msg.content)) return true;
       msg.content = msg.content.filter(block =>
         !(block?.type === CLAUDE_BLOCK.TEXT && !String(block.text ?? "").trim())
-        && !(block?.type === CLAUDE_BLOCK.THINKING && !String(block.thinking ?? "").trim()));
+        && !(!isClaudeNative && block?.type === CLAUDE_BLOCK.THINKING && !String(block.thinking ?? "").trim()));
       return msg.content.length > 0;
     });
     body.messages = ensureTrailingUserTurn(body.messages, originalLastRole);
@@ -817,21 +843,23 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           // anthropic-compatible: replace with default (safe fallback for lenient upstreams).
           // DeepSeek (official + opencode-go models): keep existing thinking as-is;
           // add an unsigned placeholder only if missing.
-          // Every branch: a block with no visible thinking text goes — the upstream
-          // Messages API rejects it outright (400 "each thinking block must contain
+          // Except for Claude native, a block with no visible thinking text goes: those
+          // endpoints reject it outright (400 "each thinking block must contain
           // non-whitespace thinking"), and a valid signature does not save it.
           const isClaudeNative = provider === "claude";
           const kept = [];
           for (const block of msg.content) {
             const isThinking = block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING;
             if (isThinking) {
-              if (!String(block.thinking ?? "").trim()) continue;
               if (isClaudeNative) {
-                if (isValidClaudeSignature(block.signature)) {
+                if (isSignedByClaude(block)) {
                   hasKeptThinking = true;
                   kept.push(block);
                 }
-              } else if (deepSeekServed) {
+                continue;
+              }
+              if (!String(block.thinking ?? "").trim()) continue;
+              if (deepSeekServed) {
                 hasKeptThinking = true;
                 kept.push(block);
               } else {

@@ -74,6 +74,9 @@ const ANTHROPIC_BETA_REDACT_THINKING = "redact-thinking-2026-02-12";
 // Effort set by a system message inside messages[] (keeps the prompt cache).
 const ANTHROPIC_BETA_MESSAGE_EFFORT = "mid-conversation-output-config-2026-07-01";
 
+// `thinking.block_binding`: what happens to thinking blocks whose history changed.
+const ANTHROPIC_BETA_BLOCK_BINDING = "thinking-binding-controls-2026-08-01";
+
 export function wantsThinkingSummaries(body) {
   return body?.thinking?.display === "summarized";
 }
@@ -82,6 +85,7 @@ export function selectAnthropicBeta(model = "", body = null) {
   const flags = ANTHROPIC_BETA_BASE.filter((flag) => flag !== ANTHROPIC_BETA_REDACT_THINKING || !wantsThinkingSummaries(body));
   if (/^claude-(opus|sonnet)/.test(model)) flags.push(...ANTHROPIC_BETA_HEAVY_AGENT);
   if (body?.messages?.some?.((msg) => msg?.role === "system" && msg.output_config)) flags.push(ANTHROPIC_BETA_MESSAGE_EFFORT);
+  if (body?.thinking?.block_binding) flags.push(ANTHROPIC_BETA_BLOCK_BINDING);
   return flags.join(",");
 }
 

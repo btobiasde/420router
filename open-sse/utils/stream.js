@@ -35,6 +35,12 @@ function shouldStabilizeGLMResponses({ sourceFormat, targetFormat, model }) {
 // forever when the upstream stalls with no usage trailer and no [DONE].
 const PENDING_COMPLETION_FLUSH_MS = 3000;
 
+// Anthropic lists thinking blocks it left out because the history before them changed.
+function logDroppedThinking(message) {
+  const dropped = message?.input_transformations?.filter?.((t) => t?.type === "thinking_dropped") || [];
+  if (dropped.length) console.log(`[THINKING] ${message.model} | ${dropped.length} block(s) left out: ${[...new Set(dropped.map((t) => t.reason))].join(", ")}`);
+}
+
 /**
  * Create unified SSE transform stream
  * @param {object} options
@@ -223,6 +229,8 @@ export function createSSEStream(options = {}) {
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() !== "[DONE]") {
             try {
               let parsed = JSON.parse(trimmed.slice(5).trim());
+
+              if (parsed.type === "message_start") logDroppedThinking(parsed.message);
 
               const idFixed = fixInvalidId(parsed);
 
