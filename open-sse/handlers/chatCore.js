@@ -552,12 +552,12 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Most executors return their registry format. Cursor AgentService is an
   // exception: it is decoded by the executor into OpenAI-compatible output.
   let providerResponseFormat = targetFormat;
+  // Anthropic sends no headers on a non-streaming call until the whole answer
+  // is generated, so a long Fable/xhigh turn ran into the header timeout
+  // ("502 fetch connect timeout") and was retried every 3 min without end.
+  // Stream upstream instead; the non-streaming handler rebuilds the JSON.
+  const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic"));
   try {
-    // Anthropic sends no headers on a non-streaming call until the whole answer
-    // is generated, so a long Fable/xhigh turn ran into the header timeout
-    // ("502 fetch connect timeout") and was retried every 3 min without end.
-    // Stream upstream instead; the non-streaming handler rebuilds the JSON.
-    const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic"));
     if (upstreamStream && !stream) translatedBody.stream = true;
     const result = await executor.execute({
       model,
@@ -688,7 +688,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
           const retryResult = await executor.execute({
             model,
             body: translatedBody,
-            stream,
+            // Same mode as the first call: the body already says stream for Claude.
+            stream: upstreamStream,
             credentials,
             providerSessionId: sessionSeed,
             clientTool,
