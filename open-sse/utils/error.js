@@ -1,3 +1,4 @@
+import { parseAnthropicRateLimit } from "../services/claudeRateLimit.js";
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
 
 /**
@@ -85,6 +86,32 @@ export function googleRpcMessage(bodyText, fallback = "", subscriptionHint = "")
   } catch {
     return { message: base || bodyText, retryAfter: undefined };
   }
+}
+
+const EMPTY_MESSAGE = /^\s*(error)?\s*$/i;
+
+/**
+ * Text for the error log. Anthropic answers a subscription limit with the bare
+ * message "Error"; which limit was hit and until when is only in the headers.
+ */
+export function describeUpstreamError(message, status, headers, nowMs = Date.now()) {
+  const raw = typeof message === "string" ? message : JSON.stringify(message ?? "");
+  let detail = raw;
+  let type = null;
+  try {
+    const json = JSON.parse(raw);
+    detail = json?.error?.message ?? json?.message ?? (typeof json?.error === "string" ? json.error : raw);
+    type = json?.error?.type || null;
+  } catch { /* plain text */ }
+  if (typeof detail !== "string" || !EMPTY_MESSAGE.test(detail)) return raw;
+
+  const limit = parseAnthropicRateLimit(headers, status, nowMs);
+  if (limit) {
+    const minutes = Math.max(1, Math.ceil((limit.resetsAtMs - nowMs) / 60000));
+    const wait = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+    return `Rate limited${limit.claim ? ` (${limit.claim})` : ""}, resets in ${wait}`;
+  }
+  return `HTTP ${status}${type ? ` ${type}` : ""} without a message from the provider`;
 }
 
 export async function parseUpstreamError(response, executor = null) {

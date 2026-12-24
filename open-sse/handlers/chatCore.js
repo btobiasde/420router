@@ -9,7 +9,7 @@ import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
 import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
-import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
+import { createErrorResult, describeUpstreamError, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
 import { HTTP_STATUS, TOKEN_SAVER_HEADER, PENDING_SLOT_MAX_MS } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
@@ -716,7 +716,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     streamController.handleComplete();
     sessionHandle.end({ ok: false });
     const { statusCode, message, resetsAtMs, lockScope } = await parseUpstreamError(providerResponse, executor);
-    recordFailure(statusCode, message);
+    recordFailure(statusCode, describeUpstreamError(message, statusCode, providerResponse.headers));
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${statusCode}` }).catch(() => { });
     saveRequestDetail(buildRequestDetail({
       provider, model, connectionId, requestedModel: originalModel, clientTool, clientIp: extractClientIp(clientRawRequest?.headers),
