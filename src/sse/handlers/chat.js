@@ -75,11 +75,14 @@ function agentLimitResponse({ scope, running, max }) {
   });
 }
 
-// nginx stamps the time it received the request header ($msec) as
-// X-Request-Start: t=<seconds.millis>. Request start -> router start is the
-// body upload plus proxy hop; absent header -> null.
+// nginx buffers the body before it calls the router, so its headers are written
+// after the upload. X-Upload-Time carries $request_time at that moment: seconds
+// since the first byte of the request, which is the upload itself. Without it,
+// X-Request-Start (t=<seconds.millis>, $msec) only shows the hop from nginx.
 const MAX_UPLOAD_MS = 10 * 60 * 1000;
 function uploadMsFrom(request, receivedAt) {
+  const elapsed = Number(request?.headers?.get?.("x-upload-time"));
+  if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed * 1000 < MAX_UPLOAD_MS) return Math.round(elapsed * 1000);
   const raw = request?.headers?.get?.("x-request-start") || "";
   const m = raw.match(/t=(\d+(?:\.\d+)?)/);
   if (!m) return null;
