@@ -110,7 +110,8 @@ export async function handleChat(request, clientRawRequest = null) {
   if (!clientRawRequest) {
     const url = new URL(request.url);
     clientRawRequest = {
-      endpoint: url.pathname,
+      // A base URL that already ends in /v1 gives /v1/v1/...: one endpoint in the stats.
+      endpoint: url.pathname.replace(/^\/v1\/v1\//, "/v1/"),
       body,
       headers: Object.fromEntries(request.headers.entries())
     };
