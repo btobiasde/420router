@@ -6,6 +6,7 @@ import Drawer from "@/shared/components/Drawer";
 import { EmptyState, Skeleton } from "@/shared/components/ui";
 import { fmtRelative, fmtTokens } from "../../insights/format";
 import { PHASES, TONE_CLASS, fmtMs, fmtTps, verdict } from "../speed";
+import { rewriteCauseText } from "./rewriteCauses";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 
 const REFRESH_MS = 5000;
@@ -163,6 +164,32 @@ export default function SessionDetailDrawer({ sessionId, onClose }) {
           <p className="text-[11px] text-muted">
             Router is time the router adds (checks, translation, prompts). Wait is time spent on account limits or fallbacks. First token is Anthropic reading the context; long values mostly mean a large context or a cache miss. Upload shows when the server stamps request start.
           </p>
+
+          {!!data.rewriteLog?.length && (
+            <div className="flex flex-col gap-2">
+              <span className="ui-kicker">Cache rewrites</span>
+              <div className="flex flex-col gap-1.5">
+                {[...data.rewriteLog].reverse().map((r, i) => (
+                  <div key={`${r.at}-${i}`} className="flex flex-col gap-0.5 bg-w-5 px-3 py-2">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="whitespace-nowrap font-mono text-[11px] text-w-70" title={new Date(r.at).toLocaleString()}>{new Date(r.at).toLocaleTimeString()}</span>
+                      <span className="break-all font-mono text-xs text-w-90">{r.model || "-"}</span>
+                      <span className="text-[11px] text-muted">{fmtTokens(r.writeTokens)} written · {fmtTokens(r.readTokens)} read</span>
+                      <span className="text-xs text-w-70">{rewriteCauseText(r.cause)}</span>
+                    </div>
+                    {(r.where || typeof r.idleMs === "number") && (
+                      <span className="break-words text-[11px] text-muted">
+                        {[
+                          r.where ? `at ${r.where}${typeof r.sizeBefore === "number" && typeof r.sizeNow === "number" ? ` (${r.sizeBefore} -> ${r.sizeNow} chars)` : ""}` : null,
+                          typeof r.idleMs === "number" ? `${Math.round(r.idleMs / 60000)} min since the previous request` : null,
+                        ].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
     </Drawer>

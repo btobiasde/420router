@@ -7,6 +7,7 @@ import { fmtPct, fmtRelative, fmtTokens, fmtUsd } from "../insights/format";
 import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 import SessionDetailDrawer from "./components/SessionDetailDrawer";
+import { summarizeRewriteCauses } from "./components/rewriteCauses";
 import { TONE_CLASS, fmtMs, fmtTps, verdict } from "./speed";
 
 const REFRESH_MS = 5000;
@@ -279,6 +280,7 @@ function SessionRow({ s, instructions, onMessage, onOpen }) {
     };
   }, [menuOpen, s.id]);
   const messagesWaiting = pending > 0 ? `${pending} message${pending === 1 ? "" : "s"} waiting` : delivered > 0 ? `${delivered} message${delivered === 1 ? "" : "s"} sent` : null;
+  const rewriteSummary = summarizeRewriteCauses(s.rewriteCauses);
 
   return (
     <tr className="border-t border-w-5 align-top ">
@@ -312,7 +314,7 @@ function SessionRow({ s, instructions, onMessage, onOpen }) {
         <div className="flex flex-col items-end">
           <span className="text-w-90">{s.cacheHitRate == null ? "-" : fmtPct(s.cacheHitRate)}</span>
           {s.rewrites > 0 && (
-            <Tooltip text="Rewrites: cache writes above 30k tokens or 30% of the prompt. The prompt cache is rebuilt on every such step.">
+            <Tooltip text={`Rewrites: cache writes above 30k tokens or 30% of the prompt. The prompt cache is rebuilt on every such step.${rewriteSummary ? ` Causes: ${rewriteSummary}.` : ""}`}>
               <span tabIndex={0} className="inline-flex items-center gap-1 text-[11px] text-warning underline decoration-dotted underline-offset-2">
                 {s.rewrites} rewrite{s.rewrites === 1 ? "" : "s"}
               </span>
