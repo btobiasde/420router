@@ -139,3 +139,28 @@ export function listErrors(db, filter, { limit, offset }) {
   const where = errorWhere(filter);
   return db.all(`SELECT * FROM requestErrors ${where.sql} ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`, [...where.params, limit, offset]);
 }
+
+// Models the provider last rejected as gone: newest 404/410 attempt per provider
+// and model, with no successful request after it.
+export async function getGoneModels(sinceMs) {
+  const db = await getAdapter();
+  const rows = db.all(
+    `SELECT provider, model, status, message, timestamp AS at FROM requestErrors WHERE timestamp >= ? AND status IN (404, 410) ORDER BY timestamp DESC`,
+    [new Date(sinceMs).toISOString()]
+  );
+  const gone = new Map();
+  for (const row of rows) {
+    const model = String(row.model || "").trim();
+    if (!model || model === "-") continue;
+    const key = `${row.provider}|${model}`;
+    if (gone.has(key)) continue;
+    if (Number(row.status) === 404 && !/model|deprecat|not found|no longer|does not exist|retired/i.test(String(row.message || ""))) continue;
+    gone.set(key, { provider: row.provider, model, status: row.status, message: row.message, at: row.at });
+  }
+  const out = [];
+  for (const row of gone.values()) {
+    const ok = db.get(`SELECT 1 AS ok FROM usageHistory WHERE timestamp > ? AND provider = ? AND model = ? LIMIT 1`, [row.at, row.provider, row.model]);
+    if (!ok) out.push(row);
+  }
+  return out;
+}

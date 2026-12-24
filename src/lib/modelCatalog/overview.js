@@ -260,12 +260,12 @@ const byUsage = (a, b) => b.requests7d - a.requests7d
 
 // Makers keep retired ids alive as aliases with a fresh date (deepseek-v4-flash
 // next to v4.1), so the version in the id decides before the date.
-function versionOf(model) {
+export function versionOf(model) {
   const match = /(?:^|-|[a-z])(\d{1,2})(?:-(\d{1,2}))?(?=-|$)/.exec(modelKey(model));
   return match ? Number(match[1]) * 100 + Number(match[2] || 0) : 0;
 }
 
-function isNewer(entry, hit) {
+export function isNewer(entry, hit) {
   const version = versionOf(entry.model) - versionOf(hit.model);
   if (version) return version > 0;
   if (entry.releaseDate !== hit.releaseDate) return entry.releaseDate > hit.releaseDate;
@@ -330,3 +330,5 @@ export async function getModelsOverview({ all = false } = {}) {
     catalogSyncedAt: syncedAt,
   };
 }
+
+export async function getRoutableEntries() { return (await collected()).entries; }

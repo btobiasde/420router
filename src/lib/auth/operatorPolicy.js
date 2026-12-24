@@ -21,7 +21,7 @@ const API_RULES = [
   route(["GET"], "/api/insights(?:/limits)?"),
 
   route(["GET"], "/api/combos"),
-  route(["GET"], `/api/combos/(?!presets)${ID}`),
+  route(["GET"], `/api/combos/(?!presets|upgrades)${ID}`),
 
   route(["GET", "POST"], "/api/providers"),
   route(["GET"], "/api/providers/(?:client|suggested-models|kilo/free-models)"),
