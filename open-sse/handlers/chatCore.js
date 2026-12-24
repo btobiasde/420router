@@ -3,6 +3,7 @@ import { translateRequest } from "../translator/index.js";
 import { applyThinking, extractThinking, stripThinkingSuffix } from "../translator/concerns/thinkingUnified.js";
 import { FORMATS } from "../translator/formats.js";
 import { normalizeClaudePassthrough, isClaudeCompactRequest, anchorClaudeCache, keepEffortCached } from "../translator/formats/claude.js";
+import { anchorClearedHistory } from "../services/clearedHistoryCache.js";
 import { createStreamController } from "../utils/streamHandler.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
@@ -410,6 +411,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Pin cache breakpoints to the final body — every saver above can reshape
   // system/tools/messages, and a stale anchor costs a full prefix rewrite.
   if (passthrough && clientTool === "claude") anchorClaudeCache(translatedBody, provider);
+  if (!passthrough && !probe && provider === "claude" && finalFormat === FORMATS.CLAUDE && anchorClearedHistory(translatedBody, liveSession?.id)) {
+    log?.info?.("CACHE", `${provider}/${model} | client cleared more tool outputs, reading the cache up to the previous end`);
+  }
   if (finalFormat === FORMATS.CLAUDE && !probe) keepEffortCached(translatedBody, provider, liveSession?.id);
 
   // Diagnostics only (PREFIX_PROBE=1): log where consecutive requests of one
