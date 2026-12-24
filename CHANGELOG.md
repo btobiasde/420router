@@ -1,6 +1,175 @@
 # Changelog
 
-## Unreleased
+## 1.10.0 (2026-12-24)
+
+### Added
+
+- Cache keep-alive: the router can repeat the last request of a large Claude conversation shortly before its cache expires, with settings, statistics and controls per conversation on the Sessions page (off by default)
+- Guide for prompt caching
+
+### Changed
+
+- A large new tool result is no longer counted as an unexplained cache rewrite
+
+### Fixed
+
+- The Errors page names the Claude limit and its reset instead of just "Error"
+- A missing or retired model no longer marks the whole account as unavailable
+
+## 1.9.0 (2026-12-24)
+
+### Added
+
+- Combos and aliases that point to an older or retired model get a suggestion on the Combos page, with one click to switch or ignore
+
+## 1.8.0 (2026-12-24)
+
+### Added
+
+- Sessions show why a conversation was written to the prompt cache again
+
+### Changed
+
+- Clients receive the token counts of the provider unchanged, without the 2000 extra input tokens
+- Heartbeats and dropped thinking blocks are logged less often
+
+### Fixed
+
+- Claude answers that the client cut off are booked with their received output instead of one token
+- The upload time of a request includes the upload when a reverse proxy buffers it (`X-Upload-Time`)
+- Requests to `/v1/v1/...` no longer appear as a second endpoint
+- The retry after a token refresh keeps the stream mode of the first attempt
+
+## 1.7.3 (2026-12-24)
+
+### Fixed
+
+- Thinking blocks of newer Claude models stay in the conversation history
+
+## 1.7.2 (2026-12-24)
+
+### Fixed
+
+- The prompt cache survives when Kilo Code or OpenCode clear old tool outputs
+
+## 1.7.1 (2026-12-24)
+
+### Fixed
+
+- Claude Code no longer stops with "The response stream was malformed": keep-alive pings are only sent between two events
+
+## 1.7.0 (2026-12-23)
+
+### Added
+
+- Operators see the account limits read-only
+
+## 1.6.0 (2026-12-23)
+
+### Added
+
+- About page in the settings with version, license and credits
+
+### Changed
+
+- The 420router name in the sidebar opens the repository
+
+## 1.5.0 (2026-12-23)
+
+### Added
+
+- Share links can be created, shown again, extended and revoked from the Endpoint page
+- Share page with a chart by model, cache hit rate, token mix and a 24 hour view
+- Operator role: sees usage and combos and adds providers, but cannot delete or change anything
+- Guide for share links and operators
+
+### Fixed
+
+- The share page can be scrolled
+- The menu of an API key is no longer cut off in short lists
+
+## 1.4.6 (2026-12-23)
+
+### Fixed
+
+- Reroute rules can point at custom providers by their prefix
+
+## 1.4.5 (2026-12-23)
+
+### Fixed
+
+- Changing the effort inside a Claude conversation no longer throws away its prompt cache
+- Kilo Code and OpenCode get Claude's full output limit, so large files are no longer cut at 32,000 tokens
+- OpenAI clients see `length` when a Claude answer ends because the context window is full
+
+## 1.4.4 (2026-12-23)
+
+### Fixed
+
+- Custom prompts with blank lines are no longer added again on every retry
+- Custom prompts always follow the client's own system prompt, so the prompt cache stays valid
+- The error page lists requests rejected by a key limit or an agent limit
+
+## 1.4.3 (2026-12-23)
+
+### Fixed
+
+- Requests that are cancelled or break off mid-stream now appear in usage, costs and limits
+- Requests cancelled by the client no longer count as failed in the session list
+
+## 1.4.2 (2026-12-23)
+
+### Fixed
+
+- One-hour cache writes of Claude are billed at their real price, twice the input price
+
+## 1.4.1 (2026-12-23)
+
+### Fixed
+
+- Claude clients see real token counts on OpenAI-compatible providers, so automatic compaction starts at the right time
+
+## 1.4.0 (2026-12-23)
+
+### Added
+
+- Running conversations stay on the account that holds their prompt cache
+
+### Fixed
+
+- Claude Code requests to other Claude-format providers keep a stable prompt prefix
+- The last use of a model or key shows the exact time right after midnight
+
+## 1.3.4 (2026-12-23)
+
+### Added
+
+- Guides for limits, resets and peak prices
+
+### Fixed
+
+- Spend limits and model restrictions written with a router id such as `cc/claude-opus-5-6` now apply
+
+## 1.3.3 (2026-12-23)
+
+### Fixed
+
+- Tool results of Claude conversations are written to the prompt cache once instead of twice
+
+## 1.3.2 (2026-12-23)
+
+### Fixed
+
+- Compact requests keep the prompt cache: injected prompts and effort no longer change the cached prefix
+- OpenAI-compatible providers report real usage with cached tokens instead of an estimate
+
+## 1.3.1 (2026-12-22)
+
+### Fixed
+
+- Background services start with the server instead of with the first dashboard visit
+
+## 1.3.0 (2026-12-22)
 
 ### Added
 
@@ -9,46 +178,19 @@
 - Models page with copyable ids, pinned models and new releases
 - Event log for limit resets and reset tokens of Claude and Codex accounts
 - Several Discord webhooks per alert
-- Agent limits per provider and per model
-- Guides for limits, resets and peak prices
-- Running conversations stay on the account that holds their prompt cache
-- Share links can be created, shown again, extended and revoked from the Endpoint page
-- Share page with a chart by model, cache hit rate, token mix and a 24 hour view
-- Operator role: sees usage and combos and adds providers, but cannot delete or change anything
-- Guide for share links and operators
-- About page in the settings with version, license and credits
-
-### Changed
-
-- The 420router name in the sidebar opens the repository
 
 ### Fixed
 
-- Claude Code no longer stops with "The response stream was malformed": keep-alive pings are only sent between two events
-- Reroute rules can point at custom providers by their prefix
-- The share page can be scrolled
-- The menu of an API key is no longer cut off in short lists
-- Changing the effort inside a Claude conversation no longer throws away its prompt cache
-- Kilo Code and OpenCode get Claude's full output limit, so large files are no longer cut at 32,000 tokens
-- OpenAI clients see `length` when a Claude answer ends because the context window is full
-- Custom prompts with blank lines are no longer added again on every retry
-- Custom prompts always follow the client's own system prompt, so the prompt cache stays valid
-- The error page lists requests rejected by a key limit or an agent limit
-- Requests that are cancelled or break off mid-stream now appear in usage, costs and limits
-- Requests cancelled by the client no longer count as failed in the session list
-- One-hour cache writes of Claude are billed at their real price, twice the input price
-- Claude clients see real token counts on OpenAI-compatible providers, so automatic compaction starts at the right time
-- Claude Code requests to other Claude-format providers keep a stable prompt prefix
-- The last use of a model or key shows the exact time right after midnight
-- Compact requests keep the prompt cache: injected prompts and effort no longer change the cached prefix
-- Tool results of Claude conversations are written to the prompt cache once instead of twice
-- OpenAI-compatible providers report real usage with cached tokens instead of an estimate
 - Prices of Claude Opus 5.6 and Sonnet 5.6
-- Spend limits and model restrictions written with a router id such as `cc/claude-opus-5-6` now apply
-- Background services start with the server instead of with the first dashboard visit
 - Claude 5.6 requests with forced tool use or disabled thinking no longer fail
 
-## 1.1.0
+## 1.2.0 (2026-12-22)
+
+### Added
+
+- Agent limits per provider and per model
+
+## 1.1.0 (2026-12-22)
 
 First public release of 420router, based on 9Router 0.5.119.
 
