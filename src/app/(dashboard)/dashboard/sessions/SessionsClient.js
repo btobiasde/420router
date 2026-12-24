@@ -7,6 +7,7 @@ import { fmtPct, fmtRelative, fmtTokens, fmtUsd } from "../insights/format";
 import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 import SessionDetailDrawer from "./components/SessionDetailDrawer";
+import KeepAlivePanel from "./components/KeepAlivePanel";
 import { summarizeRewriteCauses } from "./components/rewriteCauses";
 import { TONE_CLASS, fmtMs, fmtTps, verdict } from "./speed";
 
@@ -182,6 +183,8 @@ export default function SessionsClient() {
           />
         </div>
       </div>
+
+      <KeepAlivePanel keys={data?.keys} />
 
       {error && (
         <Card className="flex items-center justify-between gap-3 border-danger/30 bg-danger-soft p-3 text-sm" role="alert">

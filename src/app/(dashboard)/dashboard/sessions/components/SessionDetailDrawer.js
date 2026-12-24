@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Drawer from "@/shared/components/Drawer";
-import { EmptyState, Skeleton } from "@/shared/components/ui";
+import { Button, EmptyState, Skeleton } from "@/shared/components/ui";
+import { formatDateTime } from "@/shared/utils/format";
+import { useNotificationStore } from "@/store/notificationStore";
 import { fmtRelative, fmtTokens } from "../../insights/format";
 import { PHASES, TONE_CLASS, fmtMs, fmtTps, verdict } from "../speed";
 import { rewriteCauseText } from "./rewriteCauses";
@@ -69,6 +71,27 @@ export default function SessionDetailDrawer({ sessionId, onClose }) {
     if (sessionId) load();
   }, [sessionId, load]);
   useVisiblePolling(load, REFRESH_MS, !!sessionId);
+
+  const notifyError = useNotificationStore((s) => s.error);
+  const [keepAliveBusy, setKeepAliveBusy] = useState(null);
+
+  const keepAliveAction = async (tag, body) => {
+    setKeepAliveBusy(tag);
+    try {
+      const res = await fetch("/api/keepalive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, key: sessionId }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error("request failed");
+      await load();
+    } catch {
+      notifyError("Something went wrong. Please try again.");
+    } finally {
+      setKeepAliveBusy(null);
+    }
+  };
 
   const last = data?.timings?.[0];
   const v = verdict(last);
@@ -187,6 +210,28 @@ export default function SessionDetailDrawer({ sessionId, onClose }) {
                     )}
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {data.keepAlive && (
+            <div className="flex flex-col gap-2">
+              <span className="ui-kicker">Cache keep-alive</span>
+              <div className="flex flex-col gap-0.5 bg-w-5 px-3 py-2">
+                <span className="text-xs text-w-90">{`${data.keepAlive.pings ?? 0} pings, last ${data.keepAlive.lastResult || "-"}`}</span>
+                <span className="text-[11px] text-muted" title={data.keepAlive.warmUntil ? formatDateTime(data.keepAlive.warmUntil) : undefined}>
+                  {`Cache warm until ${data.keepAlive.warmUntil ? formatDateTime(data.keepAlive.warmUntil) : "-"}`}
+                </span>
+                {data.keepAlive.keepWarmUntil ? (
+                  <span className="text-[11px] text-muted">{`Kept warm until ${formatDateTime(data.keepAlive.keepWarmUntil)}`}</span>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="xs" variant="secondary" onClick={() => keepAliveAction("ping", { action: "ping" })} loading={keepAliveBusy === "ping"} disabled={!!keepAliveBusy}>Ping now</Button>
+                <Button size="xs" variant="secondary" onClick={() => keepAliveAction("warm", { action: "keepWarm", hours: 4 })} loading={keepAliveBusy === "warm"} disabled={!!keepAliveBusy}>Keep warm 4 h</Button>
+                <Button size="xs" variant="secondary" onClick={() => keepAliveAction("stop", { action: "stop", stopped: !data.keepAlive.stopped })} loading={keepAliveBusy === "stop"} disabled={!!keepAliveBusy}>
+                  {data.keepAlive.stopped ? "Allow pings" : "Stop pings"}
+                </Button>
               </div>
             </div>
           )}
