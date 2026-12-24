@@ -157,6 +157,7 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 
 - **150+ providers** through API keys, OAuth accounts or any OpenAI or Anthropic compatible URL
 - **Combos**: one model name for a chain of models, with fallback, round robin, smart routing or fusion
+- **Model updates**: combos and aliases that point to an older or retired model get a one-click suggestion
 - **Several accounts per provider**, with priorities, sticky sessions and automatic failover on rate limits
 - **Format translation** between OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini and provider-specific protocols
 - **Media**: images, video, speech, transcription, embeddings, web search and page fetch
@@ -186,6 +187,7 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 - **Live view and sessions**: running requests, tokens per second, history per coding session
 - **Usage** by provider, model, key and client, still fast with hundreds of thousands of requests
 - **Errors**: every failed upstream attempt, even if a fallback answered the request
+- **Cache rewrites with their cause**: see why a conversation was billed in full again ([guide](docs/caching.md))
 - **Probe tasks** and the **Models page** with new releases
 - **Peak and off-peak prices**, editable for every model
 
@@ -195,6 +197,7 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 - **Cache-safe rewriting**, so compression does not break the provider's prompt cache
 - **Warm cache routing**, a running conversation stays on the account that holds its cache
 - **Cheap compaction**, compact requests read the cache instead of writing the whole context again
+- **Cache keep-alive**: large conversations stay cached during a break ([guide](docs/caching.md#cache-keep-alive))
 - **Optional Headroom and prompt filters**
 
 <table>
