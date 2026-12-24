@@ -439,7 +439,8 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
-    testStatus: "unavailable",
+    // A missing model says nothing about the account.
+    ...(Number(status) === HTTP_STATUS.NOT_FOUND ? {} : { testStatus: "unavailable" }),
     lastError: reason,
     errorCode: status,
     lastErrorAt: new Date().toISOString(),
