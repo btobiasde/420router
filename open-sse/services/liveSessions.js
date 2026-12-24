@@ -428,6 +428,8 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       if (ended) return;
       ended = true;
       clearTimeout(watchdog);
+      // A request that ends without usage has nothing to report to its listener.
+      if (!usageApplied) { try { handle.onUsage?.(null); } catch { /* see usage() */ } }
       g.inFlight = Math.max(0, g.inFlight - 1);
       if (!s) return;
       if (!success) ok = false;
@@ -483,6 +485,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       }
       if (Number.isFinite(ttftAt)) s.lastTtftMs = ttftAt - startedAt;
       g.dirty.add(s.id);
+      try { handle.onUsage?.({ prompt, read, write, out }); } catch { /* listeners must not break accounting */ }
     };
 
     // First byte from the provider, for paths that report it separately.
@@ -490,8 +493,18 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       if (!firstByteAt) firstByteAt = at;
     };
 
-    return { id: s?.id || null, usage, end, firstByte };
+    // onUsage: set by the caller to hear the numbers of this request once.
+    const handle = { id: s?.id || null, usage, end, firstByte, onUsage: null };
+    return handle;
   }, NOOP_HANDLE) || NOOP_HANDLE;
+}
+
+/** What the cache keep-alive did for a session, for the dashboard. */
+export function noteSessionKeepAlive(sessionId, info) {
+  const s = g.sessions.get(sessionId);
+  if (!s) return;
+  s.keepAlive = info;
+  g.dirty.add(sessionId);
 }
 
 export function sessionStatus(s, now = Date.now()) {

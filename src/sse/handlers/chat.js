@@ -31,6 +31,7 @@ import { detectClientTool } from "open-sse/utils/clientDetector.js";
 import { recordRequestError } from "@/lib/db/repos/requestErrorsRepo.js";
 import { sessionKeyFor, warmConnectionFor } from "open-sse/services/liveSessions.js";
 import { ensureSessionStore } from "@/lib/db/repos/sessionsRepo.js";
+import { ensureKeepAlive } from "@/lib/keepAlive/setup.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
@@ -171,6 +172,7 @@ export async function handleChat(request, clientRawRequest = null) {
   // Live session for the dashboard and session instructions. Never blocks or
   // fails the request.
   await ensureSessionStore();
+  ensureKeepAlive();
   const liveClientTool = detectClientTool(clientRawRequest?.headers || {}, body, clientRequestedModel);
   const liveClientSessionId = clientSessionIdOf(clientRawRequest?.headers, body);
   const liveSession = {

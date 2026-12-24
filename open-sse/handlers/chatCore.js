@@ -21,6 +21,7 @@ import { buildRequestDetail, extractRequestConfig, extractClientIp } from "./cha
 import { buildSavingsContext, effortLabel } from "./chatCore/savingsContext.js";
 import { probePrefix } from "../utils/prefixProbe.js";
 import { trackPrefix } from "../services/prefixTracker.js";
+import { captureKeepAlive } from "../services/cacheKeepAlive.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
 import { handleStreamingResponse, buildOnStreamComplete } from "./chatCore/streamingHandler.js";
@@ -736,6 +737,16 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     }
     reqLogger.logError(new Error(message), finalBody || translatedBody);
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers), lockScope);
+  }
+
+  // The request that may be repeated shortly before its cache entry expires.
+  if (!probe && sessionHandle.id) {
+    const settleKeepAlive = captureKeepAlive({
+      sessionId: sessionHandle.id, conversationId: prefixInfo?.conversationId, provider, model, connectionId,
+      apiKey, apiKeyId: liveSession?.apiKeyId, apiKeyName: liveSession?.apiKeyName, clientTool,
+      rawHeaders: clientRawRequest?.headers, url: providerUrl, body: finalBody || translatedBody, dispatchAt: requestStartTime,
+    });
+    if (settleKeepAlive) sessionHandle.onUsage = settleKeepAlive;
   }
 
   // Non-streaming paths only see the complete answer: headers arriving here is

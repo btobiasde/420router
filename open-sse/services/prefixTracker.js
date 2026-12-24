@@ -173,7 +173,7 @@ export function trackPrefix({ sessionId, body, model = null, connectionId = null
     // with the same blocks (the instructions a client puts in front of every task).
     if (best && best.msgs < firstMessageParts(parts, headParts) && !sharesMessages(best.conv, parts, headParts + best.msgs)) best = null;
 
-    const current = { model, parts, headParts, settings, connectionId, at: now };
+    const current = { id: best ? best.conv.id : `c${(entry.seq = (entry.seq || 0) + 1)}`, model, parts, headParts, settings, connectionId, at: now };
     let result;
     if (!best) {
       result = { kind: "new", idleMs: null, parts: parts.length };
@@ -210,6 +210,8 @@ export function trackPrefix({ sessionId, body, model = null, connectionId = null
     }
     if (entry.conversations.length > CONVERSATIONS_PER_SESSION) entry.conversations.shift();
     prune(now);
+    // Same id for as long as requests continue one conversation, edits included.
+    result.conversationId = current.id;
     return result;
   } catch {
     return null;
@@ -218,14 +220,14 @@ export function trackPrefix({ sessionId, body, model = null, connectionId = null
 
 const TTL_MS = { claude: 60 * 60 * 1000 };
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
+const GROWTH_READ_RATIO = 0.5;
 
 /**
-const GROWTH_READ_RATIO = 0.5;
  * Reason for a large cache write, from the comparison above.
  *   new       first request of a conversation
+ *   growth    prefix read from the cache, a large new part written
  *   expired   the pause was longer than the cache lives
  *   head      tools or system prompt changed
- *   growth    prefix read from the cache, a large new part written
  *   edit      an earlier message changed (client cleared, compacted or rewrote it)
  *   account   prefix unchanged, served by another account
  *   settings  prefix unchanged, thinking / tool_choice / effort changed
@@ -235,11 +237,11 @@ const GROWTH_READ_RATIO = 0.5;
 export function rewriteCause(info, provider = null, usage = null) {
   if (!info) return { cause: "unknown" };
   if (info.kind === "new") return { cause: "new" };
-  const ttl = TTL_MS[provider] || DEFAULT_TTL_MS;
-  if (info.idleMs != null && info.idleMs > ttl) return { cause: "expired", idleMs: info.idleMs };
   // The earlier request was read from the cache and only the new part was written:
   // one large tool result or pasted file, not a rewrite.
   if (info.kind === "stable" && usage && usage.read >= GROWTH_READ_RATIO * (usage.prompt || 1)) return { cause: "growth", idleMs: info.idleMs };
+  const ttl = TTL_MS[provider] || DEFAULT_TTL_MS;
+  if (info.idleMs != null && info.idleMs > ttl) return { cause: "expired", idleMs: info.idleMs };
   if (info.kind === "head") return { cause: "head", where: info.where, idleMs: info.idleMs };
   if (info.kind === "diverged") {
     return { cause: "edit", where: info.where, sizeBefore: info.sizeBefore, sizeNow: info.sizeNow, idleMs: info.idleMs };
