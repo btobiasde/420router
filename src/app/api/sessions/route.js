@@ -143,7 +143,7 @@ function matches(s, { runningOnly, key, search }) {
 }
 
 function serializeSession(s, list) {
-  const { clientSessionId, timings, connections, ...rest } = s;
+  const { clientSessionId, timings, connections, rewriteLog, ...rest } = s;
   return {
     ...rest,
     accounts: accountsOf(s, list.connections, list.providerNames),

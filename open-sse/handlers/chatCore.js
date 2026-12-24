@@ -20,6 +20,7 @@ import { supportsGrokCliReasoningEffort } from "../config/grokCli.js";
 import { buildRequestDetail, extractRequestConfig, extractClientIp } from "./chatCore/requestDetail.js";
 import { buildSavingsContext, effortLabel } from "./chatCore/savingsContext.js";
 import { probePrefix } from "../utils/prefixProbe.js";
+import { trackPrefix } from "../services/prefixTracker.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
 import { handleStreamingResponse, buildOnStreamComplete } from "./chatCore/streamingHandler.js";
@@ -422,6 +423,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Diagnostics only (PREFIX_PROBE=1): log where consecutive requests of one
   // conversation stop sharing a byte-identical prefix. Never mutates the body.
   if (targetFormat === FORMATS.CLAUDE) probePrefix({ body: translatedBody, clientTool, conversationId: `${connectionId || ""}:${sessionSeed}`, log });
+  // Fingerprint of what goes upstream: names the reason when this request turns
+  // out to write the conversation to the cache again.
+  const prefixInfo = probe ? null : trackPrefix({ sessionId: liveSession?.id, body: translatedBody, model, connectionId });
 
   const executor = getExecutor(provider);
   // In-flight slot of this request (agent slots, quota view, account selection).
@@ -458,6 +462,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     body,
     startedAt: requestStartTime,
     timing: liveSession?.timing || null,
+    prefix: prefixInfo,
   });
 
   const msgCount = translatedBody.messages?.length || translatedBody.input?.length || translatedBody.contents?.length || translatedBody.request?.contents?.length || 0;

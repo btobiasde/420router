@@ -22,6 +22,7 @@
 import { createHash } from "node:crypto";
 import { FORMATS } from "../translator/formats.js";
 import { ROLE } from "../translator/schema/index.js";
+import { rewriteCause } from "./prefixTracker.js";
 
 const SESSION_CAP = 2000;
 const SESSION_CONNECTIONS_KEPT = 10;
@@ -36,6 +37,7 @@ const FIRST_TURN_HASH_CHARS = 4096;
 const INSTRUCTION_MAX_CHARS = 4000;
 const REWRITE_MIN_TOKENS = 30000;
 const REWRITE_MIN_RATIO = 0.3;
+const REWRITES_KEPT = 20;
 const LIVE_RING_RETENTION_MS = 2 * 60 * 60 * 1000;
 const LIVE_RING_CAP = 20000;
 const LIVE_RING_PRUNE_EVERY_MS = 5 * 60 * 1000;
@@ -350,13 +352,36 @@ function usageNumbers(usage) {
 
 const NOOP_HANDLE = Object.freeze({ id: null, usage() {}, end() {}, firstByte() {} });
 
+const REWRITE_TEXT = {
+  expired: "cache expired",
+  head: "tools or system prompt changed",
+  edit: "an earlier message changed",
+  account: "served by another account",
+  settings: "request settings changed",
+  provider: "prefix unchanged",
+  unknown: "no earlier request to compare",
+};
+
+// Why a conversation was written to the cache again, kept with the session. A
+// first request ("new") is counted but not logged: it has nothing to read.
+function recordRewrite(s, why, { model, provider, write, read }) {
+  s.rewriteCauses = { ...(s.rewriteCauses || {}), [why.cause]: (s.rewriteCauses?.[why.cause] || 0) + 1 };
+  s.rewriteLog = [...(s.rewriteLog || []), { at: Date.now(), model, writeTokens: write, readTokens: read, ...why }].slice(-REWRITES_KEPT);
+  if (why.cause !== "new") {
+    const idle = Number.isFinite(why.idleMs) ? `, ${Math.round(why.idleMs / 60000)} min since the last request` : "";
+    const where = why.where ? ` at ${why.where}${why.sizeBefore != null ? ` (${why.sizeBefore} -> ${why.sizeNow ?? "gone"} chars)` : ""}` : "";
+    console.log(`[CACHE] rewrite ${Math.round(write / 1000)}k, read ${Math.round(read / 1000)}k | ${s.apiKeyName || "-"} ${s.clientTool || "api"} ${provider}/${model} | ${REWRITE_TEXT[why.cause] || why.cause}${where}${idle}`);
+  }
+  return why;
+}
+
 /**
  * Register a request at dispatch. Returns a handle; call usage() when the
  * provider usage is known and end() when the response is finished. Both are
  * idempotent, any order. The global in-flight count (for drain) covers every
  * dispatched request, tracked or not.
  */
-export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientTool, clientSessionId, model, provider, connectionId, effort, body, startedAt = Date.now(), timing = null } = {}) {
+export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientTool, clientSessionId, model, provider, connectionId, effort, body, startedAt = Date.now(), timing = null, prefix = null } = {}) {
   return safe(() => {
     g.inFlight++;
     let s = null;
@@ -395,6 +420,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
     let lastUsage = null;
     let firstByteAt = null;
     let ok = true;
+    let rewrite = null;
     const dispatchAt = Date.now();
     // `aborted`: the client stopped the request itself, which is no failure.
     const end = ({ ok: success = true, aborted = false } = {}) => {
@@ -429,6 +455,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
         sessionId: s.id,
         cacheReadTokens: lastUsage ? usageNumbers(lastUsage).read : 0,
       };
+      if (rewrite) t.rewrite = rewrite.cause;
       ringPush(ringRow);
       s.timings = [...(s.timings || []), t].slice(-TIMINGS_KEPT);
       g.dirty.add(s.id);
@@ -449,7 +476,10 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       s.cacheReadTokens += read;
       s.cacheWriteTokens += write;
       s.outputTokens += out;
-      if (write > Math.max(REWRITE_MIN_TOKENS, REWRITE_MIN_RATIO * prompt)) s.rewrites++;
+      if (write > Math.max(REWRITE_MIN_TOKENS, REWRITE_MIN_RATIO * prompt)) {
+        s.rewrites++;
+        rewrite = recordRewrite(s, rewriteCause(prefix, provider), { model, provider, write, read });
+      }
       if (Number.isFinite(ttftAt)) s.lastTtftMs = ttftAt - startedAt;
       g.dirty.add(s.id);
     };
