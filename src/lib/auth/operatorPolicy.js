@@ -13,6 +13,11 @@ const API_RULES = [
   route(["POST"], "/api/me/password"),
 
   route(["GET"], "/api/usage/(?:stats|chart|providers|providers-insights|request-details|request-logs|logs|stream|errors)"),
+  // Read-only quota for a single account on the Limits page. The named usage
+  // routes above are excluded so only a bare connection id matches; the
+  // claude-reset/codex-reset-credits sub-routes keep their own path segment and
+  // stay admin-only (POST).
+  route(["GET"], `/api/usage/(?!stats|chart|providers|providers-insights|request-details|request-logs|logs|stream|errors|history)${ID}`),
   route(["GET"], "/api/insights(?:/limits)?"),
 
   route(["GET"], "/api/combos"),
@@ -38,6 +43,7 @@ const PAGE_RULES = [
   /^\/dashboard\/usage\/?$/,
   /^\/dashboard\/combos\/?$/,
   /^\/dashboard\/providers(?:\/[^/]+)?\/?$/,
+  /^\/dashboard\/limits\/?$/,
   /^\/dashboard\/account\/?$/,
 ];
 

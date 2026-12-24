@@ -85,7 +85,7 @@ export const NAV_PAGES = [
   { prefix: "/dashboard/pxpipe", title: "PXPIPE", icon: "image", description: "Prompt compression pipeline stats and logs" },
 ];
 
-const OPERATOR_HREFS = ["/dashboard/usage", "/dashboard/combos", "/dashboard/providers", ACCOUNT_HREF];
+const OPERATOR_HREFS = ["/dashboard/usage", "/dashboard/combos", "/dashboard/providers", "/dashboard/limits", ACCOUNT_HREF];
 
 export function isNavItemVisible(item, role, features = {}) {
   if (!item) return false;

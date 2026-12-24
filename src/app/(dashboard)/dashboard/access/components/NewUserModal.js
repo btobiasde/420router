@@ -10,7 +10,7 @@ const ROLE_OPTIONS = [
   { value: "admin", label: "Admin" },
 ];
 const ROLE_LABELS = { admin: "Admin", operator: "Operator", user: "User" };
-const OPERATOR_HINT = "Can view usage and combos and add providers. Cannot delete providers, change settings or create API keys.";
+const OPERATOR_HINT = "Can view usage, limits and combos and add providers. Cannot delete providers, change settings or create API keys.";
 
 export default function NewUserModal({ isOpen, onClose, templates, onCreated }) {
   const [username, setUsername] = useState("");

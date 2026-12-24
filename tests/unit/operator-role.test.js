@@ -86,6 +86,7 @@ describe("operator allowlist", () => {
       "GET /api/usage/request-logs",
       "GET /api/usage/stats",
       "GET /api/usage/stream",
+      "GET /api/usage/[connectionId]",
       "POST /api/auth/login",
       "POST /api/auth/logout",
       "POST /api/me/password",
@@ -112,8 +113,14 @@ describe("operator allowlist", () => {
     expect(operatorApiAllowed("/api/providers/x1/schedule", "GET")).toBe(false);
     expect(operatorApiAllowed("/api/providers/../settings", "GET")).toBe(false);
     expect(operatorApiAllowed("/api/settings", "GET")).toBe(false);
-    for (const page of ["usage", "combos", "providers", "providers/claude", "account"]) expect(operatorPageAllowed(`/dashboard/${page}`)).toBe(true);
-    for (const page of ["", "endpoint", "access", "profile", "token-saver", "settings/pricing", "sessions", "live", "usagex"]) expect(operatorPageAllowed(`/dashboard/${page}`)).toBe(false);
+    // Read-only quota for a single account is open, but its reset sub-routes and writes are not.
+    expect(operatorApiAllowed("/api/usage/x1", "GET")).toBe(true);
+    expect(operatorApiAllowed("/api/usage/x1", "POST")).toBe(false);
+    expect(operatorApiAllowed("/api/usage/x1/claude-reset", "POST")).toBe(false);
+    expect(operatorApiAllowed("/api/usage/x1/codex-reset-credits", "POST")).toBe(false);
+    expect(operatorApiAllowed("/api/usage/stats", "GET")).toBe(true);
+    for (const page of ["usage", "combos", "providers", "providers/claude", "limits", "account"]) expect(operatorPageAllowed(`/dashboard/${page}`)).toBe(true);
+    for (const page of ["", "endpoint", "access", "profile", "token-saver", "settings/pricing", "sessions", "live", "usagex", "limitsx"]) expect(operatorPageAllowed(`/dashboard/${page}`)).toBe(false);
   });
 });
 

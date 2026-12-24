@@ -445,7 +445,7 @@ export default function AccountPage() {
             <dt className="text-muted">Role</dt>
             <dd className="text-foreground">{roleLabel}</dd>
           </dl>
-          <p className="mt-3 text-[12px] text-muted">{user?.role === "operator" ? "You can view usage and combos and add providers." : "Client accounts and spend limits are on Access."}</p>
+          <p className="mt-3 text-[12px] text-muted">{user?.role === "operator" ? "You can view usage, limits and combos and add providers." : "Client accounts and spend limits are on Access."}</p>
         </Card>
       )}
 
