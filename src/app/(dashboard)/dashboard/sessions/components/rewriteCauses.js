@@ -1,5 +1,6 @@
 export const REWRITE_CAUSE_TEXT = {
   new: "First request of a conversation",
+  growth: "Large new content, earlier turns were read from the cache",
   expired: "Cache expired (pause longer than the cache lives)",
   head: "Tools or system prompt changed",
   edit: "Client changed an earlier message",
@@ -11,6 +12,7 @@ export const REWRITE_CAUSE_TEXT = {
 
 const REWRITE_CAUSE_SHORT = {
   new: "first request",
+  growth: "large new content",
   expired: "cache expired",
   head: "tools or system changed",
   edit: "client edit",

@@ -353,6 +353,7 @@ function usageNumbers(usage) {
 const NOOP_HANDLE = Object.freeze({ id: null, usage() {}, end() {}, firstByte() {} });
 
 const REWRITE_TEXT = {
+  growth: "large new content",
   expired: "cache expired",
   head: "tools or system prompt changed",
   edit: "an earlier message changed",
@@ -363,11 +364,11 @@ const REWRITE_TEXT = {
 };
 
 // Why a conversation was written to the cache again, kept with the session. A
-// first request ("new") is counted but not logged: it has nothing to read.
+// first request ("new") and plain growth are counted but not logged: nothing was lost.
 function recordRewrite(s, why, { model, provider, write, read }) {
   s.rewriteCauses = { ...(s.rewriteCauses || {}), [why.cause]: (s.rewriteCauses?.[why.cause] || 0) + 1 };
   s.rewriteLog = [...(s.rewriteLog || []), { at: Date.now(), model, writeTokens: write, readTokens: read, ...why }].slice(-REWRITES_KEPT);
-  if (why.cause !== "new") {
+  if (why.cause !== "new" && why.cause !== "growth") {
     const idle = Number.isFinite(why.idleMs) ? `, ${Math.round(why.idleMs / 60000)} min since the last request` : "";
     const where = why.where ? ` at ${why.where}${why.sizeBefore != null ? ` (${why.sizeBefore} -> ${why.sizeNow ?? "gone"} chars)` : ""}` : "";
     console.log(`[CACHE] rewrite ${Math.round(write / 1000)}k, read ${Math.round(read / 1000)}k | ${s.apiKeyName || "-"} ${s.clientTool || "api"} ${provider}/${model} | ${REWRITE_TEXT[why.cause] || why.cause}${where}${idle}`);
@@ -478,7 +479,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       s.outputTokens += out;
       if (write > Math.max(REWRITE_MIN_TOKENS, REWRITE_MIN_RATIO * prompt)) {
         s.rewrites++;
-        rewrite = recordRewrite(s, rewriteCause(prefix, provider), { model, provider, write, read });
+        rewrite = recordRewrite(s, rewriteCause(prefix, provider, { read, write, prompt }), { model, provider, write, read });
       }
       if (Number.isFinite(ttftAt)) s.lastTtftMs = ttftAt - startedAt;
       g.dirty.add(s.id);
