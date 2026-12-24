@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Badge, Button, Dropdown, Select } from "@/shared/components/ui";
+import { Badge, Button, Dropdown, Select, Tooltip } from "@/shared/components/ui";
 import CapacityBadges from "@/shared/components/CapacityBadges";
 import lazyDialog from "@/shared/components/lazyDialog";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
@@ -62,7 +62,7 @@ function getRouterModelStatus(routerModel, activeProviders) {
 
 const CELL = "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal";
 
-export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null }) {
+export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null, upgrades = [] }) {
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
@@ -153,7 +153,14 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
           {combo.models.length === 0 ? (
             <span className="text-[12px] italic text-muted">No models</span>
           ) : (
-            combo.models.map((model, index) => (
+            combo.models.map((model, index) => {
+              const upgrade = upgrades.find((u) => u.index === index);
+              const tooltipText = upgrade?.kind === "gone"
+                ? `${typeof upgrade.gone?.status === "number" ? "No longer served by the provider" : upgrade.gone?.message || "Not available"}${upgrade.suggested ? `. Suggested: ${upgrade.suggested}` : ""}`
+                : upgrade?.kind === "upgrade"
+                  ? `Newer model available: ${upgrade.suggested}`
+                  : "";
+              return (
               <span key={`${model}-${index}`} className="inline-flex max-w-full min-w-0 items-center gap-1">
                 {index > 0 && (
                   <span className="material-symbols-outlined shrink-0 text-[14px] text-faint" aria-hidden="true">chevron_right</span>
@@ -161,10 +168,22 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
                 <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 border border-w-10 bg-w-2 px-1.5 py-0.5">
                   <span className="font-mono text-[10px] leading-none text-faint">{index + 1}</span>
                   <code className="truncate font-mono text-[12px] text-w-90" title={model}>{model}</code>
+                  {upgrade && (upgrade.kind === "upgrade" || upgrade.kind === "gone") && (
+                    <Tooltip text={tooltipText}>
+                      <span
+                        tabIndex={0}
+                        aria-label={tooltipText}
+                        className={`material-symbols-outlined shrink-0 text-[13px] leading-none ${upgrade.kind === "gone" ? "text-warning" : "text-highlight"}`}
+                      >
+                        {upgrade.kind === "gone" ? "warning" : "arrow_upward"}
+                      </span>
+                    </Tooltip>
+                  )}
                   <CapacityBadges caps={capsFor(model)} size={12} />
                 </span>
               </span>
-            ))
+              );
+            })
           )}
         </div>
 

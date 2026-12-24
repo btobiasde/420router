@@ -14,6 +14,7 @@ import lazyDialog from "@/shared/components/lazyDialog";
 import OperatorCombos from "./OperatorCombos";
 import useDashboardRole from "@/shared/hooks/useDashboardRole";
 import ComboRow, { STRATEGY_OPTIONS } from "./components/ComboRow";
+import ModelUpdates from "./components/ModelUpdates";
 
 const ModelSelectModal = lazyDialog(() => import("@/shared/components/ModelSelectModal"));
 
@@ -52,6 +53,17 @@ function normalizeCapEntry(entry) {
 
 const isLlmCombo = (combo) => !combo.kind || combo.kind === "llm";
 
+async function loadUpgradeItems() {
+  try {
+    const res = await fetch("/api/combos/upgrades");
+    if (!res.ok) return [];
+    const json = await res.json().catch(() => null);
+    return Array.isArray(json?.data?.items) ? json.data.items : [];
+  } catch {
+    return [];
+  }
+}
+
 function AdminCombos() {
   const [cachedCombos] = useState(() => peekJson("/api/combos")?.combos);
   const [combos, setCombos] = useState(() => (cachedCombos || []).filter(isLlmCombo));
@@ -71,6 +83,8 @@ function AdminCombos() {
   const [routingData, setRoutingData] = useState(() => peekJson(ROUTING_URL)?.data ?? null);
   const [routingLoading, setRoutingLoading] = useState(true);
   const [routingError, setRoutingError] = useState("");
+  const [upgrades, setUpgrades] = useState([]);
+  const [busyKey, setBusyKey] = useState("");
   const { copied, copy } = useCopyToClipboard();
   const notify = useNotificationStore();
 
@@ -154,10 +168,11 @@ function AdminCombos() {
 
   const fetchData = async () => {
     try {
-      const [combosRes, providersRes, settingsRes] = await Promise.all([
+      const [combosRes, providersRes, settingsRes, upgradeItems] = await Promise.all([
         fetch("/api/combos"),
         fetch("/api/providers"),
         fetch("/api/settings"),
+        loadUpgradeItems(),
       ]);
       const combosData = await combosRes.json();
       const providersData = await providersRes.json();
@@ -172,6 +187,7 @@ function AdminCombos() {
         setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
       }
       setComboStrategies(settingsData.comboStrategies || {});
+      setUpgrades(upgradeItems);
       const rawAdapter = settingsData.capacityAdapter || {};
       const normalized = {};
       for (const cap of CAPACITY_ADAPTER_CAPS) {
@@ -183,6 +199,60 @@ function AdminCombos() {
       notify.error("Failed to load combos");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const applyUpgrade = async (item) => {
+    setBusyKey(item.key);
+    try {
+      let res;
+      if (item.scope === "alias") {
+        res = await fetch("/api/models/alias", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ alias: item.alias, model: item.suggested }),
+        });
+      } else {
+        const combo = combos.find((c) => c.id === item.comboId);
+        if (!combo || combo.models?.[item.index] !== item.model) {
+          await fetchData();
+          return;
+        }
+        const models = combo.models.map((m, i) => (i === item.index ? item.suggested : m));
+        res = await fetch(`/api/combos/${item.comboId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: combo.name, models }),
+        });
+      }
+      if (!res.ok) {
+        notify.error("Failed to apply model update");
+        return;
+      }
+      await fetchData();
+    } catch (error) {
+      console.error("Error applying model update:", error);
+      notify.error("Failed to apply model update");
+    } finally {
+      setBusyKey("");
+    }
+  };
+
+  const ignoreUpgrade = async (item, ignored) => {
+    try {
+      const res = await fetch("/api/combos/upgrades", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: item.key, ignored }),
+      });
+      if (!res.ok) {
+        notify.error("Failed to update model update suggestion");
+        return;
+      }
+      setUpgrades((prev) => prev.map((u) => (u.key === item.key ? { ...u, ignored } : u)));
+    } catch (error) {
+      console.error("Error updating model update suggestion:", error);
+      notify.error("Failed to update model update suggestion");
     }
   };
 
@@ -415,6 +485,8 @@ function AdminCombos() {
         )}
       </div>
 
+      <ModelUpdates items={upgrades} busyKey={busyKey} onApply={applyUpgrade} onIgnore={ignoreUpgrade} />
+
       {combos.length === 0 ? (
         <EmptyState
           icon="layers"
@@ -519,6 +591,7 @@ function AdminCombos() {
                       selected={selectedIds.includes(combo.id)}
                       onToggleSelect={() => toggleSelect(combo.id)}
                       requests={routingData ? (comboTraffic[combo.name] || 0) : null}
+                      upgrades={upgrades.filter((u) => u.scope === "combo" && u.comboId === combo.id && !u.ignored)}
                     />
                   ))}
                 </div>
