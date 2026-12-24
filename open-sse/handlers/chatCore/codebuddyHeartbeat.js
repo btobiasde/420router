@@ -116,7 +116,7 @@ export function createHeartbeatInjector(intervalMs = HEARTBEAT_INTERVAL_MS, payl
       const now = Date.now();
       const timeSinceLast = lastHeartbeatAt ? now - lastHeartbeatAt : 0;
       lastHeartbeatAt = now;
-      if (heartbeatCount === 1 || heartbeatCount % 20 === 0) {
+      if (heartbeatCount % 20 === 0) {
         console.log(`[HEARTBEAT] #${heartbeatCount} (${Math.round(timeSinceLast / 1000)}s since last)`);
       }
     } catch (err) {
@@ -140,7 +140,7 @@ export function createHeartbeatInjector(intervalMs = HEARTBEAT_INTERVAL_MS, payl
 
     flush() {
       stop();
-      if (heartbeatCount > 0) {
+      if (heartbeatCount >= 20) {
         console.log(`[HEARTBEAT] Stream complete, sent ${heartbeatCount} heartbeats total`);
       }
     },

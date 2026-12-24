@@ -35,10 +35,23 @@ function shouldStabilizeGLMResponses({ sourceFormat, targetFormat, model }) {
 // forever when the upstream stalls with no usage trailer and no [DONE].
 const PENDING_COMPLETION_FLUSH_MS = 3000;
 
+const DROPPED_THINKING_LOG_INTERVAL_MS = 10 * 60 * 1000;
+const DROPPED_THINKING_LOG_MAX_ENTRIES = 200;
+const droppedThinkingLoggedAt = new Map();
+
 // Anthropic lists thinking blocks it left out because the history before them changed.
 function logDroppedThinking(message) {
   const dropped = message?.input_transformations?.filter?.((t) => t?.type === "thinking_dropped") || [];
-  if (dropped.length) console.log(`[THINKING] ${message.model} | ${dropped.length} block(s) left out: ${[...new Set(dropped.map((t) => t.reason))].join(", ")}`);
+  if (!dropped.length) return;
+  const key = `${message.model}|${dropped.length}`;
+  const now = Date.now();
+  const last = droppedThinkingLoggedAt.get(key);
+  if (last !== undefined && now - last < DROPPED_THINKING_LOG_INTERVAL_MS) return;
+  droppedThinkingLoggedAt.set(key, now);
+  if (droppedThinkingLoggedAt.size > DROPPED_THINKING_LOG_MAX_ENTRIES) {
+    droppedThinkingLoggedAt.delete(droppedThinkingLoggedAt.keys().next().value);
+  }
+  console.log(`[THINKING] ${message.model} | ${dropped.length} block(s) left out: ${[...new Set(dropped.map((t) => t.reason))].join(", ")}`);
 }
 
 /**
