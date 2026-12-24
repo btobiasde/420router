@@ -34,20 +34,22 @@ export function addBufferToUsage(usage) {
   if (!usage || typeof usage !== "object") return usage;
 
   const result = { ...usage };
+  // Only our own estimate may be too low; real provider usage is passed through unchanged.
+  const addBuffer = usage.estimated === true;
 
   // Claude format
   if (result.input_tokens !== undefined) {
-    result.input_tokens += BUFFER_TOKENS;
+    if (addBuffer) result.input_tokens += BUFFER_TOKENS;
   }
 
   // OpenAI format
   if (result.prompt_tokens !== undefined) {
-    result.prompt_tokens += BUFFER_TOKENS;
+    if (addBuffer) result.prompt_tokens += BUFFER_TOKENS;
   }
 
   // Calculate or update total_tokens
   if (result.total_tokens !== undefined) {
-    result.total_tokens += BUFFER_TOKENS;
+    if (addBuffer) result.total_tokens += BUFFER_TOKENS;
   } else if (result.prompt_tokens !== undefined && result.completion_tokens !== undefined) {
     // Calculate total_tokens if not exists
     result.total_tokens = result.prompt_tokens + result.completion_tokens;
