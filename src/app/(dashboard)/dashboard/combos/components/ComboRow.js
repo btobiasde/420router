@@ -6,6 +6,7 @@ import { Badge, Button, Dropdown, Select, Tooltip } from "@/shared/components/ui
 import CapacityBadges from "@/shared/components/CapacityBadges";
 import lazyDialog from "@/shared/components/lazyDialog";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
+import { supportsFastMode } from "open-sse/services/fastMode.js";
 import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { formatCompact, formatInt } from "@/shared/utils/format.js";
 
@@ -60,6 +61,25 @@ function getRouterModelStatus(routerModel, activeProviders) {
   return { ready: false, label: "Not configured", providerId };
 }
 
+const FAST_MAX_DEPTH = 5;
+
+function fastProviders(models, comboByName, depth = 0) {
+  return (models || []).flatMap((model) => {
+    if (comboByName[model]) return depth < FAST_MAX_DEPTH ? fastProviders(comboByName[model], comboByName, depth + 1) : [];
+    const slash = model.indexOf("/");
+    if (slash < 1) return [];
+    const provider = resolveProviderId(model.slice(0, slash));
+    return supportsFastMode(provider, model.slice(slash + 1)) ? [provider] : [];
+  });
+}
+
+function fastLabel(providers, enabled) {
+  const cost = providers.some((provider) => provider !== "codex")
+    ? "Claude bills it to usage credits at 2x the price."
+    : "Uses the Codex limits about 2x as fast.";
+  return `Fast mode ${enabled ? "on" : "off"}. Same model, faster output. ${cost}`;
+}
+
 const CELL = "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal";
 
 export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null, upgrades = [] }) {
@@ -75,6 +95,9 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
   const isFusion = current === "fusion";
   const isSmart = current === "smart";
   const hasExtra = isFusion || isSmart;
+  const fast = strategy.fast === true;
+  const fastCapable = fastProviders(combo.models, comboByName);
+  const fastText = fastCapable.length ? fastLabel(fastCapable, fast) : "Fast mode is on, but no model in this combo supports it.";
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -197,6 +220,20 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
               selectClassName="px-2 text-xs"
               className="min-w-0 flex-1"
             />
+            {(fast || fastCapable.length > 0) && (
+              <Tooltip text={fastText} position="left">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  icon="bolt"
+                  aria-label={`Fast mode for ${combo.name}`}
+                  aria-pressed={fast}
+                  className={fast ? "bg-w-10 text-highlight hover:text-highlight" : "text-faint"}
+                  onClick={() => onSetStrategy({ fast: !fast })}
+                />
+              </Tooltip>
+            )}
             {hasExtra && (
               <Button
                 type="button"

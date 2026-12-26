@@ -390,7 +390,8 @@ function AdminCombos() {
       const updated = { ...comboStrategies };
       const next = { ...(updated[comboName] || {}), ...patch };
       if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") {
-        delete updated[comboName];
+        if (next.fast) updated[comboName] = { fast: true };
+        else delete updated[comboName];
       } else {
         updated[comboName] = next;
       }
@@ -409,7 +410,8 @@ function AdminCombos() {
       const updated = { ...comboStrategies };
       for (const combo of selectedCombos) {
         if (!strategy || strategy === "fallback") {
-          delete updated[combo.name];
+          if (updated[combo.name]?.fast) updated[combo.name] = { fast: true };
+          else delete updated[combo.name];
         } else {
           updated[combo.name] = {
             ...(updated[combo.name] || {}),
