@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.2 (2026-12-26)
+
+### Fixed
+
+- When every Codex account has reached its limit, the error message and `Retry-After` name the real reset, also for a weekly limit that is days away
+- Requests turned away because every account is limited now count as errors on the Live page and under Usage > Errors. A request that another combo model answers does not count
+- The Live page shows the plan limits of Codex accounts, and resets that are more than a day away show their date
+
 ## 1.12.1 (2026-12-26)
 
 ### Fixed
