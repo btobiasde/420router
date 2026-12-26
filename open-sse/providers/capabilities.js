@@ -361,6 +361,14 @@ export const PROVIDER_CAPABILITIES = {
     // (the API model is 1.05M; Codex caps the default window like its siblings).
     "gpt-6.1-terra":             { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 500000, maxOutput: 128000 },
     "gpt-6-luna":                { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 272000, maxOutput: 128000 },
+    // Codex catalog: 272k (6.2 Sol 500k) is only the point where the CLI compacts by
+    // default, max_context_window is 872k and the backend takes it without a flag.
+    "gpt-6.3-astra":             CODEX_EXTENDED_CAPS,
+    "gpt-6.3-astra[1m]":         CODEX_EXTENDED_CAPS,
+    "gpt-6.2-astra":             CODEX_EXTENDED_CAPS,
+    "gpt-6.2-astra[1m]":         CODEX_EXTENDED_CAPS,
+    "gpt-6.2-sol":               CODEX_EXTENDED_CAPS,
+    "gpt-6.2-sol[1m]":           CODEX_EXTENDED_CAPS,
     "gpt-6-astra[1m]":           CODEX_EXTENDED_CAPS,
     "gpt-6-sol[1m]":             CODEX_EXTENDED_CAPS,
     "gpt-6-luna[1m]":            CODEX_EXTENDED_CAPS,
