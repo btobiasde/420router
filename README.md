@@ -157,6 +157,7 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 
 - **150+ providers** through API keys, OAuth accounts or any OpenAI or Anthropic compatible URL
 - **Combos**: one model name for a chain of models, with fallback, round robin, smart routing or fusion
+- **Fast mode** for Claude and Codex models, per combo or requested by the client ([guide](docs/fast-mode.md))
 - **Model updates**: combos and aliases that point to an older or retired model get a one-click suggestion
 - **Several accounts per provider**, with priorities, sticky sessions and automatic failover on rate limits
 - **Format translation** between OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini and provider-specific protocols
