@@ -17,6 +17,12 @@ logs/
 *.key
 *.log
 
+# Optional local inference service
+.venv-cls/
+__pycache__/
+.pytest_cache/
+*.safetensors
+
 # CLI build output
 cli/app/
 cli/.build-home/
