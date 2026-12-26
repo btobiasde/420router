@@ -2,7 +2,7 @@
 // keep the provider-side history append-only (prompt cache, thinking binding).
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
-  beginSessionRequest, listSessions, getSession, sessionKeyFor, startDrain, drainStatus,
+  beginSessionRequest, listSessions, getSession, getLiveTimings, sessionKeyFor, startDrain, drainStatus,
   queueInstruction, cancelInstruction, applySessionInstructions, resetLiveSessions,
   configureSessionStore, flushSessions, INSTRUCTION_PREFIX, BROADCAST_TARGET,
 } from "../../open-sse/services/liveSessions.js";
@@ -165,6 +165,34 @@ describe("session tracking", () => {
 });
 
 describe("request timings", () => {
+  it.each([true, false])("keeps the dispatched route through overlap and restart (older finishes first: %s)", (olderFirst) => {
+    const store = memoryStore();
+    configureSessionStore(store);
+    const sessionId = "overlap";
+    const first = { model: "first", provider: "codex", connectionId: "one" };
+    const second = { model: "second", provider: "claude", connectionId: "two" };
+    const a = beginSessionRequest({ sessionId, ...first });
+    const b = beginSessionRequest({ sessionId, ...second });
+    a.speed = "fast";
+    a.usage({ prompt_tokens: 110, cached_tokens: 90, completion_tokens: 12 });
+    b.usage({ input_tokens: 20, cache_read_input_tokens: 80, output_tokens: 34 });
+    for (const handle of olderFirst ? [a, b] : [b, a]) handle.end();
+    const check = () => {
+      const rows = getLiveTimings(0);
+      expect(rows).toHaveLength(2);
+      expect(rows.find((t) => t.outTokens === 12)).toMatchObject({ ...first, cacheReadTokens: 90, speed: "fast" });
+      expect(rows.find((t) => t.outTokens === 34)).toMatchObject({ ...second, cacheReadTokens: 80, speed: null });
+      expect(getLiveTimings(0, { connectionId: "one" })).toHaveLength(1);
+      expect(getSession(sessionId)).toMatchObject({ ...second, requests: 2, outputTokens: 46 });
+      expect(getSession(sessionId).timings.find((t) => t.outTokens === 12)).toMatchObject(first);
+    };
+    check();
+    flushSessions();
+    resetLiveSessions();
+    configureSessionStore(store);
+    check();
+  });
+
   it("splits a request into upload, wait, router, first token and generation", async () => {
     const { buildTiming } = await import("../../open-sse/services/liveSessions.js");
     const t = buildTiming({

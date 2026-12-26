@@ -287,8 +287,8 @@ function seedRingFromSessions() {
       if (existing.has(`${sessionId}|${t.at}|${t.totalMs}`)) continue;
       rows.push({
         ...t,
-        provider: t.provider ?? s.provider ?? null,
-        connectionId: t.connectionId ?? s.connectionId ?? null,
+        provider: t.provider === undefined ? s.provider ?? null : t.provider,
+        connectionId: t.connectionId === undefined ? s.connectionId ?? null : t.connectionId,
         sessionId,
         cacheReadTokens: t.cacheReadTokens ?? 0,
       });
@@ -450,18 +450,15 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
         uploadMs: timing?.uploadMs ?? null,
         usage: lastUsage,
         ok,
-        model: s.model,
+        model: model ?? null,
       });
-      const ringRow = {
-        ...t,
-        provider: s.provider ?? null,
-        connectionId: s.connectionId ?? null,
-        sessionId: s.id,
-        cacheReadTokens: lastUsage ? usageNumbers(lastUsage).read : 0,
-        speed: lastUsage && ranFast(lastUsage, handle.speed) ? "fast" : null,
-      };
+      // Parallel requests can change the session's current route before this one ends.
+      t.provider = provider ?? null;
+      t.connectionId = connectionId ?? null;
+      t.cacheReadTokens = lastUsage ? usageNumbers(lastUsage).read : 0;
+      t.speed = lastUsage && ranFast(lastUsage, handle.speed) ? "fast" : null;
       if (rewrite) t.rewrite = rewrite.cause;
-      ringPush(ringRow);
+      ringPush({ ...t, sessionId: s.id });
       s.timings = [...(s.timings || []), t].slice(-TIMINGS_KEPT);
       g.dirty.add(s.id);
     };
