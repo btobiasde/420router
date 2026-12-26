@@ -145,6 +145,8 @@ export function normalizeUsage(usage) {
 
   if (Object.keys(normalized).length === 0) return null;
   if (usage.estimated === true) normalized.estimated = true;
+  // Anthropic: "fast" or "standard", see services/fastMode.js.
+  if (typeof usage.speed === "string") normalized.speed = usage.speed;
   return normalized;
 }
 
@@ -256,7 +258,8 @@ export function extractUsage(chunk) {
       completion_tokens: u.output_tokens || 0,
       cache_read_input_tokens: u.cache_read_input_tokens,
       cache_creation_input_tokens: u.cache_creation_input_tokens,
-      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens,
+      speed: u.speed
     });
   }
 
@@ -267,7 +270,8 @@ export function extractUsage(chunk) {
       completion_tokens: chunk.usage.output_tokens || 0,
       cache_read_input_tokens: chunk.usage.cache_read_input_tokens,
       cache_creation_input_tokens: chunk.usage.cache_creation_input_tokens,
-      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens,
+      speed: chunk.usage.speed
     });
   }
 

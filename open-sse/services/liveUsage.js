@@ -77,6 +77,7 @@ function rowCost(row, pricingCache = null) {
       cache_creation_input_tokens: row.cacheWriteTokens || 0,
       cache_creation_1h_input_tokens: assumedOneHourWrites(row.provider, row.cacheWriteTokens),
       completion_tokens: row.outTokens || 0,
+      speed: row.speed,
     },
     pricing,
     row.at,

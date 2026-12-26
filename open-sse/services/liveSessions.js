@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { FORMATS } from "../translator/formats.js";
 import { ROLE } from "../translator/schema/index.js";
 import { rewriteCause } from "./prefixTracker.js";
+import { ranFast } from "./fastMode.js";
 
 const SESSION_CAP = 2000;
 const SESSION_CONNECTIONS_KEPT = 10;
@@ -457,6 +458,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
         connectionId: s.connectionId ?? null,
         sessionId: s.id,
         cacheReadTokens: lastUsage ? usageNumbers(lastUsage).read : 0,
+        speed: lastUsage && ranFast(lastUsage, handle.speed) ? "fast" : null,
       };
       if (rewrite) t.rewrite = rewrite.cause;
       ringPush(ringRow);
@@ -479,6 +481,10 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       s.cacheReadTokens += read;
       s.cacheWriteTokens += write;
       s.outputTokens += out;
+      if (ranFast(u, handle.speed)) {
+        const f = s.fastTokens || { prompt: 0, read: 0, write: 0, out: 0 };
+        s.fastTokens = { prompt: f.prompt + prompt, read: f.read + read, write: f.write + write, out: f.out + out };
+      }
       if (write > Math.max(REWRITE_MIN_TOKENS, REWRITE_MIN_RATIO * prompt)) {
         s.rewrites++;
         rewrite = recordRewrite(s, rewriteCause(prefix, provider, { read, write, prompt }), { model, provider, write, read });
@@ -494,7 +500,8 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
     };
 
     // onUsage: set by the caller to hear the numbers of this request once.
-    const handle = { id: s?.id || null, usage, end, firstByte, onUsage: null };
+    // speed: "fast" when the request went out in fast mode.
+    const handle = { id: s?.id || null, usage, end, firstByte, onUsage: null, speed: null };
     return handle;
   }, NOOP_HANDLE) || NOOP_HANDLE;
 }

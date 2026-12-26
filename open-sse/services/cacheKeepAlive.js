@@ -386,7 +386,7 @@ async function ping(entry, { now = Date.now(), manual = false } = {}) {
     try {
       g.deps.bookUsage?.({
         provider: entry.provider, model: entry.model, connectionId: entry.connectionId, apiKey: entry.apiKey,
-        usage: { input_tokens: Number(usage.input_tokens) || 0, output_tokens: Number(usage.output_tokens) || 0, cache_read_input_tokens: read, cache_creation_input_tokens: write, cache_creation_1h_input_tokens: Number(usage.cache_creation?.ephemeral_1h_input_tokens) || 0 },
+        usage: { input_tokens: Number(usage.input_tokens) || 0, output_tokens: Number(usage.output_tokens) || 0, cache_read_input_tokens: read, cache_creation_input_tokens: write, cache_creation_1h_input_tokens: Number(usage.cache_creation?.ephemeral_1h_input_tokens) || 0, speed: usage.speed },
       });
     } catch { /* booking must not undo a sent ping */ }
     g.deps.noteSession?.(entry.sessionId, sessionInfo(entry));

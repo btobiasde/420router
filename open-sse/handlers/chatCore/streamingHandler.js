@@ -151,7 +151,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, clientIp, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, requestedModel, clientTool, pxpipe, savings, reqTag, log, sessionHandle = null }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, clientIp, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, requestedModel, clientTool, pxpipe, savings, speed = null, reqTag, log, sessionHandle = null }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
   const onStreamComplete = (contentObj, usage, ttftAt, { interrupted = false } = {}) => {
@@ -177,10 +177,10 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, c
     });
 
     // Persist stream usage to DB (no console line; the "📊 done" line below is authoritative)
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, clientIp, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, label: "STREAM USAGE", silent: true });
+    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, clientIp, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, speed, label: "STREAM USAGE", silent: true });
     sessionHandle?.usage(usage, { ttftAt });
     sessionHandle?.end({ ok: !interrupted });
-    if (log?.line) log.line(reqTag, "📊", `${interrupted ? "INTERRUPTED · " : ""}${formatDoneLine({ usage, latency })}`);
+    if (log?.line) log.line(reqTag, "📊", `${interrupted ? "INTERRUPTED · " : ""}${formatDoneLine({ usage, latency, speed })}`);
   };
 
   return { onStreamComplete, streamDetailId };

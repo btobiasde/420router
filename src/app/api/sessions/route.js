@@ -14,13 +14,17 @@ export const dynamic = "force-dynamic";
 function costOf(s) {
   const pricing = getPricingForModel(s.provider, s.model);
   if (!pricing) return null;
-  return calculateCostFromTokens({
-    prompt_tokens: s.promptTokens,
-    cached_tokens: s.cacheReadTokens,
-    cache_creation_input_tokens: s.cacheWriteTokens,
-    cache_creation_1h_input_tokens: assumedOneHourWrites(s.provider, s.cacheWriteTokens),
-    completion_tokens: s.outputTokens,
+  const cost = ({ prompt, read, write, out, speed }) => calculateCostFromTokens({
+    prompt_tokens: prompt,
+    cached_tokens: read,
+    cache_creation_input_tokens: write,
+    cache_creation_1h_input_tokens: assumedOneHourWrites(s.provider, write),
+    completion_tokens: out,
+    speed,
   }, pricing, s.lastSeenAt);
+  const total = cost({ prompt: s.promptTokens, read: s.cacheReadTokens, write: s.cacheWriteTokens, out: s.outputTokens });
+  // The totals include the fast requests at the standard price: add the difference.
+  return s.fastTokens ? total + cost({ ...s.fastTokens, speed: "fast" }) - cost(s.fastTokens) : total;
 }
 
 // Every open sessions tab polls this every 5 s and seven days hold tens of
