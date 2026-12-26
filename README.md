@@ -2,9 +2,9 @@
 
 # 420router
 
-**One endpoint for every AI provider. Your accounts, your limits, your data.**
+**A self-hosted LLM gateway for Claude Code, Codex and Cursor**
 
-Self-hosted gateway for Claude Code, Codex, Cursor and every OpenAI or Anthropic client,<br>with fallback, spend limits, reset tracking and live statistics.
+420router routes requests across 150+ providers through OpenAI-compatible and Anthropic APIs.<br>Switch models without changing client settings, set spending limits and track usage by API key.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-34e2a0.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-22%2B-34e2a0.svg)
@@ -19,10 +19,10 @@ Self-hosted gateway for Claude Code, Codex, Cursor and every OpenAI or Anthropic
 
 ## Why 420router
 
-- **Work goes on.** When an account is rate limited or a provider is down, the next account or model answers.
-- **No surprise bills.** Dollar limits per team, provider and model, checked before every request.
-- **Get everything out of your subscriptions.** See weekly limits, early resets and reset tokens of all Claude and Codex accounts in one place.
-- **Nothing to operate.** One process and one SQLite file, no external database, queue or cache.
+- **Automatic failover:** choose the next account or model to try when a provider is down or rate-limited.
+- **Spend controls:** set daily, weekly or monthly budgets by team, provider or model.
+- **Subscription tracking:** see Claude and Codex quotas, early resets and reset tokens in one dashboard.
+- **Local storage:** the gateway runs as one Node.js process with SQLite. No external database or queue is required.
 
 ## In production
 
@@ -164,6 +164,12 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 - **Media**: images, video, speech, transcription, embeddings, web search and page fetch
 - **Proxy pools** per account
 
+### Hybrid CLS-v2 for local models
+
+If you run your own model weights, [Hybrid CLS-v2](integrations/hybrid_cls/README.md) lets you compare compressed context with the standard KV cache. Track memory, cache hits and prefill latency under **Usage > Hybrid CLS**. Compression can lose details.
+
+This optional Python service is off by default. It does not change hosted API requests or bills.
+
 ### Limits and access
 
 - **Spend limits** in dollars by day, week or month, for everything, a provider or a model
@@ -228,6 +234,7 @@ client ── /v1/* ──► auth, limits ──► combo ──► account ─
 | `src/sse` | Request entry: authentication, combos, account selection |
 | `open-sse` | Routing engine: providers, executors, translators, token savers |
 | `src/lib/db` | SQLite storage, migrations and usage rollups |
+| `integrations/hybrid_cls` | Optional Python service for local model inference ([setup](integrations/hybrid_cls/README.md)) |
 | `cli` | Optional command line launcher |
 | `tests` | Vitest suite |
 
@@ -280,4 +287,4 @@ Since then it has been heavily edited and partly rewritten: a new dashboard, acc
 
 ## License
 
-[MIT](LICENSE)
+420router is [MIT licensed](LICENSE). The optional [Hybrid CLS-v2 dependency](integrations/hybrid_cls/README.md#license) is separately licensed under MITNC-1.0 and is not bundled.
