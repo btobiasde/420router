@@ -285,6 +285,27 @@ describe("combo fall-through per client format (real combo.js + streaming pipeli
   await initTranslators();
 
   const LOG = { line: vi.fn(), errorLine: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  it.each([false, true])("releases the last stream before any answer text (after fallback: %s)", async (fallback) => {
+    let controller;
+    const source = new ReadableStream({ start(c) { controller = c; } });
+    const headers = { "Content-Type": "text/event-stream", "X-Trace": "kept" };
+    const response = new Response(source, { headers });
+    const models = fallback ? ["empty", "last"] : ["last"];
+    const handleSingleModel = vi.fn(async (_body, model) => model === "empty"
+      ? new Response(sseStream([ROLE, EMPTY_STOP, DONE]), { headers })
+      : response);
+    controller.enqueue(enc.encode(ROLE + REASONING));
+    const pending = handleComboChat({ body: { stream: true }, models, handleSingleModel, log: LOG, comboName: "stream", comboStrategy: "fallback" });
+    const beforeAnswer = await Promise.race([pending, new Promise((resolve) => setImmediate(() => resolve(null)))]);
+    controller.enqueue(enc.encode(CONTENT + EMPTY_STOP + DONE));
+    controller.close();
+    const result = await pending;
+    expect(await result.text()).toBe(ROLE + REASONING + CONTENT + EMPTY_STOP + DONE);
+    expect(result.headers.get("X-Trace")).toBe("kept");
+    expect(handleSingleModel.mock.calls.map(([, m]) => m)).toEqual(models);
+    expect(beforeAnswer).toBe(response);
+  });
+
   const memberResponse = async (frames, sourceFormat, targetFormat, model) => {
     const body = { model, stream: true, messages: [{ role: "user", content: "hi" }] };
     const { onStreamComplete, streamDetailId } = buildOnStreamComplete({

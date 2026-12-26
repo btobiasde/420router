@@ -481,6 +481,12 @@ export async function handleComboChat({
       // otherwise be delivered as a successful empty answer with no failover.
       // Peek the stream for real content before committing to this candidate.
       if (result.ok) {
+        // With no alternative left, peeking only buffers the stream. Let the
+        // client receive headers, heartbeats and reasoning immediately.
+        if (i === rotatedModels.length - 1) {
+          log.info("COMBO", `Model ${modelStr} accepted (last candidate)`);
+          return result;
+        }
         let peeked = null;
         try {
           peeked = await peekComboResponse(result, log);
@@ -497,26 +503,21 @@ export async function handleComboChat({
         }
 
         if (!peeked) {
-          // Non-streaming (or non-SSE) response — not this peek's job. The zero-content
-          // JSON check still applies on a non-final seat.
-          const isLastModel = i === rotatedModels.length - 1;
-          if (!isLastModel) {
-            const contentType = result.headers?.get?.("content-type") || "";
-            if (contentType.includes("application/json")) {
-              try {
-                const peekBody = await result.clone().json();
-                if (isZeroContentResponse(peekBody)) {
-                  log.warn("COMBO", `Model ${modelStr} returned HTTP 200 with zero usable content, falling back to next model`);
-                  if (comboStrategy === "smart" && sessionId && modelStr === activeStickyModel) {
-                    clearStickyComboSession(comboName, sessionId);
-                  }
-                  lastError = "Zero usable content";
-                  lastStatus = 200;
-                  continue;
+          const contentType = result.headers?.get?.("content-type") || "";
+          if (contentType.includes("application/json")) {
+            try {
+              const peekBody = await result.clone().json();
+              if (isZeroContentResponse(peekBody)) {
+                log.warn("COMBO", `Model ${modelStr} returned HTTP 200 with zero usable content, falling back to next model`);
+                if (comboStrategy === "smart" && sessionId && modelStr === activeStickyModel) {
+                  clearStickyComboSession(comboName, sessionId);
                 }
-              } catch {
-                // Ignore JSON parse errors
+                lastError = "Zero usable content";
+                lastStatus = 200;
+                continue;
               }
+            } catch {
+              // Ignore JSON parse errors
             }
           }
 
@@ -529,13 +530,10 @@ export async function handleComboChat({
           return peeked.response;
         }
 
-        // Empty generation. Fall through to the next candidate unless this is a legitimately
-        // empty class (content filter) or the last candidate — in which case return the
-        // (empty) response as-is, preserving prior behaviour rather than manufacturing a 5xx.
+        // A legitimate empty finish (e.g. a content filter) is never retried.
         const reasonLabel = peeked.finishReason || "no-content";
-        const isLast = i === rotatedModels.length - 1;
-        if (isNoRetryFinish(peeked.finishReason) || isLast) {
-          log.warn("COMBO", `Model ${modelStr} returned empty (${reasonLabel}) — ${isNoRetryFinish(peeked.finishReason) ? "no-retry class" : "last candidate"}, returning as-is`);
+        if (isNoRetryFinish(peeked.finishReason)) {
+          log.warn("COMBO", `Model ${modelStr} returned empty (${reasonLabel}) - no-retry class, returning as-is`);
           return peeked.response;
         }
 
