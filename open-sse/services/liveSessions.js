@@ -473,6 +473,7 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
       usageApplied = true;
       lastUsage = u;
       const { prompt, read, write, out } = usageNumbers(u);
+      if (prefix?.usage) prefix.usage.cachedPrefix = read + write;
       s.contextTokens = prompt || s.contextTokens;
       s.promptTokens += prompt;
       s.cacheReadTokens += read;

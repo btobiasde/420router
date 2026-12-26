@@ -19,6 +19,22 @@ function run(sessionId, prefix, usage) {
 beforeEach(() => resetLiveSessions());
 
 describe("session rewrite causes", () => {
+  it("recognizes a fully reused prefix even when the appended tool result is larger", async () => {
+    const { trackPrefix, resetPrefixTracker } = await import("../../open-sse/services/prefixTracker.js");
+    resetPrefixTracker();
+    const sessionId = "large-growth";
+    const track = (messages) => trackPrefix({ sessionId, body: { messages }, model: "claude-opus-5-6", connectionId: "c1" });
+    const first = body.messages;
+    run(sessionId, track(first), { input_tokens: 2, cache_read_input_tokens: 40000, cache_creation_input_tokens: 4761 });
+    const next = [...first, { role: "assistant", content: "use tool" }, { role: "user", content: "large tool result" }];
+    const grown = run(sessionId, track(next), { input_tokens: 2, cache_read_input_tokens: 44761, cache_creation_input_tokens: 56059 });
+    expect(grown.rewriteLog.at(-1).cause).toBe("growth");
+    const dropped = run(sessionId, track([...next, { role: "user", content: "continue" }]), {
+      input_tokens: 2, cache_read_input_tokens: 10000, cache_creation_input_tokens: 99000,
+    });
+    expect(dropped.rewriteLog.at(-1).cause).toBe("provider");
+  });
+
   it("1. a large write after a long pause records expired and marks the timing entry", () => {
     const h = beginSessionRequest({
       sessionId: "claude:test1", apiKeyName: "k", clientTool: "claude", model: "claude-opus-5-6",

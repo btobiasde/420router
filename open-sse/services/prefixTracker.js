@@ -203,6 +203,9 @@ export function trackPrefix({ sessionId, body, model = null, connectionId = null
           messagesBefore: prevMessages,
         });
       }
+      if (result.kind === "stable" && parts.length > prev.parts.length) {
+        result.previousCachedPrefix = prev.usage?.cachedPrefix ?? null;
+      }
       result.settingsChanged = SETTING_KEYS.filter((key) => prev.settings[key] !== settings[key]);
       result.connectionChanged = !!(prev.connectionId && connectionId && prev.connectionId !== connectionId);
       // Append-only growth replaces the earlier fingerprint. Anything else may be a
@@ -213,6 +216,10 @@ export function trackPrefix({ sessionId, body, model = null, connectionId = null
     if (entry.conversations.length > CONVERSATIONS_PER_SESSION) entry.conversations.shift();
     prune(now);
     // Same id for as long as requests continue one conversation, edits included.
+    // A small reference shared only with this fingerprint. A concurrent or
+    // branched request must not overwrite another conversation's token count.
+    current.usage = {};
+    result.usage = current.usage;
     result.conversationId = current.id;
     return result;
   } catch {
@@ -241,7 +248,10 @@ export function rewriteCause(info, provider = null, usage = null) {
   if (info.kind === "new") return { cause: "new" };
   // The earlier request was read from the cache and only the new part was written:
   // one large tool result or pasted file, not a rewrite.
-  if (info.kind === "stable" && usage && usage.read >= GROWTH_READ_RATIO * (usage.prompt || 1)) return { cause: "growth", idleMs: info.idleMs };
+  if (info.kind === "stable" && usage) {
+    const reused = info.previousCachedPrefix > 0 && usage.read >= info.previousCachedPrefix;
+    if (reused || usage.read >= GROWTH_READ_RATIO * (usage.prompt || 1)) return { cause: "growth", idleMs: info.idleMs };
+  }
   const ttl = TTL_MS[provider] || DEFAULT_TTL_MS;
   if (info.idleMs != null && info.idleMs > ttl) return { cause: "expired", idleMs: info.idleMs };
   if (info.kind === "head") return { cause: "head", where: info.where, idleMs: info.idleMs };
