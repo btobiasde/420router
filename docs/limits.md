@@ -73,7 +73,7 @@ Outside its hours the router uses the next account or combo model. Answers that 
 
 ## When every account is limited
 
-If all accounts of a provider have reached their limit, a combo moves on to its next model. A direct request, or a combo without another model, gets status 429. The message names the time when the first account works again, and direct requests also get it as `Retry-After`:
+If all accounts of a provider have reached their limit, a combo moves on to its next model. A direct request, or a combo without another model, gets status 429. The message names the time when the first account works again, and `Retry-After` holds it in seconds. A combo sends `Retry-After` only if all of its models are limited:
 
 ```
 All codex accounts are rate limited for gpt-6.3-astra. The first one frees reset after 3h 26m 47s (08:50 UTC).

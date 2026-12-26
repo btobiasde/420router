@@ -469,6 +469,10 @@ export async function handleComboChat({
   let lastStatus = null;
   let requestScopedResult = null;
 
+  // Members that failed with a known wait, and the one that is free first.
+  let timedFailures = 0;
+  let firstFree = null;
+
   for (let i = 0; i < rotatedModels.length; i++) {
     const modelStr = rotatedModels[i];
     log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`);
@@ -580,6 +584,15 @@ export async function handleComboChat({
         try { errorText = JSON.stringify(errorText); } catch { errorText = String(errorText); }
       }
 
+      const waitSec = Number(result.headers?.get?.("retry-after") || NaN);
+      if (waitSec > 0) {
+        timedFailures++;
+        const freeAt = Date.now() + waitSec * 1000;
+        if (!firstFree || freeAt < firstFree.freeAt) {
+          firstFree = { freeAt, status: result.status, message: errorText, shouldRetry: result.headers.get("x-should-retry") };
+        }
+      }
+
       // Check if should fallback to next model
       const { provider } = parseModel(modelStr);
       const { shouldFallback, cooldownMs, requestScoped } = checkFallbackError(result.status, errorText, 0, provider);
@@ -650,6 +663,23 @@ export async function handleComboChat({
     const retryHuman = formatRetryAfter(earliestRetryAfter);
     log.warn("COMBO", `All models failed | ${msg} (${retryHuman})`);
     return unavailableResponse(status, msg, earliestRetryAfter, retryHuman);
+  }
+
+  // Only when every member named a wait: a member with a passing fault may be
+  // back in seconds, and a client must not sit out another member's quota.
+  if (firstFree && timedFailures === rotatedModels.length) {
+    log.warn("COMBO", `All models failed | ${firstFree.message}`);
+    return new Response(
+      JSON.stringify({ error: { message: firstFree.message } }),
+      {
+        status: firstFree.status,
+        headers: {
+          "Content-Type": "application/json",
+          "retry-after": String(Math.max(Math.ceil((firstFree.freeAt - Date.now()) / 1000), 1)),
+          ...(firstFree.shouldRetry ? { "x-should-retry": firstFree.shouldRetry } : {}),
+        },
+      }
+    );
   }
 
   log.warn("COMBO", `All models failed | ${msg}`);
