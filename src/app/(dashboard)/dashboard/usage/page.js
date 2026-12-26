@@ -10,6 +10,7 @@ const SavingsView = dynamic(() => import("../insights/InsightsClient"), { loadin
 const RequestDetailsTab = dynamic(() => import("./components/RequestDetailsTab"), { loading: () => <CardSkeleton /> });
 const ProviderInsightsTab = dynamic(() => import("./components/providers/ProviderInsightsTab"), { loading: () => <CardSkeleton /> });
 const ErrorsTab = dynamic(() => import("./components/ErrorsTab"), { loading: () => <CardSkeleton /> });
+const HybridClsTab = dynamic(() => import("./components/HybridClsTab"), { loading: () => <CardSkeleton /> });
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -24,6 +25,7 @@ const TABS = [
   { value: "overview", label: "Overview" },
   { value: "providers", label: "Providers" },
   { value: "savings", label: "Savings" },
+  { value: "hybrid-cls", label: "Hybrid CLS" },
   { value: "keys", label: "API Keys" },
   { value: "requests", label: "Requests" },
   { value: "errors", label: "Errors" },
@@ -103,6 +105,7 @@ function UsageContent() {
           <SavingsView period={period} />
         </Suspense>
       )}
+      {activeTab === "hybrid-cls" && <HybridClsTab period={period} />}
       {activeTab === "keys" && (
         <Suspense fallback={<CardSkeleton />}>
           <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector initialTableView="apiKey" keysOnly />

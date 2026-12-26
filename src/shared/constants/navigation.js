@@ -27,7 +27,7 @@ export const NAV_GROUPS = [
     adminOnly: true,
     items: [
       { href: "/dashboard/live", label: "Live", icon: "monitoring", keywords: ["sessions", "throughput", "requests", "realtime"] },
-      { href: "/dashboard/usage", label: "Usage", icon: "bar_chart", keywords: ["tokens", "cost", "spend", "requests"] },
+      { href: "/dashboard/usage", label: "Usage", icon: "bar_chart", keywords: ["tokens", "cost", "spend", "requests", "insights", "hybrid cls", "inference memory"] },
       { href: "/dashboard/sessions", label: "Sessions", icon: "forum", keywords: ["conversations", "chats", "messages"] },
       { href: "/dashboard/probes", label: "Probes", icon: "speed", keywords: ["speed", "latency", "benchmark", "tok/s"] },
       { href: "/dashboard/events", label: "Events", icon: "history", keywords: ["reset", "weekly", "tokens", "claude", "codex"] },
@@ -39,7 +39,7 @@ export const NAV_GROUPS = [
     label: "Optimize",
     adminOnly: true,
     items: [
-      { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings", keywords: ["compress", "compression", "tokens", "savings"] },
+      { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings", keywords: ["compress", "compression", "tokens", "savings", "hybrid cls", "inference memory"] },
       { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal", keywords: ["claude code", "codex", "cursor", "opencode", "setup"] },
     ],
   },
