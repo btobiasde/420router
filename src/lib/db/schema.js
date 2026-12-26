@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -246,6 +246,42 @@ export const TABLES = {
       data: "TEXT NOT NULL",
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_si_created ON sessionInstructions(createdAt DESC)"],
+  },
+  hybridClsPolicies: {
+    columns: {
+      connectionId: "TEXT PRIMARY KEY REFERENCES providerConnections(id) ON DELETE CASCADE",
+      endpoint: "TEXT NOT NULL",
+      model: "TEXT",
+      enabled: "INTEGER NOT NULL",
+      policy: "TEXT NOT NULL",
+    },
+  },
+  hybridClsRollup: {
+    columns: {
+      bucket: "INTEGER NOT NULL",
+      connectionId: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      reason: "TEXT NOT NULL",
+      requests: "INTEGER NOT NULL",
+      cls: "INTEGER NOT NULL",
+      standard: "INTEGER NOT NULL",
+      hits: "INTEGER NOT NULL",
+      diffs: "INTEGER NOT NULL",
+      spills: "INTEGER NOT NULL",
+      contextTokens: "INTEGER NOT NULL",
+      queryTokens: "INTEGER NOT NULL",
+      hippocampusTokens: "INTEGER NOT NULL",
+      tttStepsRun: "INTEGER NOT NULL DEFAULT 0",
+      retainedSpans: "INTEGER NOT NULL DEFAULT 0",
+      evictedCandidates: "INTEGER NOT NULL DEFAULT 0",
+      peakAdapterBytes: "INTEGER",
+      prefillMs: "REAL NOT NULL",
+      queryMs: "REAL NOT NULL",
+      peakRegisterBytes: "INTEGER",
+      peakKvBytes: "INTEGER",
+      peakSessions: "INTEGER",
+    },
+    primaryKey: "PRIMARY KEY (bucket, connectionId, model, reason)",
   },
   requestDetails: {
     columns: {

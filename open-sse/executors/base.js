@@ -1,4 +1,4 @@
-import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS, CLAUDE_HEADER_TIMEOUT_MS, FETCH_CONNECT_TIMEOUT_MESSAGE } from "../config/runtimeConfig.js";
+import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS, CLAUDE_HEADER_TIMEOUT_MS, HYBRID_CLS_HEADER_TIMEOUT_MS, FETCH_CONNECT_TIMEOUT_MESSAGE } from "../config/runtimeConfig.js";
 import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { dbg } from "../utils/debugLog.js";
@@ -103,7 +103,7 @@ export class BaseExecutor {
     return { status: response.status, message: bodyText || `HTTP ${response.status}` };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null, directFetch = null }) {
+  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null, directFetch = null, clsHeaders = null }) {
     const fallbackCount = this.getFallbackCount();
     let lastError = null;
     let lastStatus = 0;
@@ -136,17 +136,22 @@ export class BaseExecutor {
       const transformedBody = this.transformRequest(model, body, stream, credentials);
       const headers = this.buildHeaders(credentials, stream, url, model, transformedBody);
       // User per-provider override wins over registry headers (blocked names filtered at the API)
-      if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
+      if (providerOverrides?.headers) {
+        for (const [name, value] of Object.entries(providerOverrides.headers)) {
+          if (!name.toLowerCase().startsWith("x-hybrid-cls-")) headers[name] = value;
+        }
+      }
 
       if (!retryAttemptsByUrl[urlIndex]) retryAttemptsByUrl[urlIndex] = 0;
 
       // Abort if upstream doesn't return response headers within connection timeout.
       // Claude header waits are not retried: 3x60s became a ~249s 502 and locked the model.
       const connectCtrl = new AbortController();
-      const timeoutMs = this.config?.timeoutMs
+      const defaultTimeout = this.config?.timeoutMs
         || (this.provider === "claude"
           ? Math.max(FETCH_CONNECT_TIMEOUT_MS, CLAUDE_HEADER_TIMEOUT_MS)
           : FETCH_CONNECT_TIMEOUT_MS);
+      const timeoutMs = clsHeaders ? Math.max(defaultTimeout, HYBRID_CLS_HEADER_TIMEOUT_MS) : defaultTimeout;
       const connectTimer = setTimeout(() => {
         const timeoutError = new Error(FETCH_CONNECT_TIMEOUT_MESSAGE);
         timeoutError.code = "FETCH_CONNECT_TIMEOUT";
@@ -166,7 +171,9 @@ export class BaseExecutor {
           : proxyOptions;
         const response = await proxyAwareFetch(url, {
           method: "POST",
-          headers,
+          // Keep the private session scope out of request logs and redirects.
+          headers: clsHeaders ? { ...headers, ...clsHeaders } : headers,
+          ...(clsHeaders ? { redirect: "error" } : {}),
           body: requestBody,
           signal: mergedSignal,
           // Protocol adapters that need their own transport (opencode's TLS

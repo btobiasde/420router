@@ -76,6 +76,7 @@ export const FETCH_CONNECT_TIMEOUT_MS = envMs("FETCH_CONNECT_TIMEOUT_MS", 60 * 1
 // Claude prefill on a full context window can sit past the generic 60s header timer.
 // One wait, no 502 retry loop. Env: CLAUDE_HEADER_TIMEOUT_MS.
 export const CLAUDE_HEADER_TIMEOUT_MS = envMs("CLAUDE_HEADER_TIMEOUT_MS", 180 * 1000);
+export const HYBRID_CLS_HEADER_TIMEOUT_MS = envMs("HYBRID_CLS_HEADER_TIMEOUT_MS", STREAM_FIRST_CHUNK_TIMEOUT_MS);
 
 export const FETCH_CONNECT_TIMEOUT_MESSAGE = "fetch connect timeout";
 // Keep-alive socket TTL. Cap it below upstream/edge idle windows (Cloudflare, AWS Global

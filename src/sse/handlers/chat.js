@@ -18,6 +18,7 @@ import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
+import { clsDispatch } from "@/lib/hybridCls/protocol.js";
 import { buildErrorBody, errorResponse, unavailableResponse, rateLimitedResponse, offHoursResponse } from "open-sse/utils/error.js";
 import { inlineWaitMs, waitOrAbort } from "open-sse/services/rateLimitWait.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
@@ -589,6 +590,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         providerThinking,
         // Per-provider user overrides (custom headers / connect timeout) from settings
         providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
+        hybridCls: await clsDispatch(provider, refreshedCredentials, options.liveSession),
         // Detect source format by endpoint + body
         sourceFormatOverride: request?.url ? detectFormatByEndpoint(new URL(request.url).pathname, body) : null,
         onCredentialsRefreshed: async (newCreds) => {

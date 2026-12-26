@@ -72,7 +72,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false, fastMode = false }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, hybridCls = null, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false, fastMode = false }) {
   const { provider, model } = modelInfo;
   const originalModel = requestedModel || clientRawRequest?.body?.model || body?.model;
   const requestStartTime = Date.now();
@@ -561,6 +561,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // ("502 fetch connect timeout") and was retried every 3 min without end.
   // Stream upstream instead; the non-streaming handler rebuilds the JSON.
   const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic"));
+  const cls = hybridCls && !probe && !credentials?.runtimeTransport?.baseUrl
+    && targetFormat === FORMATS.OPENAI && hybridCls.model === translatedBody.model ? hybridCls : null;
   try {
     if (upstreamStream && !stream) translatedBody.stream = true;
     const dispatch = () => executor.execute({
@@ -574,6 +576,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       log,
       proxyOptions,
       providerOverrides,
+      clsHeaders: cls?.headers,
     });
     let result = await dispatch();
     // Fast mode has limits of its own: a refusal must not lock the account.
@@ -620,6 +623,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       streamController.handleError(error);
       return createErrorResult(499, "Request aborted");
     }
+    cls?.observe(null);
     recordFailure(HTTP_STATUS.BAD_GATEWAY, error.message || String(error));
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     if (log?.errorLine) {
@@ -717,6 +721,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
             log,
             proxyOptions,
             providerOverrides,
+            clsHeaders: cls?.headers,
           });
           if (retryResult.response.ok) {
             providerResponse = retryResult.response;
@@ -729,6 +734,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       log?.warn?.("TOKEN", `${provider.toUpperCase()} | refresh threw: ${e.message}`);
     }
   }
+
+  cls?.observe(providerResponse);
 
   // Provider returned error
   if (!providerResponse.ok) {

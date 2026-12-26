@@ -62,6 +62,7 @@ describe("operator allowlist", () => {
       "GET /api/auth/status",
       "GET /api/combos",
       "GET /api/combos/[id]",
+      "GET /api/hybrid-cls/insights",
       "GET /api/insights",
       "GET /api/insights/limits",
       "GET /api/me",

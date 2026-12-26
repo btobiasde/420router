@@ -19,6 +19,7 @@ const API_RULES = [
   // stay admin-only (POST).
   route(["GET"], `/api/usage/(?!stats|chart|providers|providers-insights|request-details|request-logs|logs|stream|errors|history)${ID}`),
   route(["GET"], "/api/insights(?:/limits)?"),
+  route(["GET"], "/api/hybrid-cls/insights"),
 
   route(["GET"], "/api/combos"),
   route(["GET"], `/api/combos/(?!presets|upgrades)${ID}`),

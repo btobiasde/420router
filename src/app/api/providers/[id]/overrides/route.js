@@ -47,7 +47,7 @@ function normalizeOverride({ headers }) {
       if (value.length > MAX_HEADER_VALUE_LENGTH) {
         return { error: `Header ${name} value too long (max ${MAX_HEADER_VALUE_LENGTH})` };
       }
-      if (BLOCKED_HEADERS.has(name.toLowerCase())) {
+      if (BLOCKED_HEADERS.has(name.toLowerCase()) || name.toLowerCase().startsWith("x-hybrid-cls-")) {
         return { error: `Header ${name} cannot be overridden` };
       }
       clean[name] = value;
