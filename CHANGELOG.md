@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.12.1 (2026-12-26)
+
+### Fixed
+
+- Insights now prices long context and fast requests like the booked cost. A migration adds two columns to the usage rollup and the last 60 days are repaired in the background
+- Request timings keep their own model, provider and account when several requests of a session run at the same time
+- Large new content in a conversation is no longer reported as a provider cache rewrite
+- A combo with one remaining member streams its answer right away
+- Claude clients stay connected while a Codex model thinks without sending data
+- Non-streaming answers from Codex keep the cached token count
+- Codex accounts stay locked until the reported session reset, and a redeemed reset credit frees them at once
+- A missing model returns 404 instead of 429
+- Automatic speed probes pause for 15 minutes when a plan has ended
+
 ## 1.12.0 (2026-12-26)
 
 ### Added
