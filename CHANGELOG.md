@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.11.0 (2026-12-26)
+
+### Added
+
+- Fast mode for Claude and Codex: a switch per combo, and `speed: "fast"` from Anthropic clients also works on Codex models
+- Guide for fast mode
+
+### Changed
+
+- GPT 6.3 Astra, 6.2 Astra and 6.2 Sol on Codex show the 872k context window that Codex accepts
+
+### Fixed
+
+- A refused fast mode request no longer counts as an account error, it is repeated at standard speed
+- Fast requests are booked at the fast mode price
+
 ## 1.10.0 (2026-12-24)
 
 ### Added

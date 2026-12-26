@@ -1,6 +1,6 @@
 {
   "name": "420router",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Self-hosted AI gateway: one endpoint for every provider, with fallback, quotas, spend limits and live observability",
   "private": true,
   "engines": {
