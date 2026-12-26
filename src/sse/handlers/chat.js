@@ -482,6 +482,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Every account is locked, but the earliest frees within seconds (a key's
       // per-minute limit): wait here and try again instead of failing the
       // request. Accounts tried in this request are given another chance.
+      if (credentials?.allRateLimited && Number(credentials.lastErrorCode) === HTTP_STATUS.NOT_FOUND) {
+        const fallbackResponse = await fallbackToWorkingProvider();
+        if (fallbackResponse) return fallbackResponse;
+        return errorResponse(HTTP_STATUS.NOT_FOUND, "Model not found for this provider");
+      }
       if (credentials?.allRateLimited && !authLockResponse(credentials, provider, model)) {
         const waitMs = inlineWaitMs(credentials.retryAfter, inlineWaitedMs);
         if (waitMs > 0) {

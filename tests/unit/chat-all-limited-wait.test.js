@@ -52,6 +52,15 @@ const key = { connectionId: "key-1", connectionName: "Steffen", authType: "apike
 beforeEach(() => vi.clearAllMocks());
 
 describe("all accounts limited", () => {
+  it("preserves a missing model as 404 instead of retrying it as a rate limit", async () => {
+    mocks.getProviderCredentials.mockResolvedValue({ ...limited(120000), lastErrorCode: 404, lastError: "private upstream details" });
+    const res = await handleChat(post());
+    expect(res.status).toBe(404);
+    expect(res.headers.has("retry-after")).toBe(false);
+    expect(await res.text()).not.toContain("private upstream details");
+    expect(mocks.handleChatCore).not.toHaveBeenCalled();
+  });
+
   it("waits for a lock that frees within seconds, then serves", async () => {
     mocks.getProviderCredentials
       .mockResolvedValueOnce(limited(300))
