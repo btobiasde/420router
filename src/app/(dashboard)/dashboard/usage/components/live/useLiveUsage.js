@@ -70,6 +70,14 @@ export function fmtClock(iso) {
   return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+export function fmtReset(iso, nowMs = Date.now()) {
+  const at = Date.parse(iso || "");
+  if (!Number.isFinite(at)) return "-";
+  const clock = { hour: "2-digit", minute: "2-digit" };
+  if (at - nowMs < 24 * 60 * 60 * 1000) return new Date(at).toLocaleTimeString("en-GB", clock);
+  return new Date(at).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", ...clock });
+}
+
 export function sortNum(a, b) {
   const an = isFiniteNumber(a) ? a : null;
   const bn = isFiniteNumber(b) ? b : null;
@@ -309,7 +317,7 @@ export function useLiveUsage({ minutes, connectionId, paused } = {}) {
       if (controller) controller.abort();
       controller = new AbortController();
       try {
-        const res = await fetch("/api/insights/limits", {
+        const res = await fetch("/api/insights/limits?codex=1", {
           signal: signalWithTimeout(controller, 15000),
           headers: { Accept: "application/json" },
         });
@@ -317,7 +325,7 @@ export function useLiveUsage({ minutes, connectionId, paused } = {}) {
         const body = await res.json();
         const accounts = (body && body.data && Array.isArray(body.data.accounts) && body.data.accounts) || (body && Array.isArray(body.accounts) && body.accounts) || [];
         const map = {};
-        for (const account of accounts) {
+        for (const account of [...accounts, ...(body?.data?.codexAccounts || [])]) {
           if (account && account.id) map[account.id] = account;
         }
         if (cancelled || !mountedRef.current) return;

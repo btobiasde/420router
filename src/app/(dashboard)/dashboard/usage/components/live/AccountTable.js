@@ -4,7 +4,7 @@ import { memo } from "react";
 import { Badge, Card, Skeleton } from "@/shared/components/ui";
 import useProviderNames from "@/shared/hooks/useProviderNames";
 import { cn } from "@/shared/utils/cn";
-import { fmtClock, fmtInt, fmtMoney, fmtPct, fmtTok, usePrefersReducedMotion } from "./useLiveUsage";
+import { fmtClock, fmtInt, fmtMoney, fmtPct, fmtReset, fmtTok, usePrefersReducedMotion } from "./useLiveUsage";
 
 const MAX_ROWS = 10;
 
@@ -60,7 +60,7 @@ function planSummary(entry) {
   }
   const resetsMs = limit?.resetsAt ? Date.parse(limit.resetsAt) : NaN;
   if (limit && Number.isFinite(resetsMs)) {
- parts.push(`resets ${fmtClock(limit.resetsAt)}`);
+ parts.push(`resets ${fmtReset(limit.resetsAt)}`);
   }
   if (resetsCount > 0) {
  parts.push(`${resetsCount} reset${resetsCount === 1 ? "" : "s"} available`);
@@ -109,7 +109,7 @@ function PlanBlock({ account, active, reducedMotion, limitsLoading = false }) {
   const barLabel = [
  caption,
  `${clampedRounded} percent used`,
- hasReset ? `resets at ${fmtClock(limit.resetsAt)}` : null,
+ hasReset ? `resets at ${fmtReset(limit.resetsAt)}` : null,
  resetsCount > 0 ? `${resetsCount} reset${resetsCount === 1 ? "" : "s"} available` : null,
   ]
  .filter(Boolean)
@@ -153,7 +153,7 @@ function PlanBlock({ account, active, reducedMotion, limitsLoading = false }) {
  {hasReset && (
  <span className="text-[10px] leading-none text-faint">
  {"resets "}
- <span className="tabular-nums">{fmtClock(limit.resetsAt)}</span>
+ <span className="tabular-nums">{fmtReset(limit.resetsAt)}</span>
  </span>
  )}
  {resetsCount > 0 && (

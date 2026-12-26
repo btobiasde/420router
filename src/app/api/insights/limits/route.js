@@ -6,6 +6,8 @@ import { getProviderConnections } from "@/lib/localDb";
 import { getUsageForProvider } from "open-sse/services/usage.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
+import { getCodexBaseline } from "@/shared/services/codexDiscordAlerts.js";
+import { codexLimits } from "@/lib/insights/codexLimits.js";
 import { evaluateUsageCapState, getLiveClaudeUtilization, mergeClaudeUsage, normalizeUsageCaps } from "open-sse/services/usageCaps.js";
 
 export const dynamic = "force-dynamic";
@@ -52,15 +54,26 @@ async function readAccount(connection, force) {
   }
 }
 
-// GET /api/insights/limits?refresh=1
+async function codexAccounts() {
+  const readings = getCodexBaseline();
+  return (await getProviderConnections({ provider: "codex", isActive: true })).map((c) => ({
+    id: c.id,
+    name: c.name || c.email || c.id.slice(0, 8),
+    limits: codexLimits(readings[c.id]),
+  }));
+}
+
+// GET /api/insights/limits?refresh=1&codex=1
+// `codex` lists the Codex accounts separately: the Claude panel shows `accounts`.
 export async function GET(request) {
   try {
-    const force = new URL(request.url).searchParams.get("refresh") === "1";
+    const params = new URL(request.url).searchParams;
+    const force = params.get("refresh") === "1";
     const connections = (await getProviderConnections({ provider: "claude", isActive: true }))
       .filter((c) => c.authType === "oauth");
     const accounts = await Promise.all(connections.map((c) => readAccount(c, force)));
     accounts.sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999));
-    return NextResponse.json({ success: true, data: { accounts, fetchedAt: new Date().toISOString() }, message: "ok" });
+    return NextResponse.json({ success: true, data: { accounts, ...(params.get("codex") === "1" ? { codexAccounts: await codexAccounts() } : {}), fetchedAt: new Date().toISOString() }, message: "ok" });
   } catch (error) {
     console.error("[insights/limits] failed:", error);
     return NextResponse.json({ success: false, data: null, message: "Failed to load plan limits" }, { status: 500 });
