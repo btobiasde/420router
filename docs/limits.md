@@ -70,3 +70,15 @@ A full limit never locks an account. Slots are counted in memory, so a restart b
 - **Exceptions**: allow or block the account until a certain time.
 
 Outside its hours the router uses the next account or combo model. Answers that are already running finish.
+
+## When every account is limited
+
+If all accounts of a provider have reached their limit, a combo moves on to its next model. A direct request, or a combo without another model, gets status 429. The message names the time when the first account works again, and direct requests also get it as `Retry-After`:
+
+```
+All codex accounts are rate limited for gpt-6.3-astra. The first one frees reset after 3h 26m 47s (08:50 UTC).
+```
+
+Codex accounts with a reset more than five hours away are tried again every 30 minutes, because a limit can be reset early. The message still names the regular reset.
+
+Requests that were turned away this way are listed under **Usage > Errors** as "Not sent". The **Live** page shows how much of its limit each Claude and Codex account has used.
