@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.0 (2026-12-26)
+
+### Added
+
+- [Hybrid CLS-v2](integrations/hybrid_cls/README.md) for self-hosted text models, with optional per-connection controls, session caching and standard KV fallback. Disabled by default.
+- Hybrid CLS reports under Usage with memory, prefill times, cache hits, spills and routing reasons by model and connection.
+
 ## 1.11.0 (2026-12-26)
 
 ### Added
