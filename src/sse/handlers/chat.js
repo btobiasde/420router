@@ -30,7 +30,7 @@ import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity, clientSessionIdOf } from "open-sse/utils/sessionManager.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
 import { recordRequestError } from "@/lib/db/repos/requestErrorsRepo.js";
-import { sessionKeyFor, warmConnectionFor } from "open-sse/services/liveSessions.js";
+import { noteRejectedRequest, sessionKeyFor, warmConnectionFor } from "open-sse/services/liveSessions.js";
 import { ensureSessionStore } from "@/lib/db/repos/sessionsRepo.js";
 import { ensureKeepAlive } from "@/lib/keepAlive/setup.js";
 import * as log from "../utils/logger.js";
@@ -186,6 +186,18 @@ export async function handleChat(request, clientRawRequest = null) {
     timing: { receivedAt, waitMs: 0, attempts: 0, uploadMs: uploadMsFrom(request, receivedAt) },
   };
   const keyPrompt = keyRecord?.customPrompt || "";
+  // chatCore records every upstream attempt. A request that never got one,
+  // because all accounts are locked, is recorded here once its outcome is known:
+  // a combo may still have served it with another model.
+  const settle = async (pending) => {
+    const response = await pending;
+    const rejected = liveSession.rejected;
+    if (rejected && liveSession.timing.attempts === 0 && response?.status >= 400 && response.status !== 499) {
+      recordRequestError({ ...rejected, requestedModel: clientRequestedModel, apiKey, clientTool: liveClientTool, durationMs: Date.now() - receivedAt });
+      noteRejectedRequest({ sessionId: liveSession.id, model: rejected.model, provider: rejected.provider, receivedAt });
+    }
+    return response;
+  };
 
   if (!modelStr) {
     log.warn("CHAT", "Missing model");
@@ -220,7 +232,7 @@ export async function handleChat(request, clientRawRequest = null) {
 
     if (comboStrategy === "fusion") {
       log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-      return handleFusionChat({
+      return settle(handleFusionChat({
         body,
         models: comboModels,
         handleSingleModel: (b, m, isPanel) => {
@@ -244,13 +256,13 @@ export async function handleChat(request, clientRawRequest = null) {
         comboName: comboKey,
         judgeModel: comboStrategies[comboKey]?.judgeModel || comboStrategies[modelStr]?.judgeModel,
         tuning: comboStrategies[comboKey]?.fusionTuning || comboStrategies[modelStr]?.fusionTuning,
-      });
+      }));
     }
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[comboKey] || comboStrategies[modelStr] || {};
     log.info("CHAT", `Combo "${comboKey}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-    return handleComboChat({
+    return settle(handleComboChat({
       body,
       models: augmentedModels,
       handleSingleModel: withCapacityAdapterStripping(
@@ -280,7 +292,7 @@ export async function handleChat(request, clientRawRequest = null) {
             log,
           })
         : null,
-    });
+    }));
   }
 
   // Single model request — may still switch to a capacity-adapter model if the
@@ -289,7 +301,7 @@ export async function handleChat(request, clientRawRequest = null) {
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
     log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
-    return handleComboChat({
+    return settle(handleComboChat({
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
@@ -305,16 +317,16 @@ export async function handleChat(request, clientRawRequest = null) {
       log,
       comboName: modelStr,
       comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings)
-    });
+    }));
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, 0, {
+  return settle(handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, 0, {
     apiKeyThinking,
     keyPrompt,
     liveSession,
     clientRequestedModel,
     requestedModel: contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null,
-  });
+  }));
 }
 
 /**
@@ -506,6 +518,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         const fallbackResponse = await fallbackToWorkingProvider();
         if (fallbackResponse) return fallbackResponse;
         const authLocked = authLockResponse(credentials, provider, model);
+        if (credentials?.allRateLimited && !credentials.offHours && options.liveSession) {
+          options.liveSession.rejected ??= authLocked
+            ? { provider, model, status: authLocked.status, message: "Not sent: every account failed authentication" }
+            : { provider, model, status: HTTP_STATUS.RATE_LIMITED, message: `Not sent: every account is limited until ${credentials.retryAfter || "an unknown time"}` };
+        }
         if (authLocked) {
           log.warn("CHAT", `[${provider}/${model}] all accounts locked by authentication errors (lastErrorCode=${credentials.lastErrorCode})`);
           return authLocked;

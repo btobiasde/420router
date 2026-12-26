@@ -505,6 +505,26 @@ export function beginSessionRequest({ sessionId, apiKeyId, apiKeyName, clientToo
 }
 
 /** What the cache keep-alive did for a session, for the dashboard. */
+/**
+ * A request the router turned away without asking a provider (every account is
+ * locked). It belongs in the live error counts, but not in the session's own
+ * timings: a retrying client would push out the measured ones.
+ */
+export function noteRejectedRequest({ sessionId = null, model = null, provider = null, receivedAt = Date.now() } = {}) {
+  return safe(() => {
+    const endAt = Date.now();
+    const s = sessionId ? g.sessions.get(sessionId) : null;
+    if (s) {
+      s.requests++;
+      s.errors++;
+      s.lastSeenAt = endAt;
+      g.dirty.add(sessionId);
+    }
+    const t = buildTiming({ receivedAt, dispatchAt: endAt, endAt, ok: false, model });
+    ringPush({ ...t, provider, connectionId: null, sessionId });
+  });
+}
+
 export function noteSessionKeepAlive(sessionId, info) {
   const s = g.sessions.get(sessionId);
   if (!s) return;
