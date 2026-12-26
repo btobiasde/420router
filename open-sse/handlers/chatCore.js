@@ -22,6 +22,7 @@ import { buildSavingsContext, effortLabel } from "./chatCore/savingsContext.js";
 import { probePrefix } from "../utils/prefixProbe.js";
 import { trackPrefix } from "../services/prefixTracker.js";
 import { captureKeepAlive } from "../services/cacheKeepAlive.js";
+import { applyFastMode, dropFastMode, isFastModeRefusal, isFastRequest, pauseFastMode } from "../services/fastMode.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
 import { handleStreamingResponse, buildOnStreamComplete } from "./chatCore/streamingHandler.js";
@@ -71,7 +72,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false, fastMode = false }) {
   const { provider, model } = modelInfo;
   const originalModel = requestedModel || clientRawRequest?.body?.model || body?.model;
   const requestStartTime = Date.now();
@@ -421,6 +422,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     tolerateHistoryEdits(translatedBody, provider);
   }
 
+  let fast = applyFastMode(translatedBody, provider, { forced: fastMode, clientSpeed: body?.speed, connectionId });
+
   // Diagnostics only (PREFIX_PROBE=1): log where consecutive requests of one
   // conversation stop sharing a byte-identical prefix. Never mutates the body.
   if (targetFormat === FORMATS.CLAUDE) probePrefix({ body: translatedBody, clientTool, conversationId: `${connectionId || ""}:${sessionSeed}`, log });
@@ -560,7 +563,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic"));
   try {
     if (upstreamStream && !stream) translatedBody.stream = true;
-    const result = await executor.execute({
+    const dispatch = () => executor.execute({
       model,
       body: translatedBody,
       stream: upstreamStream,
@@ -572,6 +575,22 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       proxyOptions,
       providerOverrides,
     });
+    let result = await dispatch();
+    // Fast mode has limits of its own: a refusal must not lock the account.
+    if (!result.response.ok && fast && await isFastModeRefusal(result.response)) {
+      const refusal = result.response;
+      dropFastMode(translatedBody);
+      fast = false;
+      result = await dispatch();
+      if (result.response.ok) {
+        const { message } = await parseUpstreamError(refusal);
+        const pauseMs = pauseFastMode(connectionId, translatedBody.model, refusal, message);
+        log?.warn?.("FAST", `${provider}/${model} refused fast mode (${refusal.status}: ${message.slice(0, 160)}), standard speed for ${Math.round(pauseMs / 60000)} min`);
+      } else {
+        refusal.body?.cancel?.().catch(() => {});
+      }
+    }
+    if (fast && sessionHandle.id) sessionHandle.speed = "fast";
     providerResponse = result.response;
     providerUrl = result.url;
     providerHeaders = result.headers;
@@ -752,7 +771,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Non-streaming paths only see the complete answer: headers arriving here is
   // the earliest provider byte they can report. Streams set it on their first chunk.
   if (!stream) sessionHandle.firstByte();
-  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientIp: extractClientIp(clientRawRequest?.headers), clientRawRequest, onRequestSuccess, requestedModel: originalModel, clientTool, pxpipe: pxpipeSummary, savings, reqTag, log, sessionHandle };
+  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientIp: extractClientIp(clientRawRequest?.headers), clientRawRequest, onRequestSuccess, requestedModel: originalModel, clientTool, pxpipe: pxpipeSummary, savings, reqTag, log, sessionHandle, speed: fast ? "fast" : null };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   // Non-streaming handlers call trackDone before they read the body. The slot stays
   // held until the body is read; handleComplete below releases it (onSettled).

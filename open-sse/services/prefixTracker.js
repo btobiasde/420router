@@ -20,7 +20,7 @@ const LONG_STRING_CHARS = 16384;
 const SAMPLE_CHARS = 4096;
 const BILLING_BLOCK = /^x-anthropic-billing-header:/;
 // Top-level fields whose change drops the cache of the messages.
-const SETTING_KEYS = ["thinking", "tool_choice", "effort"];
+const SETTING_KEYS = ["thinking", "tool_choice", "effort", "speed"];
 
 // On globalThis because Next bundles this module more than once.
 const sessions = (globalThis.__prefixTracker ??= new Map());
@@ -69,6 +69,8 @@ function settingsOf(body) {
     thinking: JSON.stringify(thinking),
     tool_choice: JSON.stringify(body.tool_choice ?? null),
     effort: body.output_config?.effort ?? body.reasoning_effort ?? body.reasoning?.effort ?? null,
+    // Fast and standard requests do not share a cache.
+    speed: body.speed ?? null,
   };
 }
 

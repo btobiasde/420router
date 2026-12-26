@@ -213,6 +213,7 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[comboKey]?.fallbackStrategy || comboStrategies[modelStr]?.fallbackStrategy;
     const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
+    const comboFast = (comboStrategies[comboKey] || comboStrategies[modelStr])?.fast === true;
     const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
 
@@ -235,6 +236,7 @@ export async function handleChat(request, clientRawRequest = null) {
             keyPrompt,
             liveSession,
             clientRequestedModel,
+            fastMode: comboFast,
           });
         },
         log,
@@ -257,6 +259,7 @@ export async function handleChat(request, clientRawRequest = null) {
           keyPrompt,
           liveSession,
           clientRequestedModel,
+          fastMode: comboFast,
         }),
         adapterAdded
       ),
@@ -328,6 +331,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const comboStrategies = chatSettings.comboStrategies || {};
       const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
       const comboStrategy = comboSpecificStrategy || chatSettings.comboStrategy || "fallback";
+      const comboFast = options.fastMode === true || comboStrategies[modelStr]?.fast === true;
       const requiredCapabilities = detectRequiredCapabilities(body);
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
@@ -354,6 +358,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               keyPrompt: options.keyPrompt,
               liveSession: options.liveSession,
               clientRequestedModel: options.clientRequestedModel,
+              fastMode: comboFast,
             });
           },
           log,
@@ -378,6 +383,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
             keyPrompt: options.keyPrompt,
             liveSession: options.liveSession,
             clientRequestedModel: options.clientRequestedModel,
+            fastMode: comboFast,
           }),
           adapterAdded
         ),
@@ -543,6 +549,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         body: { ...body, model: `${provider}/${model}` },
         modelInfo: { provider, model, rule: modelInfo.rule || null },
         requestedModel: options.clientRequestedModel || body.model || modelStr,
+        fastMode: options.fastMode === true,
         apiKeyThinking: options.apiKeyThinking,
         keyPrompt: options.keyPrompt,
         liveSession: options.liveSession,
