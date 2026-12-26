@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.3 (2026-12-26)
+
+### Fixed
+
+- A combo whose models are all limited sends `Retry-After` with the time when the first of them works again. If one of them failed for another reason, no wait is sent
+
 ## 1.12.2 (2026-12-26)
 
 ### Fixed
