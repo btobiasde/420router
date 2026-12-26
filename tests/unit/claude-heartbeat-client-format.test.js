@@ -56,6 +56,39 @@ describe("Claude heartbeat payload per client format", async () => {
     return res.response.text();
   }
 
+  it("keeps a silent Codex stream alive for a Messages client without inventing content", async () => {
+    vi.useFakeTimers();
+    let upstream;
+    let reader;
+    try {
+      const model = "test-model";
+      const source = new ReadableStream({ start(c) { upstream = c; } });
+      const { response } = await handleStreamingResponse({
+        providerResponse: new Response(source, { headers: { "content-type": "text/event-stream" } }),
+        provider: "codex", model, sourceFormat: FORMATS.CLAUDE, targetFormat: FORMATS.OPENAI_RESPONSES,
+        body: { model, stream: true, messages: [] }, stream: true, requestStartTime: Date.now(),
+        connectionId: "conn", streamController: createStreamController({ log: LOG, provider: "codex", model }),
+        onStreamComplete: vi.fn(), streamDetailId: "detail", reqTag: "t", log: LOG,
+      });
+      reader = response.body.getReader();
+      const received = [];
+      const read = () => reader.read().then(({ value }) => received.push(new TextDecoder().decode(value)));
+      const first = read();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(received).toEqual(['event: ping\ndata: {"type":"ping"}\n\n']);
+      await first;
+      const second = read();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(received).toHaveLength(2);
+      expect(received[1]).toBe(received[0]);
+      await second;
+    } finally {
+      await reader?.cancel().catch(() => {});
+      try { upstream?.close(); } catch {}
+      vi.useRealTimers();
+    }
+  });
+
   it("OpenAI-format client never receives a data line without choices", async () => {
     const out = await streamFor(FORMATS.OPENAI);
     expect(out).not.toContain(`"type":"ping"`);

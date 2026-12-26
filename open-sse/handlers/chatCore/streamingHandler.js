@@ -117,16 +117,20 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
     ? getStallTimeout(provider)
     : (PROVIDERS[provider]?.stallTimeoutMs || STREAM_STALL_TIMEOUT_MS);
   let transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs);
-  if (needsHeartbeat(provider)) {
+  // Codex can be silent while reasoning. Only add pings to Messages streams;
+  // the upstream stall deadline and native Responses framing stay unchanged.
+  const messagesPing = sourceFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "codex");
+  const heartbeat = needsHeartbeat(provider) || messagesPing;
+  if (heartbeat) {
     const interval = provider === "claude" ? 15000 : undefined;
     // Only Claude-format clients understand `event: ping`. OpenAI-format SDKs ignore
     // the event name and parse {"type":"ping"} as a chunk without `choices` (AI SDK
     // raises AI_TypeValidationError, OpenAI SDK yields a chunk without choices).
     // They get the SSE comment heartbeat instead, which every SSE parser skips.
-    const payload = provider === "claude" && sourceFormat === FORMATS.CLAUDE ? CLAUDE_PING_PAYLOAD : undefined;
+    const payload = messagesPing ? CLAUDE_PING_PAYLOAD : undefined;
     transformedBody = transformedBody.pipeThrough(createHeartbeatInjector(interval, payload));
   }
-  const responseHeaders = needsHeartbeat(provider) ? getCodeBuddySSEHeaders() : SSE_HEADERS;
+  const responseHeaders = heartbeat ? getCodeBuddySSEHeaders() : SSE_HEADERS;
 
   saveRequestDetail(buildRequestDetail({
     provider, model, connectionId, requestedModel, clientTool, clientIp: extractClientIp(clientRawRequest?.headers),
