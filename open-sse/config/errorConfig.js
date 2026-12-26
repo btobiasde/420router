@@ -38,8 +38,9 @@ export const BACKOFF_CONFIG = {
 // Default cooldown for transient/unknown errors
 export const TRANSIENT_COOLDOWN_MS = 30 * 1000;
 
-// Hard cap for provider-reported rate limit cooldown (e.g. codex resets_at can be 5-6h)
+// Recheck distant resets periodically, but respect a precise Codex session deadline.
 export const MAX_RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000;
+export const CODEX_SESSION_WINDOW_MS = 5 * 60 * 60 * 1000;
 
 // ChatGPT (non-Codex) accounts reject models like gpt-5.6-sol with a 400 that
 // never recovers until the plan changes. 30s was causing hundreds of retries/day.

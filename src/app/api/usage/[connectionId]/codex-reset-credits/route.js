@@ -1,7 +1,7 @@
 // Ensure proxyFetch is loaded to patch globalThis.fetch
 import "open-sse/index.js";
 
-import { getProviderConnectionById } from "@/lib/localDb";
+import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
 import { consumeCodexRateLimitResetCredit, getCodexRateLimitResetCredits } from "open-sse/services/usage.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "../route.js";
@@ -146,6 +146,9 @@ export async function POST(request, { params }) {
         console.warn(`[Codex Reset Credits] force refresh failed: ${retryError.message}`);
       }
     }
+
+    // The quota is fresh again, so the lock set from its old reset time must go.
+    if (consumeResult.ok) await updateProviderConnection(connection.id, { testStatus: "active" });
 
     return getResponseForConsumeResult(consumeResult, redeemRequestId);
   } catch (error) {

@@ -3,7 +3,7 @@ import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getModelLockUntil, isNonAccountError, isCapabilityError, isCreditExhausted, spendLimitResetMs } from "open-sse/services/accountFallback.js";
-import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { CODEX_SESSION_WINDOW_MS, MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getInFlightCount } from "@/lib/db/repos/usageRepo.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
@@ -422,10 +422,13 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     // Antigravity quota API provides exact per-model resetAt. Do not truncate it.
     // Claude's limiter headers are exact too: a five_hour/seven_day rejection
     // lasts until its reset, and a per-minute key limit frees in seconds.
-    const exact = resolveProviderId(provider) === "antigravity" || resolveProviderId(provider) === "claude";
-    cooldownMs = exact
-      ? resetsAtMs - Date.now()
-      : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
+    const providerId = resolveProviderId(provider);
+    const remainingMs = resetsAtMs - Date.now();
+    // Codex only supplies a reset for usage_limit_reached. Keep the periodic
+    // recheck for longer windows that could reset early.
+    const exact = providerId === "antigravity" || providerId === "claude" ||
+      (providerId === "codex" && Number(status) === HTTP_STATUS.RATE_LIMITED && remainingMs <= CODEX_SESSION_WINDOW_MS);
+    cooldownMs = exact ? remainingMs : Math.min(remainingMs, MAX_RATE_LIMIT_COOLDOWN_MS);
     newBackoffLevel = 0;
   } else {
     ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider)));
@@ -528,7 +531,9 @@ export async function clearAccountError(connectionId, currentConnection, model =
   if (!connectionId || connectionId === "noauth") return;
   const conn = currentConnection._connection || currentConnection;
   const now = Date.now();
-  const allLockKeys = Object.keys(conn).filter(k => k.startsWith("modelLock_"));
+  // Cleared locks remain in JSON as null. Rewriting them on every success can
+  // also erase a newer lock set by a concurrent request.
+  const allLockKeys = Object.keys(conn).filter(k => k.startsWith("modelLock_") && conn[k]);
 
   if (!conn.testStatus && !conn.lastError && allLockKeys.length === 0) return;
 
@@ -549,6 +554,7 @@ export async function clearAccountError(connectionId, currentConnection, model =
     return expiry && new Date(expiry).getTime() > now;
   });
 
+  if (!keysToClear.length && remainingActiveLocks.length) return;
   const clearObj = Object.fromEntries(keysToClear.map(k => [k, null]));
 
   // Only reset error state if no active locks remain

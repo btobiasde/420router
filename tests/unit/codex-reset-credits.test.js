@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   refreshAndUpdateCredentials: vi.fn(),
   getCodexRateLimitResetCredits: vi.fn(),
   consumeCodexRateLimitResetCredit: vi.fn(),
+  updateProviderConnection: vi.fn(),
 }));
 
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
@@ -17,6 +18,7 @@ vi.mock("open-sse/index.js", () => ({}));
 
 vi.mock("@/lib/localDb", () => ({
   getProviderConnectionById: mocks.getProviderConnectionById,
+  updateProviderConnection: mocks.updateProviderConnection,
 }));
 
 vi.mock("@/lib/network/connectionProxy", () => ({
@@ -194,6 +196,7 @@ describe("Codex reset credits", () => {
     });
 
     expect(response.status).toBe(409);
+    expect(mocks.updateProviderConnection).not.toHaveBeenCalled();
     expect(await response.json()).toMatchObject({
       code: "no_credit",
       reset: false,
@@ -205,5 +208,24 @@ describe("Codex reset credits", () => {
       expect.any(String),
       expect.objectContaining({ strictProxy: false }),
     );
+  });
+
+  it("POST frees the account for routing once a reset credit is redeemed", async () => {
+    mocks.getProviderConnectionById.mockResolvedValue({
+      id: "conn_1",
+      provider: "codex",
+      authType: "access_token",
+      accessToken: "token",
+      providerSpecificData: {},
+    });
+    mocks.consumeCodexRateLimitResetCredit.mockResolvedValue({ ok: true, code: "reset", windowsReset: 2, raw: {} });
+
+    const { POST } = await import("../../src/app/api/usage/[connectionId]/codex-reset-credits/route.js");
+    const response = await POST(new Request("http://localhost/api/usage/conn_1/codex-reset-credits", { method: "POST" }), {
+      params: Promise.resolve({ connectionId: "conn_1" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.updateProviderConnection).toHaveBeenCalledWith("conn_1", { testStatus: "active" });
   });
 });
