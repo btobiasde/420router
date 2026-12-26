@@ -213,6 +213,11 @@ describe("validateUsageCaps", () => {
 });
 
 describe("getProviderCredentials with usage caps", () => {
+  beforeEach(() => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    return () => clock.mockRestore();
+  });
+
   it("skips a capped Claude account and picks the free one", async () => {
     const capped = claudeConnection("claude-a", { weekly: 10 });
     const free = claudeConnection("claude-b");
