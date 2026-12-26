@@ -47,7 +47,7 @@ const post = () => new Request("http://localhost/v1/messages", {
 
 const ok = () => ({ success: true, response: new Response("ok", { status: 200 }) });
 const limited = (ms) => ({ allRateLimited: true, retryAfter: new Date(Date.now() + ms).toISOString(), retryAfterHuman: `reset after ${Math.ceil(ms / 1000)}s`, lastError: "[429] rate limit" });
-const key = { connectionId: "key-1", connectionName: "Steffen", authType: "apikey", apiKey: "sk-ant-api03-x" };
+const key = { connectionId: "key-1", connectionName: "Alice", authType: "apikey", apiKey: "sk-ant-api03-x" };
 
 beforeEach(() => vi.clearAllMocks());
 
