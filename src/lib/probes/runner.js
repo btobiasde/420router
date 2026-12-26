@@ -13,6 +13,7 @@ import { ensureProbeStore } from "./store.js";
 import { ensureTaskStore } from "./tasks.js";
 import { baseUrlOf, isDirectConnection, modelFor, probeTargets } from "./targets.js";
 import { isBusyBody, markBusy, markError, measureStream } from "./measure.js";
+import { clearPlanBackoff, isPlanBackedOff, notePlanEnded } from "./planBackoff.js";
 import { MAX_CONCURRENT_TASK_RUNS } from "./constants.js";
 
 export const PROBE_TICK_MS = 5 * 1000;
@@ -89,9 +90,12 @@ async function probeDirect(row, { task, connection, model, signal }) {
     row.totalMs = Date.now() - startedAt;
     // All agent slots are in use by our own traffic; not a provider failure.
     if (isBusyBody(res.status, text)) return markBusy(row);
+    notePlanEnded(connection, res.status, text);
     return markError(row, `HTTP ${res.status}${text ? ` ${text.slice(0, 200)}` : ""}`);
   }
-  return measureStream(row, res.body.getReader(), startedAt);
+  const measured = await measureStream(row, res.body.getReader(), startedAt);
+  if (measured.ok) clearPlanBackoff(connection.id);
+  return measured;
 }
 
 export async function probeOne(task, connection) {
@@ -130,9 +134,11 @@ export async function probeOne(task, connection) {
   }
 }
 
-async function execute(task) {
+async function execute(task, automatic) {
   const connections = await getProviderConnections({ provider: task.provider });
-  const rows = await Promise.all(probeTargets(task, connections).map((connection) => probeOne(task, connection)));
+  // A skipped account gets no row: nothing was measured.
+  const targets = probeTargets(task, connections).filter((c) => !automatic || !isPlanBackedOff(c));
+  const rows = await Promise.all(targets.map((connection) => probeOne(task, connection)));
   const store = await ensureProbeStore();
   // Deleted while it ran: its rows would be orphans.
   if (!(await ensureTaskStore()).get(task.id)) return [];
@@ -142,12 +148,12 @@ async function execute(task) {
 
 // Starts a run unless the task already runs here or another container claimed
 // it first. Returns the promise of its rows, or null.
-export function startTaskRun(taskStore, task, nowMs = Date.now()) {
+export function startTaskRun(taskStore, task, nowMs = Date.now(), { automatic = false } = {}) {
   if (g.running.has(task.id)) return null;
   const at = new Date(nowMs).toISOString();
   const leaseUntil = new Date(nowMs + task.timeoutSec * 1000 + PROBE_LEASE_MARGIN_MS).toISOString();
   if (!taskStore.claim(task.id, task.lastRunAt, at, leaseUntil)) return null;
-  const run = execute(task).then((rows) => {
+  const run = execute(task, automatic).then((rows) => {
     g.lastRunAt = at;
     g.lastError = null;
     return rows;
@@ -180,7 +186,7 @@ export async function tickProbes(nowMs = Date.now()) {
   const runs = [];
   for (const task of due) {
     if (g.running.size >= MAX_CONCURRENT_TASK_RUNS) break;
-    const run = startTaskRun(taskStore, task, nowMs);
+    const run = startTaskRun(taskStore, task, nowMs, { automatic: true });
     if (run) runs.push(run);
   }
   return runs;
