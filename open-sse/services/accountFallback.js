@@ -238,6 +238,37 @@ export function getModelLockUntil(connection, model) {
   return until ? new Date(until).toISOString() : null;
 }
 
+/** Lock key -> real quota reset, for locks that end earlier to recheck the account. */
+export const QUOTA_RESETS_FIELD = "quotaResets";
+
+/**
+ * Remember the real reset of a lock that was cut short, or forget the one of an
+ * earlier lock on the same key. Returns {} when there is nothing to change.
+ */
+export function buildQuotaResetUpdate(connection, lockKey, resetsAtMs = null) {
+  const known = connection?.[QUOTA_RESETS_FIELD] || {};
+  if (!resetsAtMs && !known[lockKey]) return {};
+  const { [lockKey]: _previous, ...others } = known;
+  return { [QUOTA_RESETS_FIELD]: resetsAtMs ? { ...others, [lockKey]: new Date(resetsAtMs).toISOString() } : others };
+}
+
+/**
+ * When `model` is expected to work again on this connection, for messages and
+ * retry-after. Later than the lock itself while a distant quota is only rechecked.
+ */
+export function getExpectedResetAt(connection, model) {
+  const lockUntil = getModelLockUntil(connection, model);
+  if (!lockUntil) return null;
+  let until = new Date(lockUntil).getTime();
+  const now = Date.now();
+  for (const key of [getModelLockKey(model), MODEL_LOCK_ALL]) {
+    if (!connection[key] || new Date(connection[key]).getTime() <= now) continue;
+    const reset = Date.parse(connection[QUOTA_RESETS_FIELD]?.[key] || "");
+    if (reset > until) until = reset;
+  }
+  return new Date(until).toISOString();
+}
+
 /**
  * Get earliest active model lock expiry across all modelLock_* fields.
  * Used for UI cooldown display.

@@ -1,6 +1,8 @@
 import { parseAnthropicRateLimit } from "../services/claudeRateLimit.js";
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Build OpenAI-compatible error response body
  * @param {number} statusCode - HTTP status code
@@ -200,7 +202,9 @@ export function unavailableResponse(statusCode, message, retryAfter, retryAfterH
 export function rateLimitedResponse(provider, model, retryAfter, retryAfterHuman) {
   const untilMs = new Date(retryAfter).getTime();
   const retryAfterSec = Number.isFinite(untilMs) ? Math.max(Math.ceil((untilMs - Date.now()) / 1000), 1) : 60;
-  const when = Number.isFinite(untilMs) ? new Date(untilMs).toISOString().slice(11, 16) + " UTC" : "soon";
+  // The time alone is ambiguous for a reset that is a day or more away.
+  const iso = Number.isFinite(untilMs) ? new Date(untilMs).toISOString() : null;
+  const when = iso ? `${untilMs - Date.now() >= DAY_MS ? `${iso.slice(0, 10)} ` : ""}${iso.slice(11, 16)} UTC` : "soon";
   const message = `All ${provider} accounts are rate limited for ${model}. The first one frees ${retryAfterHuman || "soon"} (${when}).`;
   return new Response(
     JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } }),

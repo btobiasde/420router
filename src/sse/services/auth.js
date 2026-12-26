@@ -2,7 +2,7 @@ import { getProviderConnections, validateApiKey, updateProviderConnection, getSe
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getModelLockUntil, isNonAccountError, isCapabilityError, isCreditExhausted, spendLimitResetMs } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getExpectedResetAt, buildQuotaResetUpdate, isNonAccountError, isCapabilityError, isCreditExhausted, spendLimitResetMs } from "open-sse/services/accountFallback.js";
 import { CODEX_SESSION_WINDOW_MS, MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getInFlightCount } from "@/lib/db/repos/usageRepo.js";
@@ -180,7 +180,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         return null;
       }
       if (isModelLockActive(preferred, model)) {
-        const retryAfter = getModelLockUntil(preferred, model);
+        const retryAfter = getExpectedResetAt(preferred, model);
         return {
           allRateLimited: true,
           retryAfter,
@@ -257,7 +257,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       // earliest lock of any model on the account: an account whose Opus lock
       // ends in 2 min is no help for a Fable request locked for 4 h.
       const lockedConns = connections.filter(c => isModelLockActive(c, model));
-      const expiries = lockedConns.map(c => getModelLockUntil(c, model)).filter(Boolean);
+      const expiries = lockedConns.map(c => getExpectedResetAt(c, model)).filter(Boolean);
       if (isAntigravity && model && antigravityQuotaCache) {
         connections.forEach((c) => {
           const connQuotas = antigravityQuotaCache.get(c.id);
@@ -270,7 +270,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       const opensFirst = scheduleBlock(offHours);
       if (earliest && opensFirst && opensFirst.retryAfter < new Date(earliest).toISOString()) return opensFirst;
       if (earliest) {
-        const earliestConn = lockedConns.find((c) => getModelLockUntil(c, model) === earliest) || lockedConns[0];
+        const earliestConn = lockedConns.find((c) => getExpectedResetAt(c, model) === earliest) || lockedConns[0];
         log.warn("AUTH", `${provider} | all ${connections.length} accounts locked for ${model || "all"} (${formatRetryAfter(earliest)}) | lastError=${earliestConn?.lastError?.slice(0, 50)}`);
         return {
           allRateLimited: true,
@@ -413,6 +413,8 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   // Provider-specific precise cooldown (e.g. codex usage_limit_reached resets_at) overrides backoff
   let shouldFallback, cooldownMs, newBackoffLevel;
+  // Set when the lock ends before the quota does, so clients are told the real time.
+  let quotaResetMs = null;
   if (githubResetAtMs) {
     shouldFallback = true;
     cooldownMs = githubResetAtMs - Date.now();
@@ -429,6 +431,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     const exact = providerId === "antigravity" || providerId === "claude" ||
       (providerId === "codex" && Number(status) === HTTP_STATUS.RATE_LIMITED && remainingMs <= CODEX_SESSION_WINDOW_MS);
     cooldownMs = exact ? remainingMs : Math.min(remainingMs, MAX_RATE_LIMIT_COOLDOWN_MS);
+    if (cooldownMs < remainingMs) quotaResetMs = resetsAtMs;
     newBackoffLevel = 0;
   } else {
     ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider)));
@@ -442,6 +445,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
+    ...buildQuotaResetUpdate(conn, Object.keys(lockUpdate)[0], quotaResetMs),
     // A missing model says nothing about the account.
     ...(Number(status) === HTTP_STATUS.NOT_FOUND ? {} : { testStatus: "unavailable" }),
     lastError: reason,
