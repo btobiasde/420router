@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Card, Button, Input, Modal, Toggle, ConfirmModal, Badge, SegmentedControl, PageHeader } from "@/shared/components/ui";
+import dynamic from "next/dynamic";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Card, Button, Input, Modal, Toggle, ConfirmModal, Badge, SegmentedControl, PageHeader, CardSkeleton } from "@/shared/components/ui";
 import { formatUsd, formatInt } from "@/shared/utils/format.js";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -9,6 +11,14 @@ import {
   CAVEMAN_LEVELS,
   PONYTAIL_LEVELS,
 } from "../endpoint/endpointConstants";
+
+const HybridClsPanel = dynamic(() => import("./components/HybridClsPanel"), { loading: () => <CardSkeleton /> });
+
+const TABS = [
+  { value: "savers", label: "Savers" },
+  { value: "pxpipe", label: "PXPIPE" },
+  { value: "hybrid-cls", label: "Hybrid CLS" },
+];
 
 export default function TokenSaverClient() {
   const [rtkEnabled, setRtkEnabledState] = useState(true);
@@ -65,7 +75,10 @@ export default function TokenSaverClient() {
   const [showPxpipeModal, setShowPxpipeModal] = useState(false);
   const [pxpipeActionLoading, setPxpipeActionLoading] = useState(false);
   const [pxpipeActionError, setPxpipeActionError] = useState("");
-  const [activeTab, setActiveTab] = useState("savers");
+  const router = useRouter();
+  const requestedTab = useSearchParams().get("tab");
+  const activeTab = TABS.some((tab) => tab.value === requestedTab) ? requestedTab : "savers";
+  const setActiveTab = (value) => router.replace(`/dashboard/token-saver?tab=${value}`, { scroll: false });
   const notify = useNotificationStore();
 
   const { copied, copy } = useCopyToClipboard();
@@ -521,10 +534,10 @@ export default function TokenSaverClient() {
     <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
       <PageHeader
         title="Token Saver"
-        description="Compress prompts and tool output to save tokens"
+        description={activeTab === "hybrid-cls" ? "Inference memory for your own model service" : "Compress prompts and tool output to save tokens"}
         actions={
           <SegmentedControl
-            options={[{ value: "savers", label: "Savers" }, { value: "pxpipe", label: "PXPIPE" }]}
+            options={TABS}
             value={activeTab}
             onChange={setActiveTab}
           />
@@ -901,6 +914,8 @@ export default function TokenSaverClient() {
           </div>
         </Card>
       )}
+
+      {activeTab === "hybrid-cls" && <HybridClsPanel />}
 
       <Modal
         isOpen={showHeadroomInstallModal}
