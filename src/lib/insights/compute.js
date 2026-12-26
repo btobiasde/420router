@@ -8,6 +8,7 @@
 
 import { RTK_BYTES_PER_TOKEN } from "open-sse/handlers/chatCore/savingsContext.js";
 import { effectiveRates } from "open-sse/providers/peakPricing.js";
+import { FAST_PRICE_FACTOR } from "open-sse/providers/pricing.js";
 
 const PER_M = 1_000_000;
 
@@ -86,6 +87,12 @@ export function compressionSavings(savings, pricing) {
   };
 }
 
+function ratesForContext(pricing, atMs, context) {
+  const rates = effectiveRates(pricing, atMs);
+  if (!rates?.long_context || context <= rates.long_context.threshold) return rates;
+  return { ...rates, ...rates.long_context };
+}
+
 function emptyTotals() {
   return {
     requests: 0,
@@ -134,10 +141,12 @@ function bucketKeyFor(timestamp, bucket) {
  * A row is one request, or a group of requests that share every field: then
  * `requests` is the group size, `buckets` replaces `tokens` with the summed
  * split and `lastAt` is the newest timestamp. All cost math is linear.
+ * Fast mode (`speed` or `tokens.speed`) scales every amount of a row, so a group
+ * must not mix speeds or context price bands.
  * Time-of-day prices use `at` (ms) or else `timestamp`, so a group must not
  * span a rate change.
  *
- * @param {Array} rows   { timestamp, provider, model, connectionId, apiKey, endpoint, status, tokens, meta }
+ * @param {Array} rows   { timestamp, provider, model, connectionId, apiKey, endpoint, status, speed, tokens, meta }
  * @param {Function} priceFor  (provider, model) => pricing | null
  * @param {object} opts  { bucket: "day" | "hour" }
  */
@@ -162,7 +171,8 @@ export function aggregateInsights(rows, priceFor, opts = {}) {
     const requests = row.requests || 1;
     const b = row.buckets || tokenBuckets(row.tokens);
     const atMs = row.at ?? Date.parse(row.timestamp);
-    const routed = effectiveRates(price(row.provider, row.model), atMs);
+    const context = row.contextFloor ?? b.prompt ?? 0;
+    const routed = ratesForContext(price(row.provider, row.model), atMs, context);
     if (!routed) totals.unpriced += requests;
 
     const requested = meta.requestedModel ? bareModel(meta.requestedModel) : null;
@@ -172,15 +182,16 @@ export function aggregateInsights(rows, priceFor, opts = {}) {
     // built-in remap (e.g. claude-opus-5-5 served as claude-opus-5) and combo
     // names stay visible in the audit, but are not credited or debited here.
     const ruleRewrite = !!(rule && isRewrite);
-    const requestedPricing = ruleRewrite ? effectiveRates(price(row.provider, requested), atMs) : null;
+    const requestedPricing = ruleRewrite ? ratesForContext(price(row.provider, requested), atMs, context) : null;
 
     const comp = compressionSavings(meta.savings, routed);
+    const factor = (row.speed ?? row.tokens?.speed) === "fast" ? FAST_PRICE_FACTOR : 1;
     const parts = {
-      actual: actualCost(b, routed),
-      cache: cacheSavings(b, routed),
-      rewrite: ruleRewrite ? rewriteSavings(b, requestedPricing, routed) : 0,
-      rtk: comp.rtk,
-      headroom: comp.headroom,
+      actual: actualCost(b, routed) * factor,
+      cache: cacheSavings(b, routed) * factor,
+      rewrite: ruleRewrite ? rewriteSavings(b, requestedPricing, routed) * factor : 0,
+      rtk: comp.rtk * factor,
+      headroom: comp.headroom * factor,
       rtkTokensEst: comp.rtkTokensEst,
       headroomTokens: comp.headroomTokens,
     };

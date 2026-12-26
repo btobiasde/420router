@@ -6,6 +6,7 @@
 // buckets from the rollup and only the recent tail from the raw table. The
 // result is exact at any time; a stale rollup only makes the tail longer.
 
+import { MODEL_PRICING, PROVIDER_PRICING } from "open-sse/providers/pricing.js";
 import {
   ROLLUP_BUCKET_MS,
   ROLLUP_LAG_MS,
@@ -21,6 +22,11 @@ export const ROLLUP_TABLE = "usageRollup";
 // containers share the database during a deploy.
 export const ROLLUP_CURSOR_KEY = "usageRollupCursorV1";
 
+// Earlier windows have been checked for missing speed and context bands.
+export const SPEED_CURSOR_KEY = "usageRollupSpeedCursorV1";
+// The longest Insights period. Nothing else reads the speed of older rows.
+export const SPEED_LOOKBACK_MS = 60 * 24 * 60 * 60 * 1000;
+
 // Small batches with a pause at least as long as the work before it: streams
 // and other database writers get their turn during the first backfill.
 const SYNC_BATCH_ROWS = 300;
@@ -30,7 +36,7 @@ const SYNC_START_DELAY_MS = 15 * 1000;
 
 const DIMENSIONS = [
   "bucket", "provider", "connectionId", "apiKey", "clientTool", "clientIp", "model",
-  "endpoint", "requestedModel", "routedModel", "rule", "savers",
+  "endpoint", "requestedModel", "routedModel", "rule", "savers", "speed", "contextFloor",
 ];
 const SUMS = [
   "requests", "promptTokens", "completionTokens", "cachedTokens", "cacheWriteTokens",
@@ -43,6 +49,15 @@ const positiveJson = (column, ...paths) =>
 const CACHE_READ = positiveJson("tokens", "cached_tokens", "cache_read_input_tokens");
 const CACHE_WRITE = positiveJson("tokens", "cache_creation_input_tokens");
 const RTK_BYTES_PER_TOKEN = "4.0";
+
+// Keep one band per built-in threshold, not one row per prompt length. A
+// band starts one token above its threshold, just as in calculateCostFromTokens.
+const contextThresholds = [...new Set([MODEL_PRICING, ...Object.values(PROVIDER_PRICING)]
+  .flatMap((table) => Object.values(table).map((rates) => rates?.long_context?.threshold))
+  .filter((n) => Number.isSafeInteger(n) && n > 0))].sort((a, b) => b - a);
+const CONTEXT_FLOOR = contextThresholds.length
+  ? `CASE ${contextThresholds.map((n) => `WHEN promptTokens > ${n} THEN ${n + 1}`).join(" ")} ELSE 0 END`
+  : "0";
 
 // One usageHistory row in rollup shape. Token splits that are clamped or
 // rounded per request (uncached, RTK estimate) are computed here, before
@@ -59,6 +74,8 @@ const RAW_SELECT = `SELECT substr(timestamp,1,15)||'0' AS bucket,
     COALESCE(json_extract(meta,'$.routedModel'),'') AS routedModel,
     COALESCE(json_extract(meta,'$.savings.rule'),'') AS rule,
     COALESCE(json_extract(meta,'$.savings.savers'),'') AS savers,
+    CASE WHEN json_extract(tokens,'$.speed') = 'fast' THEN 'fast' ELSE '' END AS speed,
+    ${CONTEXT_FLOOR} AS contextFloor,
     1 AS requests,
     COALESCE(promptTokens,0) AS promptTokens,
     COALESCE(completionTokens,0) AS completionTokens,
@@ -84,15 +101,15 @@ function rollupReady(db) {
   return Boolean(db.get(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?`, [ROLLUP_TABLE]));
 }
 
-function readCursor(db) {
-  const ms = Number(db.get(`SELECT value FROM _meta WHERE key = ?`, [ROLLUP_CURSOR_KEY])?.value);
+function readCursor(db, key = ROLLUP_CURSOR_KEY) {
+  const ms = Number(db.get(`SELECT value FROM _meta WHERE key = ?`, [key])?.value);
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
-function writeCursor(db, ms) {
+function writeCursor(db, ms, key = ROLLUP_CURSOR_KEY) {
   db.run(
     `INSERT INTO _meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    [ROLLUP_CURSOR_KEY, String(ms)]
+    [key, String(ms)]
   );
 }
 
@@ -127,6 +144,30 @@ export function reassignRollupApiKey(db, oldSecret, newSecret) {
   db.run(`UPDATE ${ROLLUP_TABLE} SET apiKey = ? WHERE apiKey = ?`, [newSecret, oldSecret]);
 }
 
+// Walk [fromMs, toMs) in windows of about SYNC_BATCH_ROWS history rows, pausing
+// between them.
+async function eachChunk(db, fromMs, toMs, work) {
+  while (fromMs < toMs) {
+    const startedAt = performance.now();
+    const next = db.get(
+      `SELECT timestamp FROM usageHistory WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp ASC LIMIT 1 OFFSET ?`,
+      [iso(fromMs), iso(toMs), SYNC_BATCH_ROWS]
+    );
+    const endMs = rollupChunkEnd(fromMs, toMs, next?.timestamp);
+    db.transaction(() => work(fromMs, endMs));
+    fromMs = endMs;
+    if (fromMs < toMs) {
+      const pause = Math.max(SYNC_MIN_PAUSE_MS, performance.now() - startedAt);
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+}
+
+function replaceWindow(db, fromMs, toMs) {
+  db.run(REPLACE_WINDOW_DELETE, [rollupKey(fromMs), rollupKey(toMs)]);
+  db.run(REPLACE_WINDOW_INSERT, [iso(fromMs), iso(toMs)]);
+}
+
 // Rebuild everything from the cursor up to and including the current bucket.
 // The cursor stops ROLLUP_LAG_MS behind now, so each bucket is rebuilt once more
 // after it closed and late writes are picked up. The first run starts at the
@@ -141,24 +182,34 @@ async function rebuildFromCursor(db, nowMs) {
   const toMs = bucketKey(nowMs, ROLLUP_BUCKET_MS) + ROLLUP_BUCKET_MS;
   const settledMs = bucketKey(nowMs - ROLLUP_LAG_MS, ROLLUP_BUCKET_MS);
 
-  while (fromMs < toMs) {
-    const startedAt = performance.now();
-    const next = db.get(
-      `SELECT timestamp FROM usageHistory WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp ASC LIMIT 1 OFFSET ?`,
-      [iso(fromMs), iso(toMs), SYNC_BATCH_ROWS]
+  await eachChunk(db, fromMs, toMs, (startMs, endMs) => {
+    replaceWindow(db, startMs, endMs);
+    writeCursor(db, Math.min(endMs, settledMs));
+  });
+}
+
+// Follow the cursor and check the rows written without a speed (see migration
+// 013). Only windows with fast or long-context requests are rebuilt; others stay as
+// they are. An older image writes at or after the cursor, so never behind this.
+async function repairSpeed(db, nowMs) {
+  const toMs = readCursor(db);
+  if (toMs === null) return;
+  const oldestMs = bucketKey(nowMs - SPEED_LOOKBACK_MS, ROLLUP_BUCKET_MS);
+  const fromMs = Math.max(oldestMs, readCursor(db, SPEED_CURSOR_KEY) ?? oldestMs);
+
+  await eachChunk(db, fromMs, toMs, (startMs, endMs) => {
+    const unchecked = db.get(
+      `SELECT 1 AS ok FROM ${ROLLUP_TABLE} WHERE bucket >= ? AND bucket < ? AND (speed IS NULL OR contextFloor IS NULL) LIMIT 1`,
+      [rollupKey(startMs), rollupKey(endMs)]
     );
-    const endMs = rollupChunkEnd(fromMs, toMs, next?.timestamp);
-    db.transaction(() => {
-      db.run(REPLACE_WINDOW_DELETE, [rollupKey(fromMs), rollupKey(endMs)]);
-      db.run(REPLACE_WINDOW_INSERT, [iso(fromMs), iso(endMs)]);
-      writeCursor(db, Math.min(endMs, settledMs));
-    });
-    fromMs = endMs;
-    if (fromMs < toMs) {
-      const pause = Math.max(SYNC_MIN_PAUSE_MS, performance.now() - startedAt);
-      await new Promise((resolve) => setTimeout(resolve, pause));
-    }
-  }
+    const needsRepair = unchecked && db.get(
+      `SELECT 1 AS ok FROM usageHistory INDEXED BY idx_uh_ts
+        WHERE timestamp >= ? AND timestamp < ? AND (json_extract(tokens,'$.speed') = 'fast' OR ${CONTEXT_FLOOR} > 0) LIMIT 1`,
+      [iso(startMs), iso(endMs)]
+    );
+    if (needsRepair) replaceWindow(db, startMs, endMs);
+    writeCursor(db, endMs, SPEED_CURSOR_KEY);
+  });
 }
 
 const state = (globalThis.__usageRollup ??= { task: null, timer: null });
@@ -168,6 +219,7 @@ export function syncRollup(db, nowMs = Date.now()) {
   if (state.task) return state.task;
   if (!rollupReady(db)) return Promise.resolve();
   state.task = rebuildFromCursor(db, nowMs)
+    .then(() => repairSpeed(db, nowMs))
     .catch((error) => console.error("[DB] usage rollup sync failed:", error?.message || error))
     .finally(() => { state.task = null; });
   return state.task;

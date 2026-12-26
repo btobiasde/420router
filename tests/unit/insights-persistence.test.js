@@ -101,6 +101,68 @@ describe("insights persistence", () => {
     expect((await getInsights({ period: "7d", model: "claude-haiku-5-5" })).totals.requests).toBe(1);
   });
 
+  it("reports fast and standard requests of one bucket at the booked cost, raw, rolled up and repaired", async () => {
+    const timestamp = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    const save = (provider, model, completion, speed) => db.saveRequestUsage({
+      provider, model, timestamp,
+      tokens: { prompt_tokens: 20000, completion_tokens: completion, cached_tokens: 15000, ...(speed && { speed }) },
+    });
+    await db.updatePricing({ claude: { "claude-opus-5-5": { input: 7, output: 30, cached: 1 } } });
+    await save("codex", "gpt-6.3-astra", 100);
+    await save("codex", "gpt-6.3-astra", 101, "fast");
+    await save("claude", "claude-opus-5-5", 102, "fast");
+
+    const a = await (await import("@/lib/db/driver.js")).getAdapter();
+    const rollup = await import("@/lib/db/repos/usageRollup.js");
+    const { getInsights, invalidateInsights } = await import("../../src/lib/insights/index.js");
+    const booked = a.get("SELECT SUM(cost) cost FROM usageHistory").cost;
+    const expectBooked = async () => {
+      invalidateInsights();
+      const ins = await getInsights({ period: "24h" });
+      expect(ins.totals.requests).toBe(3);
+      expect(ins.totals.cost.actual).toBeCloseTo(booked, 10);
+    };
+
+    await expectBooked();
+    await rollup.syncRollup(a);
+    expect(a.get("SELECT COUNT(*) n FROM usageRollup WHERE speed = 'fast'").n).toBe(2);
+    await expectBooked();
+
+    a.run("UPDATE usageRollup SET speed = NULL");
+    a.run("DELETE FROM _meta WHERE key = ?", [rollup.SPEED_CURSOR_KEY]);
+    await rollup.syncRollup(a);
+    await expectBooked();
+  });
+
+  it("applies the Astra threshold per request, including fast mode and old rollup windows", async () => {
+    const timestamp = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    const model = "gpt-6.3-astra";
+    let completion = 300;
+    for (const prompt_tokens of [150000, 150000, 272000, 272001, 416233]) {
+      for (const speed of ["fast", "standard"]) {
+        await db.saveRequestUsage({ provider: "codex", model, timestamp,
+          tokens: { prompt_tokens, cached_tokens: prompt_tokens - 1000, completion_tokens: completion++, speed } });
+      }
+    }
+    const a = await (await import("@/lib/db/driver.js")).getAdapter();
+    const rollup = await import("@/lib/db/repos/usageRollup.js");
+    const { getInsights, invalidateInsights } = await import("@/lib/insights/index.js");
+    const booked = a.get("SELECT SUM(cost) cost FROM usageHistory").cost;
+    const check = async () => {
+      invalidateInsights();
+      const { totals } = await getInsights({ period: "24h", model });
+      expect(totals.requests).toBe(10);
+      expect(totals.cost.actual).toBeCloseTo(booked, 10);
+    };
+    await check();
+    await rollup.syncRollup(a);
+    await check();
+    a.run("UPDATE usageRollup SET speed = NULL, contextFloor = NULL");
+    a.run("DELETE FROM _meta WHERE key = ?", [rollup.SPEED_CURSOR_KEY]);
+    await rollup.syncRollup(a);
+    await check();
+  });
+
   it("summarizes accounts without leaking credentials", async () => {
     const conn = await db.createProviderConnection({
       provider: "claude", authType: "oauth", name: "Main", isActive: true,

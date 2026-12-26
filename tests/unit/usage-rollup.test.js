@@ -36,6 +36,29 @@ function totals(sinceIso) {
 
 const cursor = () => db.get("SELECT value FROM _meta WHERE key = ?", [rollup.ROLLUP_CURSOR_KEY])?.value;
 
+const FAST = { tokens: { cached_tokens: 400, speed: "fast" } };
+
+function bySpeed(sinceIso) {
+  const source = rollup.usageSource(db, sinceIso);
+  return db.all(
+    `SELECT COALESCE(speed, '') speed, SUM(requests) requests, SUM(promptTokens) prompt, ROUND(SUM(cost), 6) cost
+       FROM ${source.sql} GROUP BY 1 ORDER BY 1`,
+    source.params
+  );
+}
+
+const OLD_DIMENSIONS = "bucket, provider, connectionId, apiKey, clientTool, clientIp, model, endpoint, requestedModel, routedModel, rule, savers";
+const OLD_SUMS = ["requests", "promptTokens", "completionTokens", "cachedTokens", "cacheWriteTokens", "uncachedTokens", "rtkTokens", "headroomTokens", "cost", "errors"];
+
+// The rows as an image without the speed column writes them: speeds merged, speed NULL.
+function asWrittenByOldImage(fromKey = "") {
+  db.run(`CREATE TEMP TABLE old AS SELECT ${OLD_DIMENSIONS}, ${OLD_SUMS.map((c) => `SUM(${c}) AS ${c}`).join(", ")}, MAX(lastAt) AS lastAt
+            FROM usageRollup WHERE bucket >= '${fromKey}' GROUP BY ${OLD_DIMENSIONS}`);
+  db.run("DELETE FROM usageRollup WHERE bucket >= ?", [fromKey]);
+  db.run(`INSERT INTO usageRollup(${OLD_DIMENSIONS}, ${OLD_SUMS.join(", ")}, lastAt) SELECT * FROM old`);
+  db.run("DROP TABLE old");
+}
+
 beforeEach(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-rollup-"));
   process.env.DATA_DIR = tempDir;
@@ -103,6 +126,77 @@ describe("usage rollup", () => {
   it("never lets the cursor pass a bucket that can still change", async () => {
     await rollup.syncRollup(db, NOW);
     expect(Number(cursor())).toBe(Date.parse("2026-12-20T21:30:00.000Z"));
+  });
+
+  it("keeps standard and fast apart within one bucket, raw and rolled up", async () => {
+    db.run("DELETE FROM usageHistory");
+    insert(NOW - HOUR, { cost: 1 });
+    insert(NOW - HOUR, { cost: 2, ...FAST });
+    insert(NOW - HOUR, { cost: 4, tokens: { speed: "standard" } });
+    const expected = [
+      { speed: "", requests: 2, prompt: 2000, cost: 5 },
+      { speed: "fast", requests: 1, prompt: 1000, cost: 2 },
+    ];
+    expect(bySpeed(SINCE)).toEqual(expected);
+    await rollup.syncRollup(db, NOW);
+    expect(rollup.usageSource(db, SINCE).sql).toContain("usageRollup");
+    expect(bySpeed(SINCE)).toEqual(expected);
+  });
+
+  it("repairs only the fast windows of rows written without a speed", async () => {
+    insert(NOW - 10 * HOUR, FAST);
+    await rollup.syncRollup(db, NOW);
+    const expected = bySpeed(SINCE);
+    const sums = totals(SINCE);
+
+    asWrittenByOldImage();
+    db.run("DELETE FROM _meta WHERE key = ?", [rollup.SPEED_CURSOR_KEY]);
+    expect(bySpeed(SINCE).map((r) => r.speed)).toEqual([""]);
+    expect(totals(SINCE)).toEqual(sums);
+
+    await rollup.syncRollup(db, NOW);
+    expect(bySpeed(SINCE)).toEqual(expected);
+    expect(totals(SINCE)).toEqual(sums);
+    const untouched = db.get("SELECT COUNT(*) n FROM usageRollup WHERE speed IS NULL").n;
+    expect(untouched).toBeGreaterThan(db.get("SELECT COUNT(*) n FROM usageRollup").n / 2);
+  });
+
+  it("repairs what an older image wrote later, without rereading checked rows", async () => {
+    await rollup.syncRollup(db, NOW);
+    const checked = Number(cursor());
+    insert(NOW + 60 * 1000, FAST);
+    await rollup.syncRollup(db, NOW + 2 * HOUR);
+    asWrittenByOldImage(new Date(checked).toISOString().slice(0, 16));
+    db.run("UPDATE _meta SET value = ? WHERE key = ?", [String(checked), rollup.SPEED_CURSOR_KEY]);
+    expect(bySpeed(SINCE).map((r) => r.speed)).toEqual([""]);
+
+    const all = vi.spyOn(db, "run");
+    await rollup.syncRollup(db, NOW + 2 * HOUR + 1000);
+    const rebuiltFrom = all.mock.calls.filter(([sql]) => sql.startsWith("DELETE FROM usageRollup")).map(([, p]) => p[0]);
+    all.mockRestore();
+
+    expect(bySpeed(SINCE)).toContainEqual({ speed: "fast", requests: 1, prompt: 1000, cost: 0.25 });
+    expect(rebuiltFrom.every((key) => key >= new Date(checked).toISOString().slice(0, 16))).toBe(true);
+  });
+
+  it("adds the column to an existing rollup and keeps its rows", async () => {
+    await rollup.syncRollup(db, NOW);
+    const before = totals(SINCE);
+    db.exec("ALTER TABLE usageRollup DROP COLUMN speed");
+    db.run("UPDATE _meta SET value = '12' WHERE key = 'schemaVersion'");
+    global._dbAdapter.instance.close();
+    delete global._dbAdapter;
+    vi.resetModules();
+    db = await (await import("@/lib/db/driver.js")).getAdapter();
+    rollup = await import("@/lib/db/repos/usageRollup.js");
+
+    expect(db.all("PRAGMA table_info(usageRollup)").map((c) => c.name)).toContain("speed");
+    expect(totals(SINCE)).toEqual(before);
+  });
+
+  it("looks back at least as far as the longest Insights period", async () => {
+    const { INSIGHT_PERIODS } = await import("@/lib/insights/index.js");
+    expect(rollup.SPEED_LOOKBACK_MS).toBeGreaterThanOrEqual(Math.max(...Object.values(INSIGHT_PERIODS).map((p) => p.ms)));
   });
 
   it("works on an empty history", async () => {

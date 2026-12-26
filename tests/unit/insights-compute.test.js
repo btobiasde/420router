@@ -232,6 +232,25 @@ describe("aggregateInsights", () => {
     close(r.totals.cacheHitRate, 444845 / 446515);
   });
 
+  it("bills fast rows like the booked cost and scales every amount, not the tokens", () => {
+    const [standard] = rows;
+    const priced = (row) => aggregateInsights([row], price).totals;
+    const base = priced(standard);
+    const fast = priced({ ...standard, speed: "fast" });
+    close(fast.cost.actual, calculateCostFromTokens({ ...TOKENS, speed: "fast" }, price("claude", "claude-opus-5-5")));
+    for (const key of ["cache", "rewrite", "total"]) close(fast.saved[key], 2 * base.saved[key]);
+    expect(fast.tokens).toEqual(base.tokens);
+    expect(priced({ ...standard, tokens: { ...TOKENS, speed: "fast" } })).toEqual(fast);
+    expect(priced({ ...standard, speed: "" })).toEqual(base);
+  });
+
+  it("applies the fast factor on top of time-of-day prices", () => {
+    const peak = { input: 2, output: 8, peak: { timezone: "UTC", windows: [{ days: [1, 2, 3, 4, 5, 6, 7], start: "06:00", end: "10:00" }], rates: { input: 4, output: 16 } } };
+    const row = { provider: "p", model: "m", timestamp: "2026-11-21T07:00:00.000Z", tokens: { prompt_tokens: 1e6, completion_tokens: 0, speed: "fast" } };
+    close(aggregateInsights([row], () => peak).totals.cost.actual, 8);
+    close(aggregateInsights([{ ...row, timestamp: "2026-11-21T12:00:00.000Z" }], () => peak).totals.cost.actual, 4);
+  });
+
   it("is empty but well-formed for no rows", () => {
     const r = aggregateInsights([], price);
     expect(r.totals.requests).toBe(0);

@@ -559,7 +559,7 @@ export function assumedOneHourWrites(provider, cacheWriteTokens) {
 // Fast mode, on every rate including cache reads and writes. Same factor at both:
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing
 // https://developers.openai.com/api/docs/pricing
-const FAST_PRICE_FACTOR = 2;
+export const FAST_PRICE_FACTOR = 2;
 
 export function calculateCostFromTokens(tokens, pricing, atMs = Date.now()) {
   if (!tokens || !pricing) return 0;

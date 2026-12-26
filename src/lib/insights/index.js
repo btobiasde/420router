@@ -57,12 +57,13 @@ function readRows(db, sinceIso, filter, bucket, timed) {
   }
   const rows = db.all(
     `SELECT substr(bucket, 1, CASE WHEN provider IN (${timed.map(() => "?").join(",")}) THEN ${ROLLUP_PREFIX} ELSE ${BUCKET_PREFIX[bucket]} END) AS timestamp, provider, model, endpoint,
-            requestedModel, routedModel, rule, savers, MAX(lastAt) AS lastAt,
+            requestedModel, routedModel, rule, savers,
+            CASE WHEN speed = 'fast' THEN 'fast' ELSE '' END AS speed, COALESCE(contextFloor, 0) AS contextFloor, MAX(lastAt) AS lastAt,
             SUM(requests) AS requests, SUM(uncachedTokens) AS uncached, SUM(cachedTokens) AS cacheRead,
             SUM(cacheWriteTokens) AS cacheWrite, SUM(completionTokens) AS output,
             SUM(rtkTokens) AS rtkTokens, SUM(headroomTokens) AS headroomTokens
        FROM ${usage.sql} ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`,
+      GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`,
     params,
   );
   return rows.map((r) => ({
@@ -72,6 +73,8 @@ function readRows(db, sinceIso, filter, bucket, timed) {
     provider: r.provider,
     model: r.model,
     endpoint: r.endpoint,
+    speed: r.speed,
+    contextFloor: r.contextFloor,
     requests: r.requests,
     buckets: { uncached: r.uncached, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, output: r.output },
     meta: {
