@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.4 (2026-12-27)
+
+### Fixed
+
+- Custom providers now receive explicit reasoning levels and off requests in the format of their endpoint, even for model names outside the catalog
+- Combo members keep their own effort suffix on fallback. API key rules still take priority, and provider defaults no longer replace an explicit client choice
+- Codex receives effort changes made during a conversation. Models with a dedicated `max` or `xhigh` variant no longer route to `high` instead
+
 ## 1.12.3 (2026-12-26)
 
 ### Fixed
