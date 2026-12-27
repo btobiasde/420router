@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.5 (2026-12-28)
+
+### Fixed
+
+- DeepSeek, OpenScale and OpenRouter now receive the effort level supported by the selected model and endpoint. OpenRouter also keeps explicit effort for models outside the local catalog
+- Compatible providers show the thinking selector again. Copied model IDs and test requests include the selected suffix where supported
+- Claude quota refreshes recover after a temporary failure. Session and weekly reset times also appear when the usage response reports them only in `limits`
+
 ## 1.12.4 (2026-12-27)
 
 ### Fixed
