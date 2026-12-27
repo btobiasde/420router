@@ -59,22 +59,29 @@ function parseOAuthUsage(data) {
       quotas[`weekly ${modelName} (7d)`] = createQuotaObject(value);
     }
   }
-  if (Array.isArray(data.limits)) {
-    for (const limit of data.limits) {
-      if (limit?.kind !== "weekly_scoped") continue;
-      const modelName = String(limit?.scope?.model?.display_name || "").trim().toLowerCase();
-      if (!modelName || typeof limit.percent !== "number") continue;
-      quotas[`weekly ${modelName} (7d)`] = createQuotaObject({
-        utilization: Math.max(0, Math.min(100, limit.percent)),
-        resets_at: limit.resets_at,
-      });
+  const limits = parseClaudeLimits(data.limits, data.weekly_scoped_shares);
+  const resetCredits = parseClaudeResetGrants(data.cedar_ember);
+  const weeklyDeadline = parseResetTime(resetCredits?.weeklyResetsAt);
+  for (const limit of limits) {
+    const modelName = String(limit.model?.name || "").trim().toLowerCase();
+    const key = limit.kind === "session" ? "session (5h)" : limit.kind === "weekly_all" ? "weekly (7d)"
+      : limit.kind === "weekly_scoped" && modelName ? `weekly ${modelName} (7d)` : null;
+    if (!key) continue;
+    const existing = quotas[key];
+    const resetAt = parseResetTime(limit.resetsAt) || existing?.resetAt || (limit.kind === "weekly_all" ? weeklyDeadline : null);
+    limit.resetsAt = resetAt;
+    if (!existing || limit.kind === "weekly_scoped") {
+      quotas[key] = createQuotaObject({ utilization: limit.percent, resets_at: resetAt });
+    } else if (!existing.resetAt) {
+      existing.resetAt = resetAt;
     }
   }
+  if (quotas["weekly (7d)"]) quotas["weekly (7d)"].resetAt ??= weeklyDeadline;
   return {
     plan: "Claude Code",
     extraUsage: data.extra_usage ?? null,
-    resetCredits: parseClaudeResetGrants(data.cedar_ember),
-    limits: parseClaudeLimits(data.limits, data.weekly_scoped_shares),
+    resetCredits,
+    limits,
     weeklyBreakdown: parseWeeklyBreakdown(data.seven_day_breakdown),
     quotas,
   };
@@ -85,30 +92,32 @@ function parseOAuthUsage(data) {
 export async function getClaudeUsage(accessToken, proxyOptions = null, options = {}) {
   const force = options?.force === true;
 
-  if (!force && accessToken) {
-    const hit = usageCache.get(accessToken);
-    if (hit?.promise) return hit.promise;
-    if (hit && hit.expiresAt > Date.now()) return hit.result;
-  }
+  if (!accessToken) return fetchClaudeUsageRaw(accessToken, proxyOptions);
+  const hit = usageCache.get(accessToken);
+  if (hit?.promise) return hit.promise;
+  if (!force && hit?.expiresAt > Date.now()) return hit.result;
 
-  const stale = (!force && accessToken && usageCache.get(accessToken)?.result) || null;
-
+  const entry = { result: hit?.result };
   const promise = (async () => {
-    const result = await fetchClaudeUsageRaw(accessToken, proxyOptions);
-    if (accessToken && result?.quotas && Object.keys(result.quotas).length) {
-      usageCache.set(accessToken, {
-        result,
-        expiresAt: Date.now() + USAGE_CACHE_TTL_MS,
-      });
-      notifyFreshClaudeUsage(options?.observe, result);
-      return result;
+    try {
+      const result = await fetchClaudeUsageRaw(accessToken, proxyOptions);
+      if (usageCache.get(accessToken) !== entry) return result;
+      if (result?.quotas && (Object.keys(result.quotas).length || result.resetCredits?.grants?.length)) {
+        usageCache.set(accessToken, { result, expiresAt: Date.now() + USAGE_CACHE_TTL_MS });
+        notifyFreshClaudeUsage(options?.observe, result);
+        return result;
+      }
+      return !force && hit?.result ? hit.result : result;
+    } finally {
+      // Only deduplicate in-flight reads. Never pin a failed refresh or restore a redeemed grant.
+      if (usageCache.get(accessToken) === entry) {
+        if (hit?.result) usageCache.set(accessToken, { result: hit.result, expiresAt: 0 });
+        else usageCache.delete(accessToken);
+      }
     }
-    // Soft failure (429/error): prefer the last good read over a transient error
-    if (stale) return stale;
-    return result;
   })();
-
-  if (accessToken) usageCache.set(accessToken, { promise });
+  entry.promise = promise;
+  usageCache.set(accessToken, entry);
   return promise;
 }
 

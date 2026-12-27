@@ -20,7 +20,7 @@ Regular 5-hour resets are left out on purpose, there would be several per day an
 
 ## Redeem a reset token
 
-The **Limits** page lists the available tokens of an account. You can redeem one there with a click.
+The **Limits** page lists the available tokens of an account. You can redeem one there with a click. A scheduled reset is not a token: Claude only shows redeemable credits when the provider reports eligible grants for that account.
 
 ## Discord alerts
 
