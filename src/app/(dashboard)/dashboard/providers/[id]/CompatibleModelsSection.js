@@ -63,13 +63,18 @@ CompatibleModelRow.propTypes = {
   isTesting: PropTypes.bool,
 };
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic, resolveThinkingSuffix }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [testingModelId, setTestingModelId] = useState(null);
   const [modelTestResults, setModelTestResults] = useState({});
   const notify = useNotificationStore();
+
+  const displayModel = (modelId) => {
+    const suffix = resolveThinkingSuffix(modelId);
+    return `${providerDisplayAlias}/${modelId}${suffix ? `(${suffix})` : ""}`;
+  };
 
   const handleTestModel = async (modelId) => {
     if (testingModelId) return;
@@ -78,7 +83,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       const res = await fetch("/api/models/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
+        body: JSON.stringify({ model: displayModel(modelId) }),
       });
       const data = await res.json();
       setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
@@ -194,7 +199,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
             <CompatibleModelRow
               key={`${source}-${providerStorageAlias}/${id}`}
               modelId={id}
-              fullModel={`${providerDisplayAlias}/${id}`}
+              fullModel={displayModel(id)}
               copied={copied}
               onCopy={onCopy}
               onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
@@ -212,6 +217,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
 CompatibleModelsSection.propTypes = {
   providerStorageAlias: PropTypes.string.isRequired,
   providerDisplayAlias: PropTypes.string.isRequired,
+  resolveThinkingSuffix: PropTypes.func.isRequired,
   modelAliases: PropTypes.object.isRequired,
   customModels: PropTypes.arrayOf(PropTypes.object),
   copied: PropTypes.string,

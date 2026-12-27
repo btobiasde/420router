@@ -173,10 +173,14 @@ describe("applyThinking per provider format", () => {
     const out = apply("openai", "qwq-32b", { reasoning_effort: "none" }, "qwen");
     expect(out.enable_thinking).toBe(true);
   });
-  it("DeepSeek → enabled + reasoning_effort high (low→high)", () => {
+  it("preserves low on DeepSeek V4 Pro", () => {
     const out = apply("openai", "deepseek-v4-pro", { reasoning_effort: "low" }, "deepseek");
     expect(out.thinking).toEqual({ type: "enabled" });
-    expect(out.reasoning_effort).toBe("high");
+    expect(out.reasoning_effort).toBe("low");
+  });
+  it.each(["openai", "claude", "openai-responses"])("maps xhigh to max on OpenCode Go %s", (format) => {
+    const out = apply(format, "deepseek-v4.1-flash", { reasoning_effort: "xhigh" }, "opencode-go");
+    expect(out.reasoning_effort ?? out.output_config?.effort ?? out.reasoning?.effort).toBe("max");
   });
   it("Kimi on → reasoning_effort", () => {
     const out = apply("openai", "kimi-k2.6", { reasoning_effort: "high" }, "kimi");

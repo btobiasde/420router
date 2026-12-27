@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), combos: {}, keyRecord: null, sent: [], settings: {}, aliases: {} }));
+const mocks = vi.hoisted(() => ({ fetch: vi.fn(), combos: {}, keyRecord: null, sent: [], settings: {}, aliases: {}, baseUrl: null }));
 
 vi.mock("open-sse/utils/proxyFetch.js", async (original) => ({ ...(await original()), proxyAwareFetch: mocks.fetch, default: mocks.fetch }));
 vi.mock("@/lib/localDb", () => ({
@@ -29,7 +29,10 @@ vi.mock("@/lib/usageDb.js", () => ({
   saveRequestUsage: vi.fn(async () => {}),
 }));
 vi.mock("@/sse/services/auth.js", () => ({
-  getProviderCredentials: async () => ({ connectionId: "c1", connectionName: "one", accessToken: "t", apiKey: "t" }),
+  getProviderCredentials: async (provider) => ({
+    connectionId: "c1", connectionName: "one", accessToken: "t", apiKey: "t",
+    ...(provider.startsWith("openai-compatible-") && mocks.baseUrl ? { providerSpecificData: { baseUrl: mocks.baseUrl } } : {}),
+  }),
   markAccountUnavailable: async () => ({ shouldFallback: false }),
   clearAccountError: vi.fn(),
   extractApiKey: () => (mocks.keyRecord ? "sk-test" : null),
@@ -43,6 +46,7 @@ vi.mock("@/sse/services/keyAccess.js", () => ({
 }));
 vi.mock("@/sse/services/tokenRefresh.js", () => ({ checkAndRefreshToken: async (_p, c) => c, updateProviderCredentials: vi.fn() }));
 
+await import("../translator/registerAll.js");
 const { handleChat } = await import("../../src/sse/handlers/chat.js");
 
 const sse = (events) => new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -73,6 +77,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   mocks.sent.length = 0;
+  mocks.baseUrl = null;
   mocks.keyRecord = null;
   mocks.combos = {};
   mocks.settings = {};
@@ -125,6 +130,65 @@ describe("effort suffix of a combo member", () => {
     mocks.keyRecord = { id: "k1", forceRules: [{ model: "shortcut", effort: "max" }] };
     expect(await post("shortcut", "low")).toBe(200);
     expect(wire()).toEqual(["gpt-6.2-sol:max"]);
+  });
+});
+
+describe("gateway effort on the wire", () => {
+  const flash = "deepseek/deepseek-v4.1-flash";
+  const openScale = "https://api.openscale.so/v1";
+  const openRouter = "https://openrouter.ai/api/v1";
+  const messages = [{ role: "user", content: "hi" }];
+  const fields = (body) => Object.fromEntries(["thinking", "reasoning", "reasoning_effort", "enable_thinking", "output_config"]
+    .filter((key) => body[key] !== undefined).map((key) => [key, body[key]]));
+
+  it.each([["xhigh", "max"], ["ultra", "max"], ["medium", "high"], ["low", "low"], ["none", "none"], [undefined, undefined]])(
+    "OpenScale sends %s as %s without vendor flags", async (input, expected) => {
+      mocks.baseUrl = openScale;
+      expect(await post(`local/${flash}`, input)).toBe(200);
+      expect(mocks.fetch.mock.calls[0][0]).toBe(`${openScale}/chat/completions`);
+      expect(fields(mocks.sent[0])).toEqual(expected ? { reasoning_effort: expected } : {});
+    });
+
+  it("maps the key override for the fallback host, not the failed member", async () => {
+    mocks.baseUrl = openScale;
+    mocks.combos = { routed: ["cx/gpt-6.2-sol(low)", `local/${flash}(none)`] };
+    mocks.keyRecord = { id: "k1", forceRules: [{ model: "routed", effort: "xhigh" }] };
+    mocks.fetch.mockImplementationOnce(async () => unavailable());
+    expect(await send("messages", { model: "routed", messages, output_config: { effort: "low" } })).toBe(200);
+    expect(fields(mocks.sent.at(-1))).toEqual({ reasoning_effort: "max" });
+  });
+
+  it("uses the lowest available level when OpenScale cannot disable thinking", async () => {
+    mocks.baseUrl = openScale;
+    expect(await post("local/z-ai/glm-5.3-flash", "none")).toBe(200);
+    expect(fields(mocks.sent[0])).toEqual({ reasoning_effort: "low" });
+  });
+
+  it("does not infer the gateway from a substring of the URL", async () => {
+    mocks.baseUrl = "https://api.openscale.so.invalid/v1";
+    expect(await post(`local/${flash}`, "xhigh")).toBe(200);
+    expect(fields(mocks.sent[0])).toEqual({ thinking: { type: "enabled" }, reasoning_effort: "xhigh" });
+  });
+
+  describe.each([["openrouter", null], ["local", openRouter]])("OpenRouter via %s", (prefix, baseUrl) => {
+    it.each([[flash, "xhigh", "max"], ["deepseek/deepseek-v4-pro", "max", "xhigh"], ["openrouter/free", "max", "max"],
+      ["new-lab/unknown-model", "low", "low"], ["new-lab/unknown-model", "none", "none"]])(
+      "%s maps %s to %s", async (model, effort, expected) => {
+        mocks.baseUrl = baseUrl;
+        expect(await send("responses", { model: `${prefix}/${model}`, input: "hi", reasoning: { effort } })).toBe(200);
+        expect(mocks.sent[0].model).toBe(model);
+        expect(fields(mocks.sent[0])).toEqual({ reasoning_effort: expected });
+      });
+  });
+
+  it.each([["low", "low"], ["ultra", "max"], ["none", "none"]])("DeepSeek uses the endpoint's field for %s", async (input, expected) => {
+    expect(await post(flash, input)).toBe(200);
+    expect(mocks.sent[0].model).toBe("deepseek-flash");
+    const off = { thinking: { type: "disabled" } };
+    expect(fields(mocks.sent[0])).toEqual(input === "none" ? off : { thinking: { type: "enabled" }, reasoning_effort: expected });
+    expect(await send("messages", { model: flash, messages, output_config: { effort: input } })).toBe(200);
+    expect(mocks.fetch.mock.calls[1][0]).toContain("/anthropic/v1/messages");
+    expect(fields(mocks.sent[1])).toEqual(input === "none" ? off : { thinking: { type: "adaptive" }, output_config: { effort: expected } });
   });
 });
 

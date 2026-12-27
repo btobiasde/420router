@@ -9,6 +9,7 @@ import { useNotificationStore } from "@/store/notificationStore";
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS, THINKING_CONFIG } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { GATEWAY_EFFORT_LEVELS } from "open-sse/config/gatewayEffort.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
@@ -95,6 +96,7 @@ function AdminProviderDetail() {
   const [providerStrategy, setProviderStrategy] = useState(null);
   const [providerStickyLimit, setProviderStickyLimit] = useState("");
   const [thinkingMode, setThinkingMode] = useState("auto");
+  const [savingThinking, setSavingThinking] = useState(false);
   const [autoPing, setAutoPing] = useState({ enabled: false, connections: {}, schedules: {} });
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [usageLimitsConnection, setUsageLimitsConnection] = useState(null);
@@ -208,10 +210,11 @@ function AdminProviderDetail() {
   const thinkingConfig = AI_PROVIDERS[providerId]?.thinkingConfig || THINKING_CONFIG.extended;
   const showThinkingControl = !AI_PROVIDERS[providerId]?.serviceKinds
     || AI_PROVIDERS[providerId].serviceKinds.includes("llm");
-  // Resolve suffix "(level)" for a model when a thinking level is picked and the model supports it.
+  const levelsForModel = (modelId) => getThinkingLevels(providerId, modelId, providerNode?.baseUrl)
+    || (isOpenAICompatible || providerId === "openrouter" ? GATEWAY_EFFORT_LEVELS : null);
   const resolveThinkingSuffix = (modelId) => {
     if (!thinkingMode || thinkingMode === "auto") return null;
-    const levels = getThinkingLevels(providerId, modelId);
+    const levels = levelsForModel(modelId);
     return levels && levels.includes(thinkingMode) ? thinkingMode : null;
   };
   const providerStorageAlias = isCompatible ? providerId : providerAlias;
@@ -223,7 +226,7 @@ function AdminProviderDetail() {
     const addLevels = (modelId) => {
       if (!modelId || seen.has(modelId)) return;
       seen.add(modelId);
-      const lv = getThinkingLevels(providerId, modelId);
+      const lv = levelsForModel(modelId);
       if (lv) lv.forEach((level) => set.add(level));
     };
     for (const m of models) addLevels(m.id);
@@ -450,30 +453,29 @@ function AdminProviderDetail() {
     saveProviderStrategy("round-robin", value);
   };
 
-  const saveThinkingConfig = async (mode) => {
+  const handleThinkingModeChange = async (mode) => {
+    if (savingThinking) return;
+    setSavingThinking(true);
+    setThinkingMode(mode);
     try {
       const settingsRes = await fetch("/api/settings", { cache: "no-store" });
-      const settingsData = settingsRes.ok ? await settingsRes.json() : {};
-      const current = settingsData.providerThinking || {};
-      const updated = { ...current };
-      if (!mode || mode === "auto") {
-        delete updated[providerId];
-      } else {
-        updated[providerId] = { mode };
-      }
-      await fetch("/api/settings", {
+      if (!settingsRes.ok) throw new Error();
+      const settingsData = await settingsRes.json();
+      const updated = { ...settingsData.providerThinking };
+      if (!mode || mode === "auto") delete updated[providerId];
+      else updated[providerId] = { mode };
+      const saved = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ providerThinking: updated }),
       });
-    } catch (error) {
-      console.error("Error saving thinking config:", error);
+      if (!saved.ok) throw new Error();
+    } catch {
+      setThinkingMode(thinkingMode);
+      notify.error("Could not save thinking settings. Please try again.");
+    } finally {
+      setSavingThinking(false);
     }
-  };
-
-  const handleThinkingModeChange = (mode) => {
-    setThinkingMode(mode);
-    saveThinkingConfig(mode);
   };
 
   const saveAutoPing = async (next) => {
@@ -1283,6 +1285,7 @@ function AdminProviderDetail() {
     if (isCompatible) {
       return (
         <CompatibleModelsSection
+          resolveThinkingSuffix={resolveThinkingSuffix}
           providerStorageAlias={providerStorageAlias}
           providerDisplayAlias={providerDisplayAlias}
           modelAliases={modelAliases}
@@ -1609,6 +1612,7 @@ function AdminProviderDetail() {
                       aria-label="Thinking mode"
                       title="Default when the client does not specify an effort. API key rules and model suffixes take priority."
                       value={thinkingMode}
+                      disabled={savingThinking}
                       onChange={(e) => handleThinkingModeChange(e.target.value)}
                       options={thinkingConfig.options.map((opt) => ({
                         value: opt,
@@ -1842,7 +1846,7 @@ function AdminProviderDetail() {
       />
 
       <Card title="MODELS" padding="md">
-        {!isCompatible && (
+        {(!isCompatible || providerThinkingLevels) && (
           <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-w-8 pb-3">
             {(() => {
             const allIds = [
@@ -1857,6 +1861,7 @@ function AdminProviderDetail() {
                     aria-label="Thinking level"
                     title="Default when the client does not specify an effort. Copied model names include an explicit (level) suffix where supported."
                     value={thinkingMode}
+                    disabled={savingThinking}
                     onChange={(e) => handleThinkingModeChange(e.target.value)}
                     options={providerThinkingLevels.map((opt) => ({
                       value: opt,
@@ -1865,12 +1870,12 @@ function AdminProviderDetail() {
                     className="w-40"
                   />
                 )}
-                {disabledModelIds.length > 0 && (
+                {!isCompatible && disabledModelIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll}>
                     Active All
                   </Button>
                 )}
-                {activeIds.length > 0 && (
+                {!isCompatible && activeIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="block" onClick={() => handleDisableAll(activeIds)}>
                     Disable All
                   </Button>

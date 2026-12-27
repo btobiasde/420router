@@ -15,18 +15,27 @@ vi.mock("@/lib/disabledModelsDb", () => ({
 
 const { buildModelsList } = await import("../../src/app/api/v1/models/route.js");
 
-async function listFor(providerId, modelId) {
+async function listFor(providerId, modelId, baseUrl) {
   db.getProviderConnections.mockResolvedValue([{
     id: 1,
     provider: providerId,
     isActive: true,
-    providerSpecificData: { enabledModels: [modelId] },
+    providerSpecificData: { enabledModels: [modelId], baseUrl },
   }]);
   const models = await buildModelsList(["llm"]);
   return models.find((m) => m.id.endsWith(`/${modelId}`));
 }
 
 describe("/v1/models thinking_levels", () => {
+  it.each([
+    ["openai-compatible-chat-test", "deepseek/deepseek-v4.1-flash-1017:fast", "https://api.openscale.so/v1", ["none", "low", "high", "max"]],
+    ["openrouter", "deepseek/deepseek-v4-pro", undefined, ["none", "high", "xhigh"]],
+    ["deepseek", "deepseek-v4.1-flash", undefined, ["none", "low", "high", "max"]],
+  ])("publishes the upstream levels for %s/%s", async (provider, model, baseUrl, expected) => {
+    const entry = await listFor(provider, model, baseUrl);
+    expect(entry.thinking_levels).toEqual(expected);
+  });
+
   it("publishes the same levels the dashboard picker uses", async () => {
     const entry = await listFor("claude", "claude-haiku-5-5");
     expect(entry).toBeDefined();

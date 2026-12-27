@@ -4,6 +4,7 @@
 
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { getThinkingLevels } from "../../providers/thinkingLevels.js";
+import { effortProvider, gatewayLevels, mapGatewayEffort } from "../../config/gatewayEffort.js";
 import { isDeepSeekModel } from "../../providers/models/helpers.js";
 import { FORMATS } from "../formats.js";
 import { PROVIDERS } from "../../providers/index.js";
@@ -421,12 +422,7 @@ function applyFormat(fmt, body, cfg, caps, supportedLevels, display, model = "",
       body.thinking = budgetPassthrough && cfg.mode === "budget" && Number.isFinite(cfg.budget) && cfg.budget > 0
         ? { type: "enabled", budget_tokens: cfg.budget }
         : { type: "enabled" };
-      // DeepSeek's own API collapses low/medium→high and xhigh/max→max, so the wire
-      // stays on {high,max} for it. The declared levels win where they disagree:
-      // zen's free deepseek-v4.1-flash publishes low|high|max and its upstream takes
-      // the level verbatim, so collapsing "low" would make that level unreachable.
-      // Some backends (mimo v2.5-pro/v2.6 on opencode-go, probed live) 400 on "max"
-      // — clamp to high when the declared levels exclude it.
+      // Other hosts using the DeepSeek wire format may lack low or reject max.
       const level = toLevel(eff);
       const want = level === "xhigh" || level === "max" ? "max"
         : (level === "low" || level === "minimal") && supportedLevels?.includes("low") ? "low"
@@ -529,30 +525,49 @@ function applyCompatibleEffort(body, targetFormat, model, cfg, caps, supportedLe
 // Public entry: normalize thinking for the resolved target format.
 // `intent` is a pre-captured config (from captureThinking on the original body);
 // falls back to extracting from the current body when omitted.
-export function applyThinking(targetFormat, model, body, provider = null, intent = undefined) {
+export function applyThinking(targetFormat, model, body, provider = null, intent = undefined, baseUrl = null) {
   if (!body || typeof body !== "object") return body;
 
   const { cleanModel, override } = parseSuffix(model);
-  const cfg = override || intent || extractThinking(body);
+  let cfg = override || intent || extractThinking(body);
   const caps = getCapabilitiesForModel(provider, cleanModel);
-
-  // A self-hosted alias may not be in the model catalog.
+  const upstream = effortProvider(provider, baseUrl);
+  const levels = gatewayLevels(upstream, cleanModel);
+  const gateway = upstream === "openrouter" || upstream === "openscale";
   const customOpenAI = isOpenAICompatibleNode(provider);
   const customClaude = typeof provider === "string" && provider.startsWith("anthropic-compatible-");
   const outputConfig = targetFormat === FORMATS.CLAUDE ? body.output_config : null;
-  if (!caps.reasoning && !customOpenAI && !customClaude) {
+  // OpenRouter accepts model IDs outside the local catalog. Unknown is not a veto.
+  if (!caps.reasoning && !levels && !gateway && !customOpenAI && !customClaude) {
     stripAll(body);
     return body;
   }
   if (!cfg) return body;
 
-  const supportedLevels = getThinkingLevels(provider, cleanModel);
-  if (customOpenAI && (targetFormat === FORMATS.OPENAI_RESPONSES || cfg.mode === "level" || cfg.mode === "none")) {
+  const supportedLevels = levels || getThinkingLevels(provider, cleanModel);
+  const raw = cfg.mode === "none" ? "none" : toLevel(cfg);
+  if (gateway && targetFormat === FORMATS.OPENAI) {
+    const exclude = body.reasoning?.exclude;
+    const level = !levels && caps.thinkingFormat === "openai" && upstream === "openrouter"
+      ? normalizeOpenAILevel(raw, supportedLevels) : mapGatewayEffort(raw, levels);
+    stripAll(body);
+    if (level === "auto") body.reasoning = { enabled: true };
+    else if (level) body.reasoning_effort = level;
+    if (typeof exclude === "boolean") body.reasoning = { ...body.reasoning, exclude };
+    return body;
+  }
+  if (levels && raw !== "auto") {
+    const level = mapGatewayEffort(raw, levels);
+    if (level && level !== "none") cfg = { mode: "level", level };
+  }
+  if (customOpenAI && (targetFormat === FORMATS.OPENAI_RESPONSES || (!levels && (cfg.mode === "level" || cfg.mode === "none")))) {
     return applyCompatibleEffort(body, targetFormat, cleanModel, cfg, caps, supportedLevels);
   }
-  const fmt = customClaude && !caps.thinkingFormat?.startsWith("claude-")
-    ? (cfg.mode === "budget" ? "claude-budget" : "claude-adaptive")
-    : resolveFormat(targetFormat, cleanModel, provider);
+  const nativeDeepSeek = upstream === "deepseek" && targetFormat === FORMATS.CLAUDE;
+  const fmt = nativeDeepSeek ? "claude-adaptive"
+    : customClaude && !caps.thinkingFormat?.startsWith("claude-")
+      ? (cfg.mode === "budget" ? "claude-budget" : "claude-adaptive")
+      : resolveFormat(targetFormat, cleanModel, provider);
   // Anthropic's `display` (summarized | omitted) decides whether thinking text
   // comes back at all; keep what the client asked for instead of resetting it.
   // An OpenAI-shaped client's ask arrives via the captured intent instead.

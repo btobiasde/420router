@@ -4,6 +4,7 @@ import { getCapabilitiesForModel } from "./capabilities.js";
 import { matchPattern } from "./pricing.js";
 import { resolveKiroEffortPath } from "../config/kiroConstants.js";
 import { getProviderModels } from "../config/providerModels.js";
+import { effortProvider, gatewayLevels } from "../config/gatewayEffort.js";
 
 // Shared level sets (deduped) — verified against provider docs + wire in thinkingUnified.applyFormat.
 const L = {
@@ -116,12 +117,15 @@ const OPENAI_MAX_EFFORT_MODEL = /(?:^|\/)gpt-(?:5\.6|6)(?:[.-]|$)/i;
 const isOpenAICompatibleNode = (provider) => String(provider || "").startsWith("openai-compatible-");
 
 // Returns valid thinking levels for a model, or null when the model has no reasoning.
-export function getThinkingLevels(provider, model) {
+export function getThinkingLevels(provider, model, baseUrl = null) {
   const normalizedProvider = provider === "ag" ? "antigravity" : provider;
   if (normalizedProvider === "kiro" && resolveKiroEffortPath(model) === null) return null;
-  const caps = getCapabilitiesForModel(normalizedProvider, model);
-  if (!caps.reasoning) return null;
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
+  const upstream = effortProvider(normalizedProvider, baseUrl);
+  const declared = gatewayLevels(upstream, baseId);
+  if (declared) return declared;
+  const caps = getCapabilitiesForModel(normalizedProvider, baseId);
+  if (!caps.reasoning) return null;
   const modelLevels = normalizedProvider === "codex"
     ? getProviderModels("cx").find((entry) => entry.id === baseId)?.thinkingLevels
     : null;
