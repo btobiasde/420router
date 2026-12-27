@@ -4,6 +4,8 @@
 
 import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { getThinkingLevels } from "../../providers/thinkingLevels.js";
+import { isDeepSeekModel } from "../../providers/models/helpers.js";
+import { FORMATS } from "../formats.js";
 import { PROVIDERS } from "../../providers/index.js";
 import { LEVEL_TO_BUDGET, budgetToLevel, effortToBudget, effortToThinkingLevel } from "./thinking.js";
 
@@ -50,7 +52,12 @@ export function parseSuffix(model) {
 export function extractThinking(body) {
   if (!body || typeof body !== "object") return null;
 
-  // Claude output_config.effort (explicit) — priority over adaptive thinking
+  // Clients often keep the last selected level in the body when the switch is off.
+  if (body.thinking?.type === "disabled" || body.enable_thinking === false || body.reasoning?.enabled === false) {
+    return { mode: "none" };
+  }
+
+  // Claude output_config.effort (explicit) takes priority over adaptive thinking.
   const oc = body.output_config?.effort;
   if (typeof oc === "string" && oc) {
     const e = oc.toLowerCase();
@@ -71,7 +78,6 @@ export function extractThinking(body) {
   // Claude shape
   const t = body.thinking;
   if (t && typeof t === "object") {
-    if (t.type === "disabled") return { mode: "none" };
     if (t.type === "adaptive" || t.type === "enabled") {
       const budget = Number(t.budget_tokens);
       if (Number.isFinite(budget) && budget > 0) return { mode: "budget", budget };
@@ -92,7 +98,6 @@ export function extractThinking(body) {
   }
 
   // Qwen shape
-  if (body.enable_thinking === false) return { mode: "none" };
   if (body.enable_thinking === true) {
     const tb = Number(body.thinking_budget);
     if (Number.isFinite(tb) && tb > 0) return { mode: "budget", budget: tb };
@@ -128,9 +133,7 @@ export function injectThinkingIntent(body, cfg) {
   if (next.request?.generationConfig && typeof next.request.generationConfig === "object") {
     next.request = { ...next.request, generationConfig: { ...next.request.generationConfig } };
   }
-  if (next.reasoning && typeof next.reasoning === "object") {
-    next.reasoning = { ...next.reasoning };
-  }
+  if (next.params && typeof next.params === "object") next.params = { ...next.params };
   // Claude-shaped bodies carry the effort in output_config; a bare reasoning_effort
   // would make captureThinking treat them as an OpenAI client asking for summaries.
   const openAIShaped = body.reasoning_effort !== undefined || (body.reasoning && typeof body.reasoning === "object");
@@ -138,6 +141,7 @@ export function injectThinkingIntent(body, cfg) {
     && ((body.thinking && typeof body.thinking === "object") || (body.output_config && typeof body.output_config === "object"));
   const claudeDisplay = typeof body.thinking?.display === "string" ? body.thinking.display : undefined;
   stripAll(next);
+  if (claudeShaped && body.output_config?.format) next.output_config = { format: body.output_config.format };
   if (cfg.mode === "none") {
     next.thinking = { type: "disabled" };
     next.reasoning_effort = "none";
@@ -499,8 +503,30 @@ function applyFormat(fmt, body, cfg, caps, supportedLevels, display, model = "",
   }
 }
 
+// A custom gateway can support more effort levels than the vendor API. Preserve
+// explicit choices without applying the vendor's reduced set of levels.
+function applyCompatibleEffort(body, targetFormat, model, cfg, caps, supportedLevels) {
+  const raw = cfg.mode === "none" ? "none" : toLevel(cfg);
+  const level = caps.thinkingFormat === "openai" ? normalizeOpenAILevel(raw, supportedLevels) : raw;
+  const summary = body.reasoning?.summary;
+  const hasFlag = typeof body.enable_thinking === "boolean";
+  stripAll(body);
+  if (targetFormat === FORMATS.OPENAI_RESPONSES) {
+    if (level && level !== "auto") body.reasoning = { effort: level };
+    if (typeof summary === "string" && level !== "none") body.reasoning = { ...body.reasoning, summary };
+  } else if (hasFlag || caps.thinkingFormat === "qwen" || caps.thinkingFormat === "zai") {
+    body.enable_thinking = level !== "none";
+    if (level !== "none") body.reasoning_effort = level;
+  } else if (isDeepSeekModel(model)) {
+    body.thinking = { type: level === "none" ? "disabled" : "enabled" };
+    if (level !== "none") body.reasoning_effort = level;
+  } else {
+    body.reasoning_effort = level;
+  }
+  return body;
+}
+
 // Public entry: normalize thinking for the resolved target format.
-// Mutates and returns body. No-op when model has no reasoning capability.
 // `intent` is a pre-captured config (from captureThinking on the original body);
 // falls back to extracting from the current body when omitted.
 export function applyThinking(targetFormat, model, body, provider = null, intent = undefined) {
@@ -510,20 +536,29 @@ export function applyThinking(targetFormat, model, body, provider = null, intent
   const cfg = override || intent || extractThinking(body);
   const caps = getCapabilitiesForModel(provider, cleanModel);
 
-  // Model cannot reason → strip any stray thinking fields.
-  if (!caps.reasoning) {
+  // A self-hosted alias may not be in the model catalog.
+  const customOpenAI = isOpenAICompatibleNode(provider);
+  const customClaude = typeof provider === "string" && provider.startsWith("anthropic-compatible-");
+  const outputConfig = targetFormat === FORMATS.CLAUDE ? body.output_config : null;
+  if (!caps.reasoning && !customOpenAI && !customClaude) {
     stripAll(body);
     return body;
   }
   if (!cfg) return body;
 
-  const fmt = resolveFormat(targetFormat, cleanModel, provider);
   const supportedLevels = getThinkingLevels(provider, cleanModel);
+  if (customOpenAI && (targetFormat === FORMATS.OPENAI_RESPONSES || cfg.mode === "level" || cfg.mode === "none")) {
+    return applyCompatibleEffort(body, targetFormat, cleanModel, cfg, caps, supportedLevels);
+  }
+  const fmt = customClaude && !caps.thinkingFormat?.startsWith("claude-")
+    ? (cfg.mode === "budget" ? "claude-budget" : "claude-adaptive")
+    : resolveFormat(targetFormat, cleanModel, provider);
   // Anthropic's `display` (summarized | omitted) decides whether thinking text
   // comes back at all; keep what the client asked for instead of resetting it.
   // An OpenAI-shaped client's ask arrives via the captured intent instead.
   const display = typeof body.thinking?.display === "string" ? body.thinking.display : intent?.display;
   stripAll(body);
-  applyFormat(fmt, body, cfg, caps, supportedLevels, display, cleanModel, isOpenAICompatibleNode(provider));
+  applyFormat(fmt, body, cfg, caps, supportedLevels, display, cleanModel, customOpenAI);
+  if (outputConfig?.format) body.output_config = { format: outputConfig.format, ...body.output_config };
   return body;
 }

@@ -224,7 +224,7 @@ function AdminProviderDetail() {
       if (!modelId || seen.has(modelId)) return;
       seen.add(modelId);
       const lv = getThinkingLevels(providerId, modelId);
-      if (lv) lv.forEach((l) => { if (l !== "none") set.add(l); });
+      if (lv) lv.forEach((level) => set.add(level));
     };
     for (const m of models) addLevels(m.id);
     for (const m of kiloFreeModels) addLevels(m.id);
@@ -1607,7 +1607,7 @@ function AdminProviderDetail() {
                     <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Thinking</span>
                     <Select
                       aria-label="Thinking mode"
-                      title="Auto uses whatever the CLI sends. Any other value is forced by 420router, even if Cursor, Claude Code, or OpenCode have no thinking control."
+                      title="Default when the client does not specify an effort. API key rules and model suffixes take priority."
                       value={thinkingMode}
                       onChange={(e) => handleThinkingModeChange(e.target.value)}
                       options={thinkingConfig.options.map((opt) => ({
@@ -1617,7 +1617,7 @@ function AdminProviderDetail() {
                       className="w-40"
                     />
                     {thinkingMode !== "auto" ? (
-                      <Badge variant="warning" size="sm">forced</Badge>
+                      <Badge variant="warning" size="sm">default</Badge>
                     ) : null}
                   </div>
                 )}
@@ -1855,7 +1855,7 @@ function AdminProviderDetail() {
                 {providerThinkingLevels && (
                   <Select
                     aria-label="Thinking level"
-                    title="Appends (level) suffix to copied model names"
+                    title="Default when the client does not specify an effort. Copied model names include an explicit (level) suffix where supported."
                     value={thinkingMode}
                     onChange={(e) => handleThinkingModeChange(e.target.value)}
                     options={providerThinkingLevels.map((opt) => ({

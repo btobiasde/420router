@@ -2,6 +2,7 @@ import { detectFormat, getTargetFormat, resolveTransport } from "../services/pro
 import { translateRequest } from "../translator/index.js";
 import { applyThinking, extractThinking, stripThinkingSuffix } from "../translator/concerns/thinkingUnified.js";
 import { FORMATS } from "../translator/formats.js";
+import { ROLE } from "../translator/schema/roles.js";
 import { normalizeClaudePassthrough, isClaudeCompactRequest, anchorClaudeCache, keepEffortCached, tolerateHistoryEdits } from "../translator/formats/claude.js";
 import { anchorClearedHistory } from "../services/clearedHistoryCache.js";
 import { createStreamController } from "../utils/streamHandler.js";
@@ -133,19 +134,33 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (useTransport && credentials) credentials.runtimeTransport = useTransport;
   const stripList = getModelStrip(alias, model);
 
-  // Forced thinking, most specific first:
-  // API key override → model suffix (free(high)) → dashboard per-provider Thinking.
-  // Auto / empty = leave the client/CLI request as-is.
-  {
-    const routedSuffix = parseSuffix(body?.model);
-    const requestedSuffix = parseSuffix(originalModel);
-    const keyCfg = thinkingConfigFromProviderMode(apiKeyThinking);
-    const forced = keyCfg || routedSuffix.override || requestedSuffix.override || thinkingConfigFromProviderMode(providerThinking?.mode);
-    if (forced && forced.mode !== "auto") {
-      body = injectThinkingIntent(body, forced);
-      const src = keyCfg ? "api key" : routedSuffix.override || requestedSuffix.override ? "model suffix" : "provider settings";
-      log?.info?.("THINKING", `forced ${forced.mode}${forced.level ? `=${forced.level}` : forced.budget != null ? `=${forced.budget}` : ""} (${src})`);
+  // Claude clients can change effort mid-conversation without rewriting the cached prefix.
+  // Read the latest change before translators discard the system message.
+  if (requestSourceFormat === FORMATS.CLAUDE && Array.isArray(body.messages)) {
+    const change = body.messages.findLast((msg) => msg?.role === ROLE.SYSTEM && typeof msg.output_config?.effort === "string");
+    if (change) {
+      body = {
+        ...body,
+        output_config: { ...body.output_config, effort: change.output_config.effort },
+        messages: body.messages.map((msg) => {
+          if (msg?.role !== ROLE.SYSTEM || !msg.output_config?.effort) return msg;
+          const { output_config, ...message } = msg;
+          return message;
+        }),
+      };
     }
+  }
+  const keyCfg = thinkingConfigFromProviderMode(apiKeyThinking);
+  const suffix = parseSuffix(body?.model).override || modelInfo.routedThinking || parseSuffix(originalModel).override;
+  const clientThinking = extractThinking(body);
+  const providerDefault = !clientThinking || clientThinking.mode === "auto"
+    ? thinkingConfigFromProviderMode(providerThinking?.mode) : null;
+  const forced = keyCfg || suffix || providerDefault;
+  const hasOverride = forced && forced.mode !== "auto";
+  if (hasOverride) {
+    body = injectThinkingIntent(body, forced);
+    const src = keyCfg ? "api key" : suffix ? "model suffix" : "provider settings";
+    log?.info?.("THINKING", `forced ${forced.mode}${forced.level ? `=${forced.level}` : forced.budget != null ? `=${forced.budget}` : ""} (${src})`);
   }
 
   // Operator messages for this session, placed before translation so every
@@ -155,7 +170,8 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     if (delivered.length) log?.info?.("SESSION", `delivered ${delivered.length} instruction(s) to ${liveSession.id}`);
   }
 
-  const upstreamModel = getModelUpstreamId(alias, model, body);
+  // Resolve the tier from the winning intent. An alias suffix must not override a key a second time.
+  const upstreamModel = getModelUpstreamId(alias, stripThinkingSuffix(model), body);
 
   // Per-request opt-out: client can bypass all token savers via header
   const tokenSaverEnabled = clientRawRequest?.headers?.[TOKEN_SAVER_HEADER]?.toLowerCase() !== "off";
@@ -209,6 +225,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Passthrough would forward that body to Anthropic, which rejects role:system in messages[0].
   const passthrough = isNativePassthrough(clientTool, provider)
     && !(clientTool === "claude" && requestSourceFormat !== FORMATS.CLAUDE)
+    && !(clientTool === "codex" && requestSourceFormat !== FORMATS.OPENAI_RESPONSES)
     && !(clientTool === "antigravity" && requestSourceFormat !== FORMATS.ANTIGRAVITY);
 
   // Expose raw client headers to translators/executors for session-id resolution
@@ -233,17 +250,21 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (passthrough) {
     log?.debug?.("PASSTHROUGH", `${clientTool} → ${provider} | native lossless`);
     translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel) };
-    if (provider === "codex") {
-      const suffixThinking = {};
-      applyThinking(sourceFormat, upstreamModel, suffixThinking, provider);
-      if (suffixThinking.reasoning_effort) {
-        const reasoning = translatedBody.reasoning;
+    if (provider === "codex" && (hasOverride || translatedBody.reasoning_effort || clientThinking?.mode === "none")) {
+      const native = {};
+      applyThinking(sourceFormat, upstreamModel, native, provider, hasOverride ? forced : clientThinking);
+      const reasoning = clientRawRequest?.body?.reasoning ?? translatedBody.reasoning;
+      if (native.reasoning_effort) {
         translatedBody.reasoning = {
-          ...(reasoning && typeof reasoning === "object" && !Array.isArray(reasoning) ? reasoning : {}),
-          effort: suffixThinking.reasoning_effort,
+          ...(typeof reasoning?.summary === "string" && native.reasoning_effort !== "none" ? { summary: reasoning.summary } : {}),
+          effort: native.reasoning_effort,
         };
-        delete translatedBody.reasoning_effort;
       }
+      delete translatedBody.reasoning_effort;
+      delete translatedBody.thinking;
+    }
+    if (clientTool === "claude" && hasOverride) {
+      applyThinking(sourceFormat, upstreamModel, translatedBody, provider, forced);
     }
     // Normalize newer Cowork/CC beta shapes (adaptive thinking, mid-conversation system) the API rejects
     if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider);

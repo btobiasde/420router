@@ -142,6 +142,11 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
     applyThinking(targetFormat, model, result, provider, thinkingIntent);
   }
 
+  // The Codex recovery copy of chat history is not a valid Responses field.
+  if (targetFormat === FORMATS.OPENAI_RESPONSES && provider?.startsWith("openai-compatible-") && result.input) {
+    delete result.messages;
+  }
+
   // Always normalize to clean OpenAI format when target is OpenAI
   // This handles hybrid requests (e.g., OpenAI messages + Claude tools)
   if (targetFormat === FORMATS.OPENAI) {

@@ -334,6 +334,8 @@ export async function handleChat(request, clientRawRequest = null) {
  */
 async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, fallbackDepth = 0, options = {}) {
   const modelInfo = await getModelInfo(modelStr);
+  // Resolution strips the suffix. Keep the intent local to this attempt, not on the shared fallback body.
+  const routedThinking = parseSuffix(modelStr).override || options.routedThinking;
 
   // If provider is null, this might be a combo name - check and handle
   if (!modelInfo.provider) {
@@ -368,6 +370,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               // The judge has no other member to fall back to, so it may queue.
               waitForSlot: !isPanel && !options.skipCrossProviderFallback,
               apiKeyThinking: options.apiKeyThinking,
+              routedThinking,
               keyPrompt: options.keyPrompt,
               liveSession: options.liveSession,
               clientRequestedModel: options.clientRequestedModel,
@@ -393,6 +396,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
           (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
             skipCrossProviderFallback: true,
             apiKeyThinking: options.apiKeyThinking,
+            routedThinking,
             keyPrompt: options.keyPrompt,
             liveSession: options.liveSession,
             clientRequestedModel: options.clientRequestedModel,
@@ -570,7 +574,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
       const result = await handleChatCore({
         body: { ...body, model: `${provider}/${model}` },
-        modelInfo: { provider, model, rule: modelInfo.rule || null },
+        modelInfo: { provider, model, rule: modelInfo.rule || null, routedThinking },
         requestedModel: options.clientRequestedModel || body.model || modelStr,
         fastMode: options.fastMode === true,
         apiKeyThinking: options.apiKeyThinking,

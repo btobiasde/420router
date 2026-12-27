@@ -47,6 +47,12 @@ describe("Antigravity Claude 5.5 models (#4555, #4548)", () => {
     expect(stripThinkingSuffix(upstreamHigh)).toBe("claude-sonnet-5-5-high");
   });
 
+  it("prefers a registered max or xhigh tier before falling back to high", () => {
+    expect(getModelUpstreamId("ag", "claude-opus-5-5", { output_config: { effort: "max" } })).toBe("claude-opus-5-5-max(max)");
+    expect(getModelUpstreamId("ag", "gemini-4-neon", { reasoning_effort: "xhigh" })).toBe("gemini-4-neon-xhigh(xhigh)");
+    expect(getModelUpstreamId("ag", "gemini-4-carbon", { reasoning_effort: "max" })).toBe("gemini-4-carbon-high(high)");
+  });
+
   it("resolves capabilities for Claude 5.5 models", () => {
     for (const id of ["claude-sonnet-5-5", "claude-sonnet-5-5-max", "claude-opus-5-5", "claude-opus-5-5-max"]) {
       const caps = getCapabilitiesForModel("ag", id);
