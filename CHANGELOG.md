@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.14.0 (2026-12-28)
+
+### Added
+
+- Combos are built from steps. Each step has a model, optional accounts and an on/off switch, and shows whether it is ready, full or limited. The same model can appear in several steps
+- New combo strategy Auto Spread: parallel agents share the accounts of a combo, and each conversation stays on the account that holds its prompt cache. Places survive a restart
+- Effort limit per combo. Requests above it are lowered, lower efforts stay as they are
+- OneProvider as a provider, with balance, prices and model list. Claude models use the Anthropic endpoint. Tested against a mock server only
+- Guide for combos in `docs/combos.md`
+
+### Changed
+
+- When all agent slots of a plan are taken, the request moves to the next free account at once instead of waiting at the provider. A full plan no longer locks the account or counts as an error, and conversations return to it when a slot is free
+
 ## 1.13.0 (2026-12-28)
 
 ### Added
