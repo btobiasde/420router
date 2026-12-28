@@ -14,6 +14,14 @@ A share link opens a page for one API key: requests, tokens, cost and cache hit 
 
 Create one under **Endpoint** with **Share link** in the menu of a key, or under **Access** for keys that belong to an account. The tab **Share links** on the Endpoint page lists all links. There you can copy a link again, change when it expires, or revoke it.
 
+### Set up a client
+
+1. Open the link and choose your app under **Client setup**. Claude Code Desktop and Claude Code CLI have different instructions.
+2. Check the operating system and select a model. The list uses the router's local catalog and respects the key and account restrictions. If no model is listed, ask the sender to check access.
+3. Follow the steps for your app. Copy the individual fields, commands or configuration using the buttons, then send a message and check **Recent requests**.
+
+For Claude Code CLI, **Try once** starts a session in your terminal. **Save for later** shows how to update your settings file. The preview masks the key, but the copy button includes the real key. Keep it out of chat, Git and shared terminal history.
+
 ![Share page of a key](screenshots/share-page.png)
 
 Good to know:
