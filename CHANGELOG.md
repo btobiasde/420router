@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0 (2026-12-28)
+
+### Added
+
+- Share links now include setup instructions for Claude Code Desktop, Claude Code CLI, Codex, Cursor and other clients. Choose an app, operating system and model to get the matching settings or commands
+- The model picker respects key and account restrictions without contacting upstream providers. The API key stays masked in configuration previews
+
 ## 1.12.6 (2026-12-28)
 
 ### Fixed
