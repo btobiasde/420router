@@ -16,7 +16,7 @@ const EFFORT_OPTIONS = [{ value: "", label: "No limit" }, ...EFFORT_CAPS.map((le
 let keyCount = 0;
 const nextKey = () => `step-${++keyCount}`;
 
-export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null, forcePrefix = "", title, status = null }) {
+export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null, forcePrefix = "", title, status = null, spreads = false }) {
   // Strip prefix when editing existing combo so user only edits suffix
   const initialName = combo?.name
     ? (forcePrefix && combo.name.startsWith(forcePrefix) ? combo.name.slice(forcePrefix.length) : combo.name)
@@ -120,7 +120,9 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
           <div>
             <p className="text-sm font-medium">Steps</p>
             <p className="mb-2 mt-0.5 text-[11px] leading-4 text-text-muted">
-              Tried from top to bottom. A step whose accounts are full or limited is skipped at once.
+              {spreads
+                ? "Accounts with agent slots share the agents and each agent stays in place. When they are full, the other steps take over in this order."
+                : "Tried from top to bottom. A step whose accounts are full or limited is skipped at once."}
               {status ? " Duplicate a step to use the same model with another account." : ""}
             </p>
             {steps.length === 0 ? (

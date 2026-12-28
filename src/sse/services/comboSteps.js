@@ -28,10 +28,11 @@ export function createStepPlan(steps, total, outer = {}) {
       const accounts = step?.accounts || null;
       const maxEffort = lowerCap(step?.maxEffort, outer.maxEffort);
       return {
+        step: step || null,
         accounts,
         maxEffort,
         hasNextStep: calls < total || (total > 0 && outer.hasNextStep === true),
-        onSlotsFull: () => { full ??= { model, accounts, maxEffort }; },
+        onSlotsFull: () => { full ??= { model, step: step || null, accounts, maxEffort }; },
       };
     },
     async finish(pending, run) {
@@ -41,7 +42,7 @@ export function createStepPlan(steps, total, outer = {}) {
         outer.onSlotsFull?.();
         return response;
       }
-      return run(full.model, { accounts: full.accounts, maxEffort: full.maxEffort, hasNextStep: false, waitForSlot: true });
+      return run(full.model, { step: full.step, accounts: full.accounts, maxEffort: full.maxEffort, hasNextStep: false, waitForSlot: true });
     },
   };
 }

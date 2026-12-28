@@ -10,12 +10,14 @@ import { supportsFastMode } from "open-sse/services/fastMode.js";
 import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { formatCompact, formatInt } from "@/shared/utils/format.js";
 import { STATE_DOT, stepAccountLabel, stepRule, stepState } from "@/shared/utils/comboStatus";
+import SpreadPanel from "./SpreadPanel";
 
 const ModelSelectModal = lazyDialog(() => import("@/shared/components/ModelSelectModal"));
 const SmartPolicyModal = lazyDialog(() => import("@/shared/components/SmartPolicyModal"));
 
 export const STRATEGY_OPTIONS = [
   { value: "fallback", label: "Fallback" },
+  { value: "spread", label: "Auto Spread" },
   { value: "round-robin", label: "Round Robin" },
   { value: "smart", label: "Smart Router" },
   { value: "fusion", label: "Fusion" },
@@ -23,6 +25,7 @@ export const STRATEGY_OPTIONS = [
 
 const STRATEGY_DESCRIPTIONS = {
   fallback: "Try the models in order",
+  spread: "Agents share the accounts",
   "round-robin": "Rotate across the models",
   smart: "System One picks the model per session",
   fusion: "Panel of models, one judge fuses the answers",
@@ -85,6 +88,7 @@ const CELL = "transition-[background-color,border-color,color,opacity] duration-
 
 export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null, upgrades = [], status = null }) {
   const [expanded, setExpanded] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
@@ -95,6 +99,7 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
   const routerModel = strategy.routerModel || "";
   const isFusion = current === "fusion";
   const isSmart = current === "smart";
+  const isSpread = current === "spread";
   const hasExtra = isFusion || isSmart;
   const fast = strategy.fast === true;
   const fastCapable = fastProviders(combo.models, comboByName);
@@ -264,6 +269,17 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
                 onClick={() => setExpanded((open) => !open)}
               />
             )}
+            {isSpread && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                icon={agentsOpen ? "expand_less" : "expand_more"}
+                aria-label={agentsOpen ? `Hide agents of ${combo.name}` : `Show agents of ${combo.name}`}
+                aria-expanded={agentsOpen}
+                onClick={() => setAgentsOpen((open) => !open)}
+              />
+            )}
           </div>
           <span className="truncate text-[11px] leading-4 text-muted">{STRATEGY_DESCRIPTIONS[current] || STRATEGY_DESCRIPTIONS.fallback}</span>
         </div>
@@ -285,6 +301,12 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
             </span>
           )}
         </div>
+
+        {isSpread && agentsOpen && (
+          <div className="col-span-full min-w-0 border-t border-w-5 pt-2.5 md:col-start-1 md:pb-1.5 md:pl-7">
+            <SpreadPanel comboName={combo.name} spread={status?.spread?.[combo.name]} loading={!status} />
+          </div>
+        )}
 
         {expanded && hasExtra && (
           <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1.5 border-t border-w-5 pt-2.5 md:col-start-1 md:pl-7">

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { getModelAliases, getProviderConnections, getProviderNodes } from "@/lib/localDb";
+import { getCombos, getModelAliases, getProviderConnections, getProviderNodes, getSettings } from "@/lib/localDb";
 import { getInFlightCount } from "@/lib/db/repos/usageRepo.js";
 import { getExpectedResetAt } from "open-sse/services/accountFallback.js";
+import { activeSteps } from "@/lib/combos/steps.js";
+import { describeSpread, SPREAD } from "@/sse/services/comboSpread.js";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +20,20 @@ function activeLocks(connection) {
   return locks;
 }
 
+async function spreadCombos(combos, strategies) {
+  const spread = {};
+  for (const combo of combos) {
+    if (strategies?.[combo.name]?.fallbackStrategy !== SPREAD) continue;
+    const steps = combo.steps?.length ? activeSteps(combo.steps) : (combo.models || []).map((model) => ({ model }));
+    spread[combo.name] = await describeSpread(combo.name, steps);
+  }
+  return spread;
+}
+
 // GET /api/combos/status - what the combo editor needs to know about each account right now
 export async function GET() {
   try {
-    const [connections, nodes, rules] = await Promise.all([getProviderConnections(), getProviderNodes(), getModelAliases()]);
+    const [connections, nodes, rules, combos, settings] = await Promise.all([getProviderConnections(), getProviderNodes(), getModelAliases(), getCombos(), getSettings()]);
     const accounts = connections.map((c) => ({
       id: c.id,
       provider: c.provider,
@@ -33,7 +45,7 @@ export async function GET() {
       locks: activeLocks(c),
     }));
     const prefixes = Object.fromEntries(nodes.filter((node) => node.prefix).map((node) => [node.prefix, node.id]));
-    return NextResponse.json({ success: true, data: { accounts, prefixes, rules: rules || {} } });
+    return NextResponse.json({ success: true, data: { accounts, prefixes, rules: rules || {}, spread: await spreadCombos(combos, settings?.comboStrategies) } });
   } catch (error) {
     console.error("Error loading combo status:", error);
     return NextResponse.json({ success: false, message: "Failed to load the account status" }, { status: 500 });

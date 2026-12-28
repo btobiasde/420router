@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 const STATUS_URL = "/api/combos/status";
-const REFRESH_MS = 10000;
+const REFRESH_MS = 5000;
 
 export default function useComboStatus(enabled = true) {
   const [status, setStatus] = useState(null);

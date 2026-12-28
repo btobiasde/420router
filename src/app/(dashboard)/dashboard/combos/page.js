@@ -433,7 +433,7 @@ function AdminCombos() {
   const header = (
     <PageHeader
       title="Combos"
-      description="Named chains with fallback, round-robin, smart routing, or fusion"
+      description="Named chains with fallback, auto spread, round-robin, smart routing, or fusion"
       count={loading ? undefined : combos.length}
       actions={
         <Button icon="add" onClick={() => setShowCreateModal(true)} className="whitespace-nowrap">
@@ -495,7 +495,7 @@ function AdminCombos() {
         <EmptyState
           icon="layers"
           title="No combos"
-          description="Chain models with fallback, round-robin, or fusion."
+          description="Chain models with fallback, auto spread, round-robin, or fusion."
           action={<Button icon="add" onClick={() => setShowCreateModal(true)}>Create Combo</Button>}
         />
       ) : (
@@ -674,6 +674,7 @@ function AdminCombos() {
           combo={editingCombo}
           onClose={() => setEditingCombo(null)}
           onSave={(data) => handleUpdate(editingCombo.id, data)}
+          spreads={comboStrategies[editingCombo.name]?.fallbackStrategy === "spread"}
           activeProviders={activeProviders}
           status={status}
         />

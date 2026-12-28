@@ -13,6 +13,7 @@ import { getSettings, getProviderConnectionById } from "@/lib/localDb";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getModelInfo, getComboModels, getComboSteps, comboLookupName } from "../services/model.js";
 import { createStepPlan } from "../services/comboSteps.js";
+import { planSpread, SPREAD } from "../services/comboSpread.js";
 import { isSlotsBusy } from "open-sse/services/accountFallback.js";
 import { getExhaustedProviderFallback } from "open-sse/utils/cursorIdeModels.js";
 import { matchApiKeyEffort, migrateLegacyForceRules } from "open-sse/utils/apiKeyForce.js";
@@ -93,6 +94,25 @@ function uploadMsFrom(request, receivedAt) {
   const startMs = Number(m[1]) * 1000;
   const diff = receivedAt - startMs;
   return Number.isFinite(diff) && diff >= 0 && diff < MAX_UPLOAD_MS ? Math.round(diff) : null;
+}
+
+// Strategy "spread": the seat of this conversation first, every other seat behind it.
+// Without a plan the combo still runs its steps in chain order.
+async function seatAgent({ combo, comboModels, comboSteps, body, liveSession, request }) {
+  return planSpread({
+    combo,
+    steps: comboSteps || comboModels.map((model) => ({ model })),
+    body,
+    sessionId: liveSession?.id || null,
+    client: liveSession?.clientTool || null,
+    keyName: liveSession?.apiKeyName || null,
+    bytes: Number(request?.headers?.get?.("content-length")) || 0,
+    signal: request?.signal || null,
+    onWait: (ms) => { if (liveSession?.timing) liveSession.timing.waitMs += ms; },
+  }).catch((error) => {
+    log.error("COMBO", `spread "${combo}" could not plan, using the chain order`, { error: error?.message || String(error) });
+    return null;
+  });
 }
 
 /**
@@ -182,6 +202,7 @@ export async function handleChat(request, clientRawRequest = null) {
     id: sessionKeyFor({ apiKeyId: keyRecord?.id, clientTool: liveClientTool, clientSessionId: liveClientSessionId, body }),
     apiKeyId: keyRecord?.id || null,
     apiKeyName: keyRecord?.name || null,
+    clientTool: liveClientTool || null,
     clientSessionId: liveClientSessionId,
     // Shared by every account attempt of this request, so the final attempt
     // reports the time spent waiting and on failed accounts before it.
@@ -229,12 +250,15 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboSpecificStrategy = comboStrategies[comboKey]?.fallbackStrategy || comboStrategies[modelStr]?.fallbackStrategy;
     const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
     const comboFast = (comboStrategies[comboKey] || comboStrategies[modelStr])?.fast === true;
-    const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
-    const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+    const comboSteps = await getComboSteps(comboKey);
+    const spread = comboStrategy === SPREAD ? await seatAgent({ combo: comboKey, comboModels, comboSteps, body, liveSession, request }) : null;
+    const members = spread?.models || comboModels;
+    const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(members, requiredCapabilities, settings), members);
+    const adapterAdded = augmentedModels.filter((m) => !members.includes(m));
 
     if (comboStrategy === "fusion") {
       log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-      const plan = createStepPlan(await getComboSteps(comboKey), 0);
+      const plan = createStepPlan(comboSteps, 0);
       return settle(handleFusionChat({
         body,
         models: comboModels,
@@ -266,8 +290,8 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[comboKey] || comboStrategies[modelStr] || {};
     log.info("CHAT", `Combo "${comboKey}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-    const plan = createStepPlan(await getComboSteps(comboKey), augmentedModels.length);
-    const runStep = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+    const plan = createStepPlan(spread?.steps || comboSteps, augmentedModels.length);
+    const attempt = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
       skipCrossProviderFallback: true,
       apiKeyThinking,
       keyPrompt,
@@ -276,6 +300,7 @@ export async function handleChat(request, clientRawRequest = null) {
       fastMode: comboFast,
       ...step,
     });
+    const runStep = spread ? spread.wrap(attempt) : attempt;
     return settle(plan.finish(handleComboChat({
       body,
       models: augmentedModels,
@@ -296,7 +321,7 @@ export async function handleChat(request, clientRawRequest = null) {
             log,
           })
         : null,
-    }), (model, step) => runStep(body, model, step)));
+    }), (model, step) => runStep(body, model, step))).finally(() => spread?.done());
   }
 
   // Single model request — may still switch to a capacity-adapter model if the
@@ -355,12 +380,15 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
       const keyAccess = await getKeyAccessContext(request);
-      const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
-      const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+      const comboSteps = await getComboSteps(modelStr);
+      const spread = comboStrategy === SPREAD ? await seatAgent({ combo: modelStr, comboModels, comboSteps, body, liveSession: options.liveSession, request }) : null;
+      const members = spread?.models || comboModels;
+      const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(members, requiredCapabilities, chatSettings), members);
+      const adapterAdded = augmentedModels.filter((m) => !members.includes(m));
 
       if (comboStrategy === "fusion") {
         log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-        const plan = createStepPlan(await getComboSteps(modelStr), 0, options);
+        const plan = createStepPlan(comboSteps, 0, options);
         return handleFusionChat({
           body,
           models: comboModels,
@@ -395,8 +423,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
       const nestedSessionId = nestedSession?.sessionId || null;
       log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-      const plan = createStepPlan(await getComboSteps(modelStr), augmentedModels.length, options);
-      const runStep = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+      const plan = createStepPlan(spread?.steps || comboSteps, augmentedModels.length, options);
+      const attempt = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
         skipCrossProviderFallback: true,
         apiKeyThinking: options.apiKeyThinking,
         routedThinking,
@@ -406,6 +434,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         fastMode: comboFast,
         ...step,
       });
+      const runStep = spread ? spread.wrap(attempt) : attempt;
       return plan.finish(handleComboChat({
         body,
         models: augmentedModels,
@@ -426,7 +455,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               log,
             })
           : null,
-      }), (model, step) => runStep(body, model, step));
+      }), (model, step) => runStep(body, model, step)).finally(() => spread?.done());
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
@@ -604,9 +633,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         log,
         clientRawRequest,
         connectionId: credentials.connectionId,
-        onSlotStarted: () => { attemptStarted = true; },
+        onSlotStarted: () => {
+          attemptStarted = true;
+          options.onAttemptStart?.();
+        },
         onSlotReleased: () => {
           attemptEnded = true;
+          options.onAttemptEnd?.();
           // A failed attempt keeps the slot for the next account.
           if (attemptSucceeded) slot.release();
         },

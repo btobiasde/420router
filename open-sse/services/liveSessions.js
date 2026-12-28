@@ -137,6 +137,15 @@ function firstUserTurn(body) {
 }
 
 /**
+ * Fingerprint of the whole first user turn. sessionKeyFor() only reads its start,
+ * which is the same CLAUDE.md for every subagent of a Claude Code session.
+ */
+export function agentFingerprint(body) {
+  const first = firstUserTurn(body);
+  return first ? { start: createHash("sha256").update(first).digest("hex").slice(0, 12), messages: messagesOf(body).length } : null;
+}
+
+/**
  * Stable key for one conversation. Null when the request has no user turn
  * (warmups, probes): those are not tracked.
  */
@@ -549,6 +558,11 @@ export function listSessions({ includeInactive = false } = {}) {
 export function getSession(id) {
   const s = g.sessions.get(id);
   return s ? { ...s, status: sessionStatus(s) } : null;
+}
+
+/** Live view of one conversation (not a copy), or null. */
+export function sessionActivity(id) {
+  return g.sessions.get(id) || null;
 }
 
 /**
