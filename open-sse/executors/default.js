@@ -321,6 +321,7 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     if (stream) headers["Accept"] = "text/event-stream";
+    if (credentials?.noSlotWait) headers["X-Wait-For-Slot"] = "false";
     // Keep the legacy public DefaultExecutor contract for callers/tests that
     // instantiate it directly. Runtime routing uses CodeBuddyGlobalExecutor.
     if (this.provider === "codebuddy") {

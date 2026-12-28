@@ -2,7 +2,7 @@ import { getProviderConnections, validateApiKey, updateProviderConnection, getSe
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getExpectedResetAt, buildQuotaResetUpdate, isNonAccountError, isCapabilityError, isCreditExhausted, spendLimitResetMs } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, getExpectedResetAt, buildQuotaResetUpdate, isNonAccountError, isCapabilityError, isCreditExhausted, isSlotsBusy, spendLimitResetMs } from "open-sse/services/accountFallback.js";
 import { CODEX_SESSION_WINDOW_MS, MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getInFlightCount } from "@/lib/db/repos/usageRepo.js";
@@ -11,6 +11,8 @@ import { evaluateUsageCap, getLiveClaudeUtilization, mergeClaudeUsage, USAGE_CAP
 import { getCachedClaudeUsage } from "open-sse/services/usage/claude.js";
 import { getScheduleState, scheduleBlock } from "@/lib/accountSchedule/state.js";
 import * as log from "../utils/logger.js";
+
+const hasSlotLimit = (connection) => Number(connection?.providerSpecificData?.maxAgents) > 0;
 
 // Mutex to prevent race conditions during account selection
 let selectionMutex = Promise.resolve();
@@ -233,12 +235,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // OpenScale plan keys with N agent slots): skip accounts whose slots are
     // already full while another account can take the request right now. When
     // every account is full the pool stays complete and the upstream queues it.
-    if (availableConnections.some((c) => Number(c.providerSpecificData?.maxAgents) > 0)) {
-      const withFreeSlot = availableConnections.filter((c) => {
-        const cap = Number(c.providerSpecificData?.maxAgents);
-        return !(cap > 0) || getInFlightCount(c.id) < cap;
-      });
+    let canOverflow = false;
+    if (availableConnections.some(hasSlotLimit)) {
+      const withFreeSlot = availableConnections.filter((c) => !hasSlotLimit(c)
+        || getInFlightCount(c.id) < Number(c.providerSpecificData.maxAgents));
       if (withFreeSlot.length > 0) availableConnections = withFreeSlot;
+      canOverflow = withFreeSlot.length > 1;
     }
 
     log.debug("AUTH", `${provider} | available: ${availableConnections.length}/${connections.length}`);
@@ -345,10 +347,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       // Default: fill-first (already sorted by priority in getProviderConnections).
       // Prompt caches belong to one account, so a running conversation stays on the
       // account that served it last. Never across auth types: a conversation must not
-      // stay on a prepaid key once the subscription account is free again.
+      // stay on a prepaid key once the subscription account is free again. The same
+      // goes for a plan key with agent slots in front of a pay-as-you-go key.
       const [first] = availableConnections;
       const warm = availableConnections.find((c) => c.id === options?.warmConnectionId);
-      connection = warm && warm.authType === first.authType ? warm : first;
+      const sameBilling = warm && warm.authType === first.authType && (hasSlotLimit(warm) || !hasSlotLimit(first));
+      connection = sameBilling ? warm : first;
     }
 
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
@@ -375,6 +379,9 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         strictProxy: resolvedProxy.strictProxy === true,
       },
       connectionId: connection.id,
+      // Another account can serve this request right now: a full plan has to
+      // refuse at once instead of queueing the request upstream.
+      noSlotWait: canOverflow && hasSlotLimit(connection),
       // Include current status for optimization check
       testStatus: connection.testStatus,
       lastError: connection.lastError,
@@ -401,6 +408,10 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   if (isNonAccountError(status, errorText)) {
     log.warn("AUTH", `non-account error; no fallback [${status}] ${typeof errorText === "string" ? errorText.slice(0, 100) : "Provider error"}`);
     return { shouldFallback: false, cooldownMs: 0 };
+  }
+  if (isSlotsBusy(status, errorText)) {
+    log.info("AUTH", `${connectionId.slice(0, 8)} | all agent slots busy, account stays available`);
+    return { shouldFallback: true, cooldownMs: 0 };
   }
   const connections = await getProviderConnections({ provider });
   const conn = connections.find(c => c.id === connectionId);

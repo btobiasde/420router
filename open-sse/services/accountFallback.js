@@ -65,6 +65,14 @@ export function isCreditExhausted(status, errorText) {
 }
 
 /**
+ * Every agent slot of a plan key is taken (OpenScale "plan_slots_busy"). The
+ * account is healthy and may have a free slot a second later, so it is never locked.
+ */
+export function isSlotsBusy(status, errorText) {
+  return Number(status) === 429 && errorTextLower(errorText).includes("plan_slots_busy");
+}
+
+/**
  * Plan/account cannot run this model (e.g. ChatGPT account + gpt-5.6-sol).
  * Rotate accounts and lock the model for hours — not a payload bug.
  */
