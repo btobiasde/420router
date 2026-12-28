@@ -1,6 +1,8 @@
 // Hands each combo member the settings of its step and brings a request back to
 // a full plan when every later step failed.
 
+import { lowerCap } from "open-sse/services/effortCap.js";
+
 const QUEUE_STATUSES = new Set([401, 402, 403, 404, 408, 429]);
 const mayQueue = (status) => QUEUE_STATUSES.has(status) || status >= 500;
 
@@ -24,10 +26,12 @@ export function createStepPlan(steps, total, outer = {}) {
       const list = open.get(model);
       const step = list?.length > 1 ? list.shift() : list?.[0];
       const accounts = step?.accounts || null;
+      const maxEffort = lowerCap(step?.maxEffort, outer.maxEffort);
       return {
         accounts,
+        maxEffort,
         hasNextStep: calls < total || (total > 0 && outer.hasNextStep === true),
-        onSlotsFull: () => { full ??= { model, accounts }; },
+        onSlotsFull: () => { full ??= { model, accounts, maxEffort }; },
       };
     },
     async finish(pending, run) {
@@ -37,7 +41,7 @@ export function createStepPlan(steps, total, outer = {}) {
         outer.onSlotsFull?.();
         return response;
       }
-      return run(full.model, { accounts: full.accounts, hasNextStep: false, waitForSlot: true });
+      return run(full.model, { accounts: full.accounts, maxEffort: full.maxEffort, hasNextStep: false, waitForSlot: true });
     },
   };
 }

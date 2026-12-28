@@ -3,6 +3,9 @@
 // plan key, later the pay-as-you-go key). `models` on a combo is always the
 // list of models of the steps that are switched on.
 
+/** Highest effort a combo may ask for; requests above it are lowered. */
+export const EFFORT_CAPS = ["xhigh", "high", "medium", "low"];
+
 export function normalizeSteps(raw) {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((entry) => {
@@ -11,7 +14,7 @@ export function normalizeSteps(raw) {
     const accounts = Array.isArray(entry?.accounts)
       ? [...new Set(entry.accounts.filter((id) => typeof id === "string" && id))]
       : [];
-    return [{ model, ...(accounts.length ? { accounts } : {}), ...(entry?.off === true ? { off: true } : {}) }];
+    return [{ model, ...(accounts.length ? { accounts } : {}), ...(entry?.off === true ? { off: true } : {}), ...(EFFORT_CAPS.includes(entry?.maxEffort) ? { maxEffort: entry.maxEffort } : {}) }];
   });
 }
 
@@ -34,18 +37,20 @@ const prefixOf = (model) => model.split("/")[0];
 export function alignSteps(steps, models) {
   const wanted = Array.isArray(models) ? models : [];
   const active = activeSteps(steps);
+  const cap = steps.find((step) => step.maxEffort)?.maxEffort;
+  const fresh = (model) => (cap ? { model, maxEffort: cap } : { model });
   if (active.length === wanted.length) {
     let i = 0;
     return steps.map((step) => {
       if (step.off) return step;
       const model = wanted[i++];
       if (model === step.model) return step;
-      return prefixOf(model) === prefixOf(step.model) ? { ...step, model } : { model };
+      return prefixOf(model) === prefixOf(step.model) ? { ...step, model } : fresh(model);
     });
   }
   const pool = [...active];
   return wanted.map((model) => {
     const index = pool.findIndex((step) => step.model === model);
-    return index === -1 ? { model } : pool.splice(index, 1)[0];
+    return index === -1 ? fresh(model) : pool.splice(index, 1)[0];
   });
 }

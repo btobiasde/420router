@@ -11,6 +11,7 @@ import { createRequestLogger } from "../utils/requestLogger.js";
 import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
 import { isSlotsBusy } from "../services/accountFallback.js";
+import { capEffort } from "../services/effortCap.js";
 import { createErrorResult, describeUpstreamError, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
 import { HTTP_STATUS, TOKEN_SAVER_HEADER, PENDING_SLOT_MAX_MS } from "../config/runtimeConfig.js";
@@ -74,7 +75,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, hybridCls = null, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false, fastMode = false }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, reloadCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, headroomMaxPayloadBytes, headroomCacheSafe = true, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, hybridCls = null, requestedModel, apiKeyThinking, keyPrompt = "", liveSession = null, clientSignal = null, onSlotStarted = null, onSlotReleased = null, probe = false, fastMode = false, maxEffort = null }) {
   const { provider, model } = modelInfo;
   const originalModel = requestedModel || clientRawRequest?.body?.model || body?.model;
   const requestStartTime = Date.now();
@@ -156,11 +157,14 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const clientThinking = extractThinking(body);
   const providerDefault = !clientThinking || clientThinking.mode === "auto"
     ? thinkingConfigFromProviderMode(providerThinking?.mode) : null;
-  const forced = keyCfg || suffix || providerDefault;
+  const chosen = keyCfg || suffix || providerDefault;
+  const capped = capEffort(chosen && chosen.mode !== "auto" ? chosen : clientThinking, maxEffort,
+    { provider, model, baseUrl: credentials?.providerSpecificData?.baseUrl });
+  const forced = capped || chosen;
   const hasOverride = forced && forced.mode !== "auto";
   if (hasOverride) {
     body = injectThinkingIntent(body, forced);
-    const src = keyCfg ? "api key" : suffix ? "model suffix" : "provider settings";
+    const src = capped ? `limit ${maxEffort}` : keyCfg ? "api key" : suffix ? "model suffix" : "provider settings";
     log?.info?.("THINKING", `forced ${forced.mode}${forced.level ? `=${forced.level}` : forced.budget != null ? `=${forced.budget}` : ""} (${src})`);
   }
 

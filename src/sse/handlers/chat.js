@@ -248,7 +248,7 @@ export async function handleChat(request, clientRawRequest = null) {
             skipCrossProviderFallback: true,
             // The judge has no other member to fall back to, so it may queue.
             waitForSlot: !isPanel,
-            accounts: plan.take(m).accounts,
+            ...plan.take(m),
             apiKeyThinking,
             keyPrompt,
             liveSession,
@@ -360,7 +360,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
       if (comboStrategy === "fusion") {
         log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-        const plan = createStepPlan(await getComboSteps(modelStr), 0);
+        const plan = createStepPlan(await getComboSteps(modelStr), 0, options);
         return handleFusionChat({
           body,
           models: comboModels,
@@ -374,7 +374,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               skipCrossProviderFallback: true,
               // The judge has no other member to fall back to, so it may queue.
               waitForSlot: !isPanel && !options.skipCrossProviderFallback,
-              accounts: plan.take(m).accounts,
+              ...plan.take(m),
               apiKeyThinking: options.apiKeyThinking,
               routedThinking,
               keyPrompt: options.keyPrompt,
@@ -596,6 +596,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         requestedModel: options.clientRequestedModel || body.model || modelStr,
         fastMode: options.fastMode === true,
         apiKeyThinking: options.apiKeyThinking,
+        maxEffort: options.maxEffort || null,
         keyPrompt: options.keyPrompt,
         liveSession: options.liveSession,
         clientSignal: request?.signal || null,

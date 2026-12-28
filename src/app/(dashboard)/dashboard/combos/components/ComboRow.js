@@ -117,6 +117,7 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
 
   const comboCaps = aggregateComboCapabilities(combo.models, comboByName, getCaps);
   const steps = combo.steps?.length ? combo.steps : combo.models.map((model) => ({ model }));
+  const maxEffort = steps.find((step) => step.maxEffort)?.maxEffort;
   const upgradeByStep = new Map();
   steps.filter((step) => !step.off).forEach((step, index) => {
     const upgrade = upgrades.find((u) => u.index === index);
@@ -277,6 +278,7 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
           ) : (
             <span className="text-faint">-</span>
           )}
+          {maxEffort && <span title={`Requests above ${maxEffort} are lowered to ${maxEffort}`}>effort up to {maxEffort}</span>}
           {requests !== null && (
             <span className="text-faint" title={`${formatInt(requests)} requests in the last 7 days`}>
               {formatInt(requests)} req / 7d

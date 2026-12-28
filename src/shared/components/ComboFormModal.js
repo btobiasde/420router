@@ -6,8 +6,12 @@ import Input from "./Input";
 import Button from "./Button";
 import ModelSelectModal from "./ModelSelectModal";
 import ComboStepItem from "./ComboStepItem";
+import Select from "./Select";
+import { EFFORT_CAPS } from "@/lib/combos/steps.js";
 
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
+
+const EFFORT_OPTIONS = [{ value: "", label: "No limit" }, ...EFFORT_CAPS.map((level) => ({ value: level, label: `Up to ${level}` }))];
 
 let keyCount = 0;
 const nextKey = () => `step-${++keyCount}`;
@@ -20,6 +24,7 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
   const [name, setName] = useState(initialName);
   const [steps, setSteps] = useState(() => (combo?.steps?.length ? combo.steps : (combo?.models || []).map((model) => ({ model }))).map((step) => ({ ...step, key: nextKey() })));
   const [dragIndex, setDragIndex] = useState(null);
+  const [maxEffort, setMaxEffort] = useState(() => combo?.steps?.find((step) => step.maxEffort)?.maxEffort || "");
   const [showModelSelect, setShowModelSelect] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState("");
@@ -82,7 +87,7 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
     setSaving(true);
     await onSave({
       name: forcePrefix + name.trim(),
-      steps: steps.map(({ model, accounts, off }) => ({ model, ...(accounts?.length ? { accounts } : {}), ...(off ? { off: true } : {}) })),
+      steps: steps.map(({ model, accounts, off }) => ({ model, ...(accounts?.length ? { accounts } : {}), ...(off ? { off: true } : {}), ...(maxEffort ? { maxEffort } : {}) })),
     });
     setSaving(false);
   };
@@ -152,6 +157,16 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
             </button>
             {noneActive && <p className="mt-1.5 text-[11px] text-danger" role="alert">Switch on at least one step.</p>}
           </div>
+
+          {(status || maxEffort) && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Effort limit</p>
+                <p className="mt-0.5 text-[11px] leading-4 text-text-muted">Requests above the limit are lowered to it. Lower efforts stay as they are.</p>
+              </div>
+              <Select options={EFFORT_OPTIONS} value={maxEffort} onChange={(event) => setMaxEffort(event.target.value)} aria-label="Effort limit" className="w-full shrink-0 sm:w-40" />
+            </div>
+          )}
 
           <div className="flex flex-col gap-2 pt-1 sm:flex-row">
             <Button onClick={onClose} variant="ghost" fullWidth size="sm">Cancel</Button>
