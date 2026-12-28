@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.6 (2026-12-28)
+
+### Fixed
+
+- Codex early resets now require two matching readings. A delayed response from the old window no longer undoes a confirmed reset in Limits
+- Weekly Codex limits reported as the primary window are labeled Weekly in Limits and Discord and no longer trigger a 5-hour auto-ping
+
 ## 1.12.5 (2026-12-28)
 
 ### Fixed
