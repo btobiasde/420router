@@ -6,6 +6,7 @@ import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { FORMATS } from "../translator/formats.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
@@ -138,7 +139,8 @@ export class DefaultExecutor extends BaseExecutor {
   // Without include_usage many OpenAI-compatible servers send no usage, or only an
   // estimate without the cached tokens, so every cache hit was booked as full input.
   requestStreamUsage(model, body, stream, credentials) {
-    if (stream !== true || !this.provider?.startsWith?.("openai-compatible-")) return body;
+    const asksForUsage = this.provider?.startsWith?.("openai-compatible-") || this.config.quirks?.requestStreamUsage;
+    if (stream !== true || !asksForUsage || credentials?.runtimeTransport?.format === FORMATS.CLAUDE) return body;
     if (!Array.isArray(body.messages) || body.stream_options?.include_usage !== undefined) return body;
     if (resolveOpenAICompatibleApiType(this.provider, credentials) === "responses") return body;
     if (STREAM_OPTIONS_REJECTED.has(this.buildUrl(model, stream, 0, credentials))) return body;
@@ -266,7 +268,7 @@ export class DefaultExecutor extends BaseExecutor {
     if (model && (this.provider === "claude"
       || (this.provider?.startsWith?.("anthropic-compatible-") && isClaudeModel))) {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(selectAnthropicBeta(model, body), clientBeta);
-    } else if (this.provider === "anthropic" && clientBeta) {
+    } else if ((this.provider === "anthropic" || (this.config.quirks?.anthropicApi && rt?.format === FORMATS.CLAUDE)) && clientBeta) {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
     }
 

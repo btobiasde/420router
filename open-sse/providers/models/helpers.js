@@ -59,8 +59,22 @@ const OPENCODE_FAMILIES = [
   { match: /^claude-/i, supportedFormats: [FORMATS.CLAUDE] },
 ];
 
-export function opencodeFamilyFormats(modelId) {
+// OneProvider ids outside its registry list: /v1/messages is limited to Claude.
+const ONEPROVIDER_FAMILIES = [
+  { match: /^claude-/i, supportedFormats: [FORMATS.CLAUDE], targetFormat: FORMATS.CLAUDE },
+  { match: /^gpt-/i, supportedFormats: [FORMATS.OPENAI, FORMATS.OPENAI_RESPONSES], targetFormat: FORMATS.OPENAI_RESPONSES },
+];
+
+function findFamily(families, modelId) {
   if (!modelId || typeof modelId !== "string") return null;
   const base = modelId.replace(/\([^()]+\)\s*$/, "").trim();
-  return OPENCODE_FAMILIES.find((f) => f.match.test(base)) || null;
+  return families.find((f) => f.match.test(base)) || null;
+}
+
+export function opencodeFamilyFormats(modelId) {
+  return findFamily(OPENCODE_FAMILIES, modelId);
+}
+
+export function oneproviderFamilyFormats(modelId) {
+  return findFamily(ONEPROVIDER_FAMILIES, modelId);
 }

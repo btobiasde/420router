@@ -30,6 +30,15 @@ const OPENSCALE_LEVELS = new Map([
   ["muse-ember-1.1", ["minimal", ...EXTENDED]],
 ]);
 
+// reasoning_efforts in https://api.oneprovider.dev/v1/models. Models without the field
+// get the three levels every OpenAI-style endpoint knows.
+const ONEPROVIDER_DEFAULT = ["low", "medium", "high"];
+const ONEPROVIDER_LEVELS = new Map([
+  ["gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]],
+  ["gemini-helium", ["minimal", "low", "medium", "high", "xhigh"]],
+  ["grok-4.7", ["low", "medium", "high", "xhigh"]],
+]);
+
 // The same weights can have different effort enums depending on the gateway.
 export function gatewayLevels(provider, model) {
   const id = String(model || "").split("/").pop().split(":")[0].toLowerCase();
@@ -46,6 +55,10 @@ export function gatewayLevels(provider, model) {
   if (provider === "opencode-go") {
     if (/^deepseek-(?:flash|v4\.1-flash)(?:-|$)/.test(id)) return FLASH;
     if (id === "deepseek-v4-pro") return HIGH_MAX;
+  }
+  if (provider === "oneprovider" && !/^(?:claude|gpt)-/.test(id)) {
+    if (/^(?:deepseek-v4|glm-5)/.test(id)) return ALWAYS_ON;
+    return ONEPROVIDER_LEVELS.get(id) || ONEPROVIDER_DEFAULT;
   }
   return null;
 }

@@ -30,6 +30,14 @@ export const FILTERS = {
       .filter((m) => typeof m?.id === "string")
       .map((m) => ({ id: m.id, name: m.id })),
 
+  // Chat models only: the catalog also lists image, speech and realtime ids.
+  oneprovider: (models) =>
+    (Array.isArray(models) ? models : [])
+      .filter((m) => typeof m?.id === "string"
+        && m.architecture?.output_modalities?.every((kind) => kind === "text")
+        && !/transcribe|-stt$/.test(m.id))
+      .map((m) => ({ id: m.id, name: m.name || m.id, contextLength: m.context_length || undefined })),
+
   kilocode: (models) => {
     const seen = new Set();
     const out = [];

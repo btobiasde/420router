@@ -224,7 +224,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const clientTool = probe ? "probe" : detectClientTool(clientRawRequest?.headers || {}, clientRawRequest?.body || body, originalModel);
   // cc/ model prefix infers clientTool=claude for OpenAI chat clients.
   // Passthrough would forward that body to Anthropic, which rejects role:system in messages[0].
-  const passthrough = isNativePassthrough(clientTool, provider)
+  // A gateway that serves Anthropic's own API takes Claude Code requests as they are.
+  const servesAnthropicApi = targetFormat === FORMATS.CLAUDE && !!PROVIDERS[provider]?.quirks?.anthropicApi;
+  const passthrough = isNativePassthrough(clientTool, servesAnthropicApi ? "anthropic" : provider)
     && !(clientTool === "claude" && requestSourceFormat !== FORMATS.CLAUDE)
     && !(clientTool === "codex" && requestSourceFormat !== FORMATS.OPENAI_RESPONSES)
     && !(clientTool === "antigravity" && requestSourceFormat !== FORMATS.ANTIGRAVITY);
@@ -271,7 +273,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider);
     // A prepaid Console key must not carry Claude Code's subscription billing
     // block: Anthropic then answers "credit balance is too low" despite credits.
-    if (provider === "claude" && credentials?.apiKey && !credentials?.accessToken) {
+    if (servesAnthropicApi || (provider === "claude" && credentials?.apiKey && !credentials?.accessToken)) {
       translatedBody = stripBillingHeader(translatedBody);
     }
   } else {
@@ -582,7 +584,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // is generated, so a long Fable/xhigh turn ran into the header timeout
   // ("502 fetch connect timeout") and was retried every 3 min without end.
   // Stream upstream instead; the non-streaming handler rebuilds the JSON.
-  const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic"));
+  const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic" || servesAnthropicApi));
   const cls = hybridCls && !probe && !credentials?.runtimeTransport?.baseUrl
     && targetFormat === FORMATS.OPENAI && hybridCls.model === translatedBody.model ? hybridCls : null;
   try {

@@ -131,7 +131,8 @@ export function createSSEStream(options = {}) {
   // clients, the thinking accumulation below and usage accounting see the text.
   const liftAliases = mode === STREAM_MODE.PASSTHROUGH && !!PROVIDERS[provider]?.quirks?.reasoningAliasFields;
 
-  const dropsUsageTrailer = !!provider?.startsWith?.("openai-compatible-") && body?.stream_options?.include_usage !== true;
+  const addsStreamUsage = provider?.startsWith?.("openai-compatible-") || PROVIDERS[provider]?.quirks?.requestStreamUsage;
+  const dropsUsageTrailer = !!addsStreamUsage && body?.stream_options?.include_usage !== true;
 
   // Usage/logging tail, callable from transform() as well as flush(): a client that
   // closes right after the terminal event cancels the reader, and flush() never runs.
