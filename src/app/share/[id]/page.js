@@ -13,6 +13,7 @@ import { assignSlots } from "./colors";
 import { KeyHeader, TopBar } from "./ShareHeader";
 import ShareShell, { InvalidLink, ShareSkeleton } from "./ShareShell";
 import ModelsCard from "./ModelsCard";
+import SetupCard from "./SetupCard";
 import RecentRequests from "./RecentRequests";
 import { LimitsCard, TokenMixCard } from "./SideCards";
 
@@ -193,6 +194,10 @@ export default function SharePage() {
           </div>
         </div>
       ) : null}
+
+      {summary && secret && (
+        <SetupCard key={`${id}:${secret}`} id={id} secret={secret} maskedKey={summary.maskedKey} busy={busy} fetchKey={fetchKey} onInvalid={setInvalid} />
+      )}
 
       {usage ? (
         <div aria-busy={stale} className={cn("flex flex-col gap-6 transition-opacity", stale && "opacity-50")}>
