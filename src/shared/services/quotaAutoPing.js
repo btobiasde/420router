@@ -12,6 +12,7 @@ import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/rout
 import { QUOTA_AUTOPING_CONFIG } from "@/shared/constants/config";
 import { getScheduleState } from "@/lib/accountSchedule/state.js";
 import { getDuePingSlot, normalizePingSchedule } from "@/shared/services/quotaPingSchedule";
+import { isLongWindow } from "@/shared/services/limitEventModel.js";
 
 const C = QUOTA_AUTOPING_CONFIG;
 const CLAUDE_PING_URL = "https://api.anthropic.com/v1/messages?beta=true";
@@ -239,6 +240,7 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
     if (wasPingedRecently(connection, providerConfig.minPingIntervalMs, now)) return;
   } else {
     if (!reactive || !resetAt) return;
+    if (provider === "codex" && quota.windowSeconds > 0 && isLongWindow({ name: providerConfig.quotaKey, windowSeconds: quota.windowSeconds }, null, now)) return;
 
     const lastPingedResetKey = connection.lastPingedResetKey || normalizeResetKey(connection.lastPingedResetAt);
 

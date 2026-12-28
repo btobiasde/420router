@@ -154,6 +154,16 @@ describe("quota auto-ping", () => {
     expect(state.resetCache["codex:codex-1"]).toBe("2026-01-01T13:00:00.000Z");
   });
 
+  it("does not warm a seven-day primary window as a five-hour session", async () => {
+    deps.getSettings.mockResolvedValue({ codexAutoPing: { connections: { "codex-1": true } } });
+    deps.getProviderConnections.mockResolvedValue([{ id: "codex-1", provider: "codex", authType: "oauth", accessToken: "token" }]);
+    state.resetCache["codex:codex-1"] = "2027-01-02T22:46:04.000Z";
+    getCodexUsage.mockResolvedValue({ quotas: { session: { used: 0, resetAt: "2027-01-04T00:05:08.000Z", windowSeconds: 604800 } } });
+    await runQuotaAutoPingTick(deps, state);
+    expect(deps.getExecutor).not.toHaveBeenCalled();
+    expect(deps.updateProviderConnection).not.toHaveBeenCalled();
+  });
+
   it("sends Codex ping when session resetAt slides", async () => {
     deps.getSettings.mockResolvedValue({ codexAutoPing: { connections: { "codex-1": true } } });
     deps.getProviderConnections.mockImplementation(async ({ provider }) => (

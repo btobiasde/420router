@@ -187,6 +187,106 @@ describe("reset tokens and limits", () => {
   });
 });
 
+describe("Codex early reset confirmation", () => {
+  const minute = 60 * 1000;
+  const primary = (used, resetAt) => ({ session: { used, resetAt, windowSeconds: 7 * DAY / 1000 } });
+
+  it("ignores a single 76 -> 0 -> 77 reading without changing the last confirmed weekly window", async () => {
+    codex.configureCodexDiscordAlerts({ codexDiscordAlerts: { enabled: true, webhookUrl: HOOK } });
+    const old = at(5 * DAY);
+    await readCodex(primary(76, old));
+    expect(await readCodex(primary(0, at(7 * DAY)))).toEqual([]);
+    expect(codex.getCodexBaseline()[id].session).toMatchObject({ used: 76, resetAt: old });
+    vi.setSystemTime(NOW + 74 * 1000);
+    expect(await readCodex(primary(77, old))).toEqual([]);
+    expect(codex.getCodexBaseline()[id].session).toMatchObject({ used: 77, resetAt: old });
+    expect(await stored()).toEqual([]);
+    await codex.flushCodexAlerts();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("confirms a delayed weekly reset despite an intervening reading from the old window", async () => {
+    codex.configureCodexDiscordAlerts({ codexDiscordAlerts: { enabled: true, webhookUrl: HOOK } });
+    const old = at(5 * DAY);
+    const renewed = at(7 * DAY);
+    await readCodex(primary(76, old));
+    await readCodex(primary(0, renewed));
+    vi.setSystemTime(NOW + 74 * 1000);
+    expect(await readCodex(primary(77, old))).toEqual([]);
+    vi.setSystemTime(NOW + 4 * minute);
+    const events = await readCodex(primary(2, renewed));
+    expect(types(events)).toEqual(["weekly_reset_early"]);
+    expect(events[0].notify.windowLabel).toBe("Weekly");
+    expect(events[0].detail).toMatchObject({ oldResetAt: old, newResetAt: renewed, usedAfter: 2 });
+    vi.setSystemTime(NOW + 5 * minute);
+    await readCodex(primary(3, renewed));
+    vi.setSystemTime(NOW + 6 * minute);
+    const stale = primary(77, old);
+    expect(await readCodex(stale)).toEqual([]);
+    expect(codex.getCodexBaseline()[id].session).toMatchObject({ used: 3, resetAt: renewed });
+    const usage = codex.codexUsageForDisplay(id, { quotas: stale });
+    expect(usage.quotas.session).toMatchObject({ resetAt: renewed, used: 3, remaining: 97 });
+    expect(stale.session.used).toBe(77);
+    await readCodex(primary(4, renewed));
+    await codex.flushCodexAlerts();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await stored()).toHaveLength(1);
+  });
+
+  it("confirms a week-long primary window once and labels the notification Weekly", async () => {
+    codex.configureCodexDiscordAlerts({ codexDiscordAlerts: { enabled: true, webhookUrl: HOOK } });
+    await readCodex(primary(76, at(5 * DAY)));
+    const reset = primary(0, at(7 * DAY));
+    expect(await readCodex(reset)).toEqual([]);
+    expect(await readCodex(reset)).toEqual([]);
+    await codex.flushCodexAlerts();
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.setSystemTime(NOW + 10 * minute);
+    const events = await readCodex(primary(1, at(7 * DAY + 1000)));
+    expect(types(events)).toEqual(["weekly_reset_early"]);
+    expect(events[0].notify).toMatchObject({ windowLabel: "Weekly", summaryLine: "Cody: Weekly 76% → 1%" });
+    expect(await readCodex(primary(2, at(7 * DAY + 1000)))).toEqual([]);
+    expect(await stored()).toHaveLength(1);
+    await codex.flushCodexAlerts();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(payload.embeds[0].title).toBe("Codex Weekly-Reset");
+  });
+
+  it("confirms each window independently and keeps other events immediate", async () => {
+    const quota = (used, resetAt) => ({ used, resetAt, windowSeconds: 5 * HOUR / 1000 });
+    await readCodex({ session: quota(80, at(2 * HOUR)), weekly: { used: 99, resetAt: at(DAY) } });
+    expect(types(await readCodex({ session: quota(0, at(5 * HOUR)), weekly: { used: 100, resetAt: at(DAY) } }))).toEqual(["weekly_limit_reached"]);
+    vi.setSystemTime(NOW + minute);
+    const events = await readCodex({ session: quota(0, at(5 * HOUR + minute)), weekly: { used: 100, resetAt: at(DAY) } });
+    expect(types(events)).toEqual(["session_reset_early"]);
+    expect(events[0].notify.windowLabel).toBe("Session");
+  });
+
+  it("does not mix connections, unrelated new deadlines or stale observations", async () => {
+    const original = id;
+    await readCodex(primary(76, at(4 * DAY)));
+    await readCodex(primary(0, at(6 * DAY)));
+    vi.setSystemTime(NOW + minute);
+    id = `acc-${++counter}`;
+    await readCodex(primary(76, at(4 * DAY)));
+    expect(await readCodex(primary(0, at(6 * DAY)))).toEqual([]);
+    id = original;
+    expect(await readCodex(primary(0, at(7 * DAY)))).toEqual([]);
+    vi.setSystemTime(NOW + HOUR);
+    expect(await readCodex(primary(0, at(7 * DAY)))).toEqual([]);
+    expect(await stored()).toEqual([]);
+  });
+
+  it("does not announce a weekly primary window using the more sensitive session rules", async () => {
+    await readCodex(primary(10, at(4 * DAY)));
+    await readCodex(primary(0, at(4 * DAY + 5 * minute)));
+    vi.setSystemTime(NOW + minute);
+    expect(await readCodex(primary(0, at(4 * DAY + 5 * minute)))).toEqual([]);
+    expect(await stored()).toEqual([]);
+  });
+});
+
 describe("Codex long windows under the session key", () => {
   it("treats a prolite window as weekly until its deadline", async () => {
     await readCodex({ session: { used: 70, resetAt: at(2 * DAY) } });
@@ -293,6 +393,8 @@ describe("Discord delivery", () => {
       claudeDiscordAlerts: { webhookUrl: HOOK },
     });
     await readCodex({ weekly: { used: 80, resetAt: week } });
+    await readCodex({ weekly: { used: 0, resetAt: at(10 * DAY) } });
+    vi.setSystemTime(NOW + 60 * 1000);
     await readCodex({ weekly: { used: 0, resetAt: at(10 * DAY) } });
     await codex.flushCodexAlerts();
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([HOOK, HOOK]);

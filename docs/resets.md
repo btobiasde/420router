@@ -1,6 +1,6 @@
 # Resets and events
 
-Claude and Codex subscriptions have a 5-hour and a weekly limit. Sometimes they are reset early, and sometimes an account receives a token to reset its limit itself. 420router notices both.
+Claude and Codex subscriptions can have a 5-hour limit, a weekly limit or both. Sometimes they are reset early, and sometimes an account receives a token to reset its limit itself. 420router notices both.
 
 ## Events
 
@@ -14,7 +14,7 @@ The **Events** page shows the next weekly reset, the current use and the reset t
 | Used a reset token | A token was redeemed |
 | Weekly limit reached | The account is at 100 % of its weekly limit |
 
-Regular 5-hour resets are left out on purpose, there would be several per day and account. Events are kept for 180 days. Recording starts with the installation, earlier events are not available.
+Codex early resets appear in Events and Discord after two matching readings at least 30 seconds apart. A reading from the previous window between them does not cancel the first. Regular 5-hour resets are left out on purpose. Events are kept for 180 days. Recording starts with the installation, earlier events are not available.
 
 ![Events page](screenshots/events.png)
 

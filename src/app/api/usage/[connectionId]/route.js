@@ -10,7 +10,7 @@ import { USAGE_APIKEY_PROVIDERS, isOpenAICompatibleProvider } from "@/shared/con
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { evaluateUsageCapState, getLiveClaudeUtilization, mergeClaudeUsage, normalizeUsageCaps } from "open-sse/services/usageCaps.js";
 import "@/shared/services/claudeDiscordAlerts.js";
-import "@/shared/services/codexDiscordAlerts.js";
+import { codexUsageForDisplay } from "@/shared/services/codexDiscordAlerts.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -230,6 +230,7 @@ export async function GET(request, { params }) {
       return Response.json({ ...usage, usageCaps, usageCapState });
     }
 
+    if (connection.provider === "codex") return Response.json(codexUsageForDisplay(connection.id, usage));
     return Response.json(usage);
   } catch (error) {
     const provider = connection?.provider ?? "unknown";

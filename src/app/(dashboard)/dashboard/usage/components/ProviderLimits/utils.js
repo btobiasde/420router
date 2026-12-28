@@ -1,4 +1,5 @@
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { isLongWindow } from "@/shared/services/resetAlertModel.js";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 export const QUOTA_CACHE_KEY = "quotaCacheData";
@@ -574,13 +575,12 @@ export function parseQuotaData(provider, data) {
       case "codex":
         if (data.quotas) {
           Object.entries(data.quotas).forEach(([quotaType, quota]) => {
+            const long = isLongWindow({ name: quotaType, windowSeconds: quota.windowSeconds, resetAt: quota.resetAt }, null, Date.now());
+            const duration = long ? "Weekly" : "5h";
             let displayName = quotaType;
-            if (quotaType === "spark_session") displayName = "Spark (5h)";
-            else if (quotaType === "spark_weekly") displayName = "Spark (Weekly)";
-            else if (quotaType === "session") displayName = "5h";
-            else if (quotaType === "weekly") displayName = "Weekly";
-            else if (quotaType === "review_session") displayName = "Review (5h)";
-            else if (quotaType === "review_weekly") displayName = "Review (Weekly)";
+            if (quotaType === "session" || quotaType === "weekly") displayName = duration;
+            else if (quotaType === "spark_session" || quotaType === "spark_weekly") displayName = `Spark (${duration})`;
+            else if (quotaType === "review_session" || quotaType === "review_weekly") displayName = `Review (${duration})`;
 
             normalizedQuotas.push({
               name: displayName,

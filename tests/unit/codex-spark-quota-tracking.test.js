@@ -2,6 +2,13 @@ import { describe, it, expect } from "vitest";
 import { parseQuotaData } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js";
 
 describe("Codex Spark Quota Tracking (#3431)", () => {
+  it("labels a seven-day primary window by its duration and preserves remaining usage", () => {
+    const quota = { windowSeconds: 604800, used: 77, remaining: 23, total: 100 };
+    const rows = parseQuotaData("codex", { quotas: { session: quota, spark_session: quota, review_session: quota } });
+    expect(rows.map((row) => row.name)).toEqual(["Weekly", "Spark (Weekly)", "Review (Weekly)"]);
+    expect(rows[0]).toMatchObject({ quotaType: "session", used: 77, remaining: 23 });
+  });
+
   it("correctly normalizes spark_session and spark_weekly quotas with display labels", () => {
     const mockCodexUsage = {
       plan: "team",

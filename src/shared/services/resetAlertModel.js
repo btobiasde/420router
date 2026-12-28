@@ -205,6 +205,15 @@ export function isEarlySessionReset(previous, current, now) {
   return prevUsed > RESET_NEAR_ZERO && nextUsed <= RESET_NEAR_ZERO;
 }
 
+const LONG_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+// A weekly Codex limit can be the primary window, even under the session key.
+export function isLongWindow({ name, windowSeconds, resetAt }, previous, now) {
+  if (windowSeconds > 0) return windowSeconds * 1000 > LONG_WINDOW_MS;
+  if (/weekly/.test(name) || previous?.long) return true;
+  return Date.parse(resetAt) - now > LONG_WINDOW_MS;
+}
+
 export function detectResetEvents(previous, usage, now = Date.now(), {
   accountName = "Account",
   provider = "Codex",
@@ -217,18 +226,22 @@ export function detectResetEvents(previous, usage, now = Date.now(), {
   for (const [name, window] of Object.entries(current)) {
     const before = previous[name];
     if (!before) continue;
-    if (window.kind === "weekly" && isEarlyReset(before, window, now)) {
-      events.push({ ...resetEvent({ provider, accountName, windowLabel: windowLabel(name, "weekly"), previous: before, current: window }), windowName: name });
-    } else if (window.kind === "session" && isEarlySessionReset(before, window, now)) {
-      events.push({ ...resetEvent({ provider, accountName, windowLabel: windowLabel(name, "session"), previous: before, current: window }), windowName: name });
+    const long = isLongWindow({ name, windowSeconds: usage.quotas[name].windowSeconds, resetAt: window.resetAt }, before, now);
+    if (long ? isEarlyReset(before, window, now) : isEarlySessionReset(before, window, now)) {
+      events.push(resetNotification({ provider, accountName, name, long, previous: before, current: window }));
     }
   }
   return events;
 }
 
+export function resetNotification({ provider, accountName, name, long, previous, current }) {
+  const label = windowLabel(name, long ? "weekly" : "session");
+  return { ...resetEvent({ provider, accountName, windowLabel: label, previous, current }), windowName: name };
+}
+
 export function windowLabel(name, kind) {
   const base = kind === "weekly" ? "Weekly" : "Session";
-  const prefix = name.replace(new RegExp(`_?${kind}$`), "");
+  const prefix = name.replace(/_?(weekly|session)$/, "");
   if (!prefix) return base;
   return `${prefix.charAt(0).toUpperCase()}${prefix.slice(1)} ${base}`;
 }

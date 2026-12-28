@@ -40,7 +40,9 @@ function getCodexRateLimitBody(snapshot) {
 }
 
 function formatCodexWindow(window) {
-  const used = Math.max(0, Math.min(100, toFiniteNumber(window?.used_percent ?? window?.percent_used, 0)));
+  const percentage = toFiniteNumber(window?.used_percent ?? window?.percent_used, null);
+  if (percentage === null || percentage < 0) return null;
+  const used = Math.min(100, percentage);
   const windowSeconds = toFiniteNumber(window?.limit_window_seconds, 0) || toFiniteNumber(window?.window_minutes, 0) * 60;
   return {
     used,
@@ -56,20 +58,11 @@ function appendCodexQuotaWindows(quotas, prefix, snapshot) {
   const rateLimit = getCodexRateLimitBody(snapshot);
   if (!rateLimit) return false;
 
-  const primary = rateLimit.primary_window || rateLimit.primary || snapshot.primary_window || snapshot.primary;
-  const secondary = rateLimit.secondary_window || rateLimit.secondary || snapshot.secondary_window || snapshot.secondary;
-  let added = false;
-
-  if (primary) {
-    quotas[prefix ? `${prefix}_session` : "session"] = formatCodexWindow(primary);
-    added = true;
-  }
-  if (secondary) {
-    quotas[prefix ? `${prefix}_weekly` : "weekly"] = formatCodexWindow(secondary);
-    added = true;
-  }
-
-  return added;
+  const primary = formatCodexWindow(rateLimit.primary_window || rateLimit.primary || snapshot.primary_window || snapshot.primary);
+  const secondary = formatCodexWindow(rateLimit.secondary_window || rateLimit.secondary || snapshot.secondary_window || snapshot.secondary);
+  if (primary) quotas[prefix ? `${prefix}_session` : "session"] = primary;
+  if (secondary) quotas[prefix ? `${prefix}_weekly` : "weekly"] = secondary;
+  return Boolean(primary || secondary);
 }
 
 function getCodexReviewRateLimit(data) {

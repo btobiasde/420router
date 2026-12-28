@@ -41,6 +41,17 @@ describe("Codex reset credits", () => {
     mocks.resolveConnectionProxyConfig.mockResolvedValue({});
   });
 
+  it("does not turn a missing percentage into a zero reading", async () => {
+    mocks.proxyAwareFetch.mockResolvedValueOnce(Response.json({ rate_limit: {
+      primary_window: { limit_window_seconds: 604800, reset_at: 1800000000 },
+      secondary_window: { used_percent: 0, reset_at: 1800000000 },
+    } }));
+    const { getCodexUsage } = await import("../../open-sse/services/usage/codex.js");
+    const result = await getCodexUsage("token");
+    expect(result.quotas.session).toBeUndefined();
+    expect(result.quotas.weekly).toMatchObject({ used: 0, remaining: 100 });
+  });
+
   it("returns normalized reset credit expiry details", async () => {
     mocks.proxyAwareFetch.mockResolvedValue({
       ok: true,

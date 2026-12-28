@@ -18,17 +18,10 @@ export const EVENT_TYPES = Object.values(EVENT_GROUPS).flat();
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
-const LONG_WINDOW_MS = 6 * HOUR_MS;
 const DEDUPE_BUCKET_MS = 10 * 60 * 1000;
 const LIMIT_PERCENT = 100;
 
-// Some Codex plans report the weekly window under "session", so the length
-// decides. Without a reported length a window once seen as long stays long.
-export function isLongWindow({ name, windowSeconds, resetAt }, previous, now) {
-  if (windowSeconds > 0) return windowSeconds * 1000 > LONG_WINDOW_MS;
-  if (/weekly/.test(name) || previous?.long) return true;
-  return Date.parse(resetAt) - now > LONG_WINDOW_MS;
-}
+export { isLongWindow } from "@/shared/services/resetAlertModel.js";
 
 export function dedupeKeys(base, timeMs) {
   const bucket = Number.isFinite(timeMs) ? Math.round(timeMs / DEDUPE_BUCKET_MS) : 0;
