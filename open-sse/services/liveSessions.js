@@ -136,13 +136,28 @@ function firstUserTurn(body) {
   return "";
 }
 
+// Raw image and file data is no text: whatever its size, a model reads it as
+// roughly this much.
+const MEDIA_CHARS = 6000;
+const MEDIA_TYPES = new Set(["image", "image_url", "input_image", "document", "file", "input_file", "input_audio"]);
+
+function textChars(value) {
+  if (typeof value === "string") return value.length > MEDIA_CHARS && value.startsWith("data:") ? MEDIA_CHARS : value.length;
+  if (!value || typeof value !== "object") return 0;
+  if (MEDIA_TYPES.has(value.type) || value.inlineData || value.inline_data) return MEDIA_CHARS;
+  let sum = 0;
+  for (const item of Array.isArray(value) ? value : Object.values(value)) sum += textChars(item);
+  return sum;
+}
+
 /**
- * Fingerprint of the whole first user turn. sessionKeyFor() only reads its start,
- * which is the same CLAUDE.md for every subagent of a Claude Code session.
+ * Fingerprint of the whole first user turn, and the size of the request as text.
+ * sessionKeyFor() only reads the start of that turn, which is the same CLAUDE.md
+ * for every subagent of a Claude Code session.
  */
 export function agentFingerprint(body) {
   const first = firstUserTurn(body);
-  return first ? { start: createHash("sha256").update(first).digest("hex").slice(0, 12), messages: messagesOf(body).length } : null;
+  return first ? { start: createHash("sha256").update(first).digest("hex").slice(0, 12), messages: messagesOf(body).length, chars: textChars(body) } : null;
 }
 
 /**

@@ -262,11 +262,10 @@ function resolveAgent(combo, base, messages) {
 const seatOn = (seats, account, isModel) => seats.find((seat) => seat.account === account && isModel(seat))
   || (account && seats.find((seat) => seat.account === account)) || null;
 
-// An agent without a home of its own: its cache may still be warm where the
-// conversation it split off from runs, or where the stored session was served last.
-// The session speaks for all agents of a client, so a fresh agent ignores it.
-function findWarmSeat(seats, parent, messages, activity, now) {
-  if (parent) return seatOn(seats, parent.account, (seat) => seat.model === parent.model);
+// A running conversation nobody seated yet: its cache may still be warm where the
+// stored session was served last. The session speaks for all agents of a client,
+// so a fresh agent ignores it.
+function findWarmSeat(seats, messages, activity, now) {
   if (messages < RUNNING_MESSAGES) return null;
   const last = Object.entries(activity?.connections || {})
     .filter(([id, used]) => now - used.lastAt < CACHE_WARM_MS && seats.some((seat) => seat.account === id))
@@ -335,7 +334,7 @@ async function learnLimit(seat, response, tokens) {
  * @param {string} combo
  * @param {Array} steps - active steps in chain order
  * @param {string|null} sessionId - see sessionKeyFor(); agents of one client session share it
- * @param {number} bytes - size of the request
+ * @param {number} bytes - size of the request, when it has no user turn to measure
  * @returns {Promise<{ steps: Array, models: string[], wrap: Function, done: Function } | null>}
  *   steps in the order to try them, one account each; null when no step can run
  */
@@ -349,14 +348,17 @@ export async function planSpread({ combo, steps, body, sessionId = null, client 
   const print = sessionId ? agentFingerprint(body) : null;
   const base = print ? `${sessionId}:${print.start}` : null;
   const known = base ? resolveAgent(combo, base, print.messages) : null;
-  const tokens = Math.round(bytes / CHARS_PER_TOKEN);
+  const tokens = Math.round((print?.chars ?? bytes) / CHARS_PER_TOKEN);
   const holds = isAgent(body, known?.home);
   const agent = known && { id: known.id, combo, base, branch: known.branch, holds, messages: print.messages, tokens, client, keyName };
   const ranked = rank(seats, { agentId: agent?.id, tokens, now });
   const best = ranked[0].group;
 
-  let home = known?.home ? seatOn(seats, known.home.account, (seat) => seat.model === known.home.model) : null;
-  const warm = home !== null && tokens >= KEEP_TOKENS && now - known.home.at < CACHE_WARM_MS;
+  // A fork reads the history of the agent it split off from, so that home is as good as its own.
+  const origin = known?.home || known?.parent;
+  let home = origin ? seatOn(seats, origin.account, (seat) => seat.model === origin.model) : null;
+  const warm = home !== null && tokens >= KEEP_TOKENS && now - origin.at < CACHE_WARM_MS;
+  if (!known?.home && !warm) home = null;
   let unlockMs = 0;
   if (home) {
     unlockMs = Math.max(0, lockedUntil(home) - now);
@@ -369,8 +371,8 @@ export async function planSpread({ combo, steps, body, sessionId = null, client 
     if (leaves) home = null;
   }
   const stays = home !== null;
-  if (!home && known && !known.home) {
-    const seat = findWarmSeat(seats, known.parent, print.messages, sessionActivity(sessionId), now);
+  if (!home && known && !origin) {
+    const seat = findWarmSeat(seats, print.messages, sessionActivity(sessionId), now);
     const group = ranked.find((r) => r.seat === seat)?.group;
     if (group && group < GROUP.unhealthy && !seat.paid) home = seat;
   }

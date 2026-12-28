@@ -68,7 +68,7 @@ const finishAll = () => [...open].forEach(finish);
 // Stands in for the upstream call: books the slot and the session like chatCore does.
 async function core(options) {
   const { provider, model } = options.modelInfo, id = options.connectionId;
-  const call = { id, model, agent: options.body.messages[0].content, maxEffort: options.maxEffort };
+  const call = { id, model, agent: options.body.messages.find((m) => m.role === "user").content, maxEffort: options.maxEffort };
   calls.push(call);
   trackPendingRequest(model, provider, id, true);
   options.onSlotStarted?.();
@@ -92,8 +92,8 @@ async function core(options) {
 }
 const restart = async () => { await flushSpread(); resetSpread(); resetLiveSessions(); };
 const ask = (agent, { tools = TOOLS, model = "chain", bytes = context * 4, turns = 0 } = {}) => handleChat(new Request("http://router/v1/chat/completions", {
-  method: "POST", headers: { "content-type": "application/json", "content-length": String(bytes) },
-  body: JSON.stringify({ model, messages: [{ role: "user", content: agent }, ...Array.from({ length: turns * 2 }, (_, i) => ({ role: i % 2 ? "user" : "assistant", content: `turn ${i}` }))], ...(tools ? { tools } : {}) }),
+  method: "POST", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ model, messages: [{ role: "system", content: "x".repeat(bytes) }, { role: "user", content: agent }, ...Array.from({ length: turns * 2 }, (_, i) => ({ role: i % 2 ? "user" : "assistant", content: `turn ${i}` }))], ...(tools ? { tools } : {}) }),
 }));
 const agents = (n, from = 1) => Array.from({ length: n }, (_, i) => `agent ${from + i}`);
 const count = () => calls.reduce((all, c) => ({ ...all, [c.id]: (all[c.id] || 0) + 1 }), {});
@@ -293,6 +293,35 @@ describe("staying in place", () => {
   });
 });
 
+describe("side requests of a running agent", () => {
+  it("stay with its cache although every place is taken, as long as a slot is free", async () => {
+    await ask("main", { turns: 10 });
+    for (const a of agents(8)) await ask(a);
+    holdOpen = true;
+    await Promise.all([ask("main", { turns: 11 }), ask("main", { turns: 11 })]);
+    expect(new Set(seatOf("main"))).toEqual(new Set(["mal"]));
+  });
+
+  it("are spread like any other agent when there is no cache worth keeping", async () => {
+    context = 2000;
+    holdOpen = true;
+    await Promise.all(Array.from({ length: 6 }, () => ask("same short prompt")));
+    expect(count()).toEqual({ mal: 3, plan: 3 });
+  });
+});
+
+describe("size of a conversation", () => {
+  it("does not count the raw data of images", async () => {
+    const { agentFingerprint } = await import("../../open-sse/services/liveSessions.js");
+    const data = "A".repeat(5_000_000);
+    const size = (content) => agentFingerprint({ messages: [{ role: "user", content: "look" }, { role: "user", content }] }).chars;
+    expect(size([{ type: "image", source: { type: "base64", data } }])).toBeLessThan(10000);
+    expect(size([{ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }])).toBeLessThan(10000);
+    expect(size([{ type: "tool_result", content: [{ type: "image", source: { data } }, { type: "text", text: "x".repeat(40000) }] }])).toBeGreaterThan(40000);
+    expect(size([{ type: "tool_result", content: [{ type: "image", source: { data } }, { type: "text", text: "x".repeat(40000) }] }])).toBeLessThan(60000);
+  });
+});
+
 describe("agents of one client session", () => {
   const RULES = "Project rules that every subagent gets first. ".repeat(200);
 
@@ -479,7 +508,8 @@ describe("the rest of the combo contract", () => {
     const view = await describeSpread("chain", STEPS);
     expect(view.accounts.map((a) => [a.id, a.role, a.agents, a.max])).toEqual([["mal", "pool", 1, 5], ["plan", "pool", 0, 4], ["go1", "next", 0, null], ["go2", "next", 0, null], ["payg", "reserve", 0, null]]);
     expect(view.agents).toHaveLength(1);
-    expect(view.agents[0]).toMatchObject({ account: "mal", contextTokens: BIG, running: 0, holds: true, moves: 0 });
+    expect(view.agents[0]).toMatchObject({ account: "mal", running: 0, holds: true, moves: 0 });
+    expect(Math.abs(view.agents[0].contextTokens - BIG)).toBeLessThan(500);
     expect(JSON.stringify(view)).not.toMatch(/secret|agent 1|"a"/);
   });
 });
