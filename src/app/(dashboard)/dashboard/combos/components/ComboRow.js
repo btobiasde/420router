@@ -9,6 +9,7 @@ import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { supportsFastMode } from "open-sse/services/fastMode.js";
 import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { formatCompact, formatInt } from "@/shared/utils/format.js";
+import { STATE_DOT, stepAccountLabel, stepRule, stepState } from "@/shared/utils/comboStatus";
 
 const ModelSelectModal = lazyDialog(() => import("@/shared/components/ModelSelectModal"));
 const SmartPolicyModal = lazyDialog(() => import("@/shared/components/SmartPolicyModal"));
@@ -82,7 +83,7 @@ function fastLabel(providers, enabled) {
 
 const CELL = "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal";
 
-export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null, upgrades = [] }) {
+export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null, upgrades = [], status = null }) {
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
@@ -115,6 +116,12 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
   }, [menuOpen]);
 
   const comboCaps = aggregateComboCapabilities(combo.models, comboByName, getCaps);
+  const steps = combo.steps?.length ? combo.steps : combo.models.map((model) => ({ model }));
+  const upgradeByStep = new Map();
+  steps.filter((step) => !step.off).forEach((step, index) => {
+    const upgrade = upgrades.find((u) => u.index === index);
+    if (upgrade) upgradeByStep.set(step, upgrade);
+  });
   const capsFor = (model) => (
     comboByName[model]
       ? aggregateComboCapabilities(comboByName[model], comboByName, getCaps)
@@ -173,11 +180,15 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
         </div>
 
         <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 md:col-span-1 md:col-start-3 md:row-start-1">
-          {combo.models.length === 0 ? (
+          {steps.length === 0 ? (
             <span className="text-[12px] italic text-muted">No models</span>
           ) : (
-            combo.models.map((model, index) => {
-              const upgrade = upgrades.find((u) => u.index === index);
+            steps.map((step, index) => {
+              const { model } = step;
+              const upgrade = upgradeByStep.get(step);
+              const state = stepState(step, status);
+              const accountLabel = stepAccountLabel(step, status);
+              const rule = step.off ? "" : stepRule(step, status);
               const tooltipText = upgrade?.kind === "gone"
                 ? `${typeof upgrade.gone?.status === "number" ? "No longer served by the provider" : upgrade.gone?.message || "Not available"}${upgrade.suggested ? `. Suggested: ${upgrade.suggested}` : ""}`
                 : upgrade?.kind === "upgrade"
@@ -188,9 +199,16 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
                 {index > 0 && (
                   <span className="material-symbols-outlined shrink-0 text-[14px] text-faint" aria-hidden="true">chevron_right</span>
                 )}
-                <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 border border-w-10 bg-w-2 px-1.5 py-0.5">
+                <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 border border-w-10 bg-w-2 px-1.5 py-0.5 ${step.off ? "opacity-50" : ""}`}>
                   <span className="font-mono text-[10px] leading-none text-faint">{index + 1}</span>
-                  <code className="truncate font-mono text-[12px] text-w-90" title={model}>{model}</code>
+                  {state && <span className={`size-1.5 shrink-0 ${STATE_DOT[state.kind]}`} role="img" aria-label={state.label} title={state.label} />}
+                  <code className={`truncate font-mono text-[12px] text-w-90 ${step.off ? "line-through" : ""}`} title={model}>{model}</code>
+                  {accountLabel && <span className="shrink-0 text-[11px] text-muted" title={state?.label}>{accountLabel}</span>}
+                  {rule && (
+                    <Tooltip text={`A routing rule sends this to ${rule}`}>
+                      <span tabIndex={0} aria-label={`A routing rule sends this to ${rule}`} className="material-symbols-outlined shrink-0 text-[13px] leading-none text-warning">warning</span>
+                    </Tooltip>
+                  )}
                   {upgrade && (upgrade.kind === "upgrade" || upgrade.kind === "gone") && (
                     <Tooltip text={tooltipText}>
                       <span

@@ -1,17 +1,30 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { activeModels, alignSteps, normalizeSteps } from "@/lib/combos/steps.js";
 
 function rowToCombo(row) {
   if (!row) return null;
+  const models = parseJson(row.models, []);
   return {
     id: row.id,
     name: row.name,
     kind: row.kind,
-    models: parseJson(row.models, []),
+    models,
+    steps: alignSteps(normalizeSteps(parseJson(row.steps, [])), models),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+// Steps win over models; a models list alone keeps the steps it still matches.
+function resolveRoute(data, currentSteps = []) {
+  if (Array.isArray(data.steps)) {
+    const steps = normalizeSteps(data.steps);
+    return { steps, models: activeModels(steps) };
+  }
+  const models = data.models || [];
+  return { steps: alignSteps(currentSteps, models), models };
 }
 
 export async function getCombos() {
@@ -39,13 +52,13 @@ export async function createCombo(data) {
     id: uuidv4(),
     name: data.name,
     kind: data.kind || null,
-    models: data.models || [],
+    ...resolveRoute(data),
     createdAt: now,
     updatedAt: now,
   };
   db.run(
-    `INSERT INTO combos(id, name, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-    [combo.id, combo.name, combo.kind, stringifyJson(combo.models), combo.createdAt, combo.updatedAt]
+    `INSERT INTO combos(id, name, kind, models, steps, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+    [combo.id, combo.name, combo.kind, stringifyJson(combo.models), stringifyJson(combo.steps), combo.createdAt, combo.updatedAt]
   );
   return combo;
 }
@@ -56,10 +69,12 @@ export async function updateCombo(id, data) {
   db.transaction(() => {
     const row = db.get(`SELECT * FROM combos WHERE id = ?`, [id]);
     if (!row) return;
-    const merged = { ...rowToCombo(row), ...data, updatedAt: new Date().toISOString() };
+    const current = rowToCombo(row);
+    const route = data.steps || data.models ? resolveRoute(data, current.steps) : {};
+    const merged = { ...current, ...data, ...route, updatedAt: new Date().toISOString() };
     db.run(
-      `UPDATE combos SET name = ?, kind = ?, models = ?, updatedAt = ? WHERE id = ?`,
-      [merged.name, merged.kind, stringifyJson(merged.models || []), merged.updatedAt, id]
+      `UPDATE combos SET name = ?, kind = ?, models = ?, steps = ?, updatedAt = ? WHERE id = ?`,
+      [merged.name, merged.kind, stringifyJson(merged.models || []), stringifyJson(merged.steps || []), merged.updatedAt, id]
     );
     result = merged;
   });

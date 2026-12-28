@@ -11,7 +11,9 @@ import {
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings, getProviderConnectionById } from "@/lib/localDb";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
-import { getModelInfo, getComboModels, comboLookupName } from "../services/model.js";
+import { getModelInfo, getComboModels, getComboSteps, comboLookupName } from "../services/model.js";
+import { createStepPlan } from "../services/comboSteps.js";
+import { isSlotsBusy } from "open-sse/services/accountFallback.js";
 import { getExhaustedProviderFallback } from "open-sse/utils/cursorIdeModels.js";
 import { matchApiKeyEffort, migrateLegacyForceRules } from "open-sse/utils/apiKeyForce.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
@@ -232,6 +234,7 @@ export async function handleChat(request, clientRawRequest = null) {
 
     if (comboStrategy === "fusion") {
       log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+      const plan = createStepPlan(await getComboSteps(comboKey), 0);
       return settle(handleFusionChat({
         body,
         models: comboModels,
@@ -245,6 +248,7 @@ export async function handleChat(request, clientRawRequest = null) {
             skipCrossProviderFallback: true,
             // The judge has no other member to fall back to, so it may queue.
             waitForSlot: !isPanel,
+            accounts: plan.take(m).accounts,
             apiKeyThinking,
             keyPrompt,
             liveSession,
@@ -262,20 +266,20 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[comboKey] || comboStrategies[modelStr] || {};
     log.info("CHAT", `Combo "${comboKey}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-    return settle(handleComboChat({
+    const plan = createStepPlan(await getComboSteps(comboKey), augmentedModels.length);
+    const runStep = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+      skipCrossProviderFallback: true,
+      apiKeyThinking,
+      keyPrompt,
+      liveSession,
+      clientRequestedModel,
+      fastMode: comboFast,
+      ...step,
+    });
+    return settle(plan.finish(handleComboChat({
       body,
       models: augmentedModels,
-      handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
-          skipCrossProviderFallback: true,
-          apiKeyThinking,
-          keyPrompt,
-          liveSession,
-          clientRequestedModel,
-          fastMode: comboFast,
-        }),
-        adapterAdded
-      ),
+      handleSingleModel: withCapacityAdapterStripping((b, m) => runStep(b, m, plan.take(m)), adapterAdded),
       log,
       comboName: comboKey,
       comboStrategy,
@@ -292,7 +296,7 @@ export async function handleChat(request, clientRawRequest = null) {
             log,
           })
         : null,
-    }));
+    }), (model, step) => runStep(body, model, step)));
   }
 
   // Single model request — may still switch to a capacity-adapter model if the
@@ -333,7 +337,7 @@ export async function handleChat(request, clientRawRequest = null) {
  * Handle single model chat request
  */
 async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, fallbackDepth = 0, options = {}) {
-  const modelInfo = await getModelInfo(modelStr);
+  const modelInfo = await getModelInfo(modelStr, { literal: options.accounts?.length > 0 });
   // Resolution strips the suffix. Keep the intent local to this attempt, not on the shared fallback body.
   const routedThinking = parseSuffix(modelStr).override || options.routedThinking;
 
@@ -356,6 +360,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
       if (comboStrategy === "fusion") {
         log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+        const plan = createStepPlan(await getComboSteps(modelStr), 0);
         return handleFusionChat({
           body,
           models: comboModels,
@@ -369,6 +374,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               skipCrossProviderFallback: true,
               // The judge has no other member to fall back to, so it may queue.
               waitForSlot: !isPanel && !options.skipCrossProviderFallback,
+              accounts: plan.take(m).accounts,
               apiKeyThinking: options.apiKeyThinking,
               routedThinking,
               keyPrompt: options.keyPrompt,
@@ -389,21 +395,21 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
       const nestedSessionId = nestedSession?.sessionId || null;
       log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-      return handleComboChat({
+      const plan = createStepPlan(await getComboSteps(modelStr), augmentedModels.length, options);
+      const runStep = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
+        skipCrossProviderFallback: true,
+        apiKeyThinking: options.apiKeyThinking,
+        routedThinking,
+        keyPrompt: options.keyPrompt,
+        liveSession: options.liveSession,
+        clientRequestedModel: options.clientRequestedModel,
+        fastMode: comboFast,
+        ...step,
+      });
+      return plan.finish(handleComboChat({
         body,
         models: augmentedModels,
-        handleSingleModel: withCapacityAdapterStripping(
-          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
-            skipCrossProviderFallback: true,
-            apiKeyThinking: options.apiKeyThinking,
-            routedThinking,
-            keyPrompt: options.keyPrompt,
-            liveSession: options.liveSession,
-            clientRequestedModel: options.clientRequestedModel,
-            fastMode: comboFast,
-          }),
-          adapterAdded
-        ),
+        handleSingleModel: withCapacityAdapterStripping((b, m) => runStep(b, m, plan.take(m)), adapterAdded),
         log,
         comboName: modelStr,
         comboStrategy,
@@ -420,7 +426,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               log,
             })
           : null,
-      });
+      }), (model, step) => runStep(body, model, step));
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
@@ -454,7 +460,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
-  const credentialOptions = { warmConnectionId: warmConnectionFor(options.liveSession?.id, provider) };
+  const credentialOptions = {
+    warmConnectionId: warmConnectionFor(options.liveSession?.id, provider),
+    accounts: options.accounts || null,
+    hasNextStep: options.hasNextStep === true,
+  };
 
   if (gateway && provider === "codex" && (gateway.mode === "original" || gateway.mode === "account")) {
     const pinnedConnection = await resolveCodexGatewayConnection(gateway);
@@ -495,6 +505,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     while (true) {
       const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { ...credentialOptions, requestedModel: options.requestedModel || model });
 
+      if (credentials?.slotsFull) {
+        options.onSlotsFull?.();
+        log.info("CHAT", `[${provider}/${model}] all agent slots busy, trying the next step`);
+        return agentLimitResponse({ scope: `${provider}/${model}`, ...credentials.slotsFull });
+      }
+
       // Every account is locked, but the earliest frees within seconds (a key's
       // per-minute limit): wait here and try again instead of failing the
       // request. Accounts tried in this request are given another chance.
@@ -503,7 +519,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         if (fallbackResponse) return fallbackResponse;
         return errorResponse(HTTP_STATUS.NOT_FOUND, "Model not found for this provider");
       }
-      if (credentials?.allRateLimited && !authLockResponse(credentials, provider, model)) {
+      // A step with chosen accounts hands over to the next step instead of waiting.
+      const handsOver = options.accounts?.length > 0 && options.hasNextStep === true;
+      if (credentials?.allRateLimited && !handsOver && !authLockResponse(credentials, provider, model)) {
         const waitMs = inlineWaitMs(credentials.retryAfter, inlineWaitedMs);
         if (waitMs > 0) {
           log.info("CHAT", `[${provider}/${model}] all accounts limited, waiting ${Math.ceil(waitMs / 1000)}s for the earliest reset`);
@@ -658,6 +676,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
       // Client closed the request: nothing left to serve, no account to blame.
       if (result.status === 499 || request?.signal?.aborted) return result.response;
+
+      if (isSlotsBusy(result.status, result.error)) options.onSlotsFull?.();
 
       // Antigravity 409/429: refresh live quota to get exact resetAt before locking
       let quotaResetMs = null;

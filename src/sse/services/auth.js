@@ -95,7 +95,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       };
     }
 
-    const activeConnections = await getProviderConnections({ provider: providerId, isActive: true });
+    const allConnections = await getProviderConnections({ provider: providerId, isActive: true });
+    // A combo step can name the accounts it may use. If they are gone the step has
+    // no candidate; it never falls back to an account nobody chose.
+    const activeConnections = options?.accounts?.length
+      ? allConnections.filter((c) => options.accounts.includes(c.id))
+      : allConnections;
     log.debug("AUTH", `${provider} | total connections: ${activeConnections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (activeConnections.length === 0) {
@@ -239,8 +244,15 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     if (availableConnections.some(hasSlotLimit)) {
       const withFreeSlot = availableConnections.filter((c) => !hasSlotLimit(c)
         || getInFlightCount(c.id) < Number(c.providerSpecificData.maxAgents));
-      if (withFreeSlot.length > 0) availableConnections = withFreeSlot;
-      canOverflow = withFreeSlot.length > 1;
+      if (withFreeSlot.length > 0) {
+        availableConnections = withFreeSlot;
+      } else if (options?.hasNextStep) {
+        // The next combo step can serve the request now: do not queue for a slot here.
+        const max = availableConnections.reduce((sum, c) => sum + Number(c.providerSpecificData.maxAgents), 0);
+        const running = availableConnections.reduce((sum, c) => sum + getInFlightCount(c.id), 0);
+        return { slotsFull: { running, max } };
+      }
+      canOverflow = withFreeSlot.length > 1 || options?.hasNextStep === true;
     }
 
     log.debug("AUTH", `${provider} | available: ${availableConnections.length}/${connections.length}`);

@@ -3,6 +3,7 @@ import { getModelAliases, getComboByName, getProviderNodes, getProviderConnectio
 import { parseModel as parseModelCore, resolveModelAliasFromMap, getModelInfoCore } from "open-sse/services/model.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { remapCursorClientModel } from "open-sse/utils/cursorIdeModels.js";
+import { activeSteps } from "@/lib/combos/steps.js";
 import { parseSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 
 // Local provider alias overrides (HMR-friendly, applied on top of open-sse map)
@@ -76,7 +77,12 @@ export function comboLookupName(modelStr) {
   return cleanModel || name;
 }
 
-export async function getModelInfo(modelStr) {
+/**
+ * @param {string} modelStr
+ * @param {{ literal?: boolean }} options - literal: skip the user's rewrite rules, for a
+ *   combo step with chosen accounts (a rule would move it to a provider without them)
+ */
+export async function getModelInfo(modelStr, { literal = false } = {}) {
   const { cleanModel: stripped } = parseSuffix(String(modelStr || "").trim());
   const raw = stripped || String(modelStr || "").trim();
   const comboName = comboLookupName(raw);
@@ -91,7 +97,7 @@ export async function getModelInfo(modelStr) {
   // `claude-opus-5-5`). Matching is exact on the requested name: a prefixed
   // id like `cc/claude-opus-5` is only rewritten by a rule for that exact key,
   // so pinning an old version on purpose stays possible.
-  const ruled = await resolveUserRule(raw);
+  const ruled = literal ? null : await resolveUserRule(raw);
   if (ruled) return ruled;
 
   const remapped = remapCursorClientModel(raw);
@@ -134,6 +140,14 @@ export async function getComboModels(modelStr) {
     return combo.models;
   }
   return null;
+}
+
+/** Steps of a combo that are switched on, or null when it has none stored. */
+export async function getComboSteps(modelStr) {
+  const name = comboLookupName(modelStr);
+  if (!name || name.includes("/")) return null;
+  const steps = (await getComboByName(name))?.steps;
+  return steps?.length ? activeSteps(steps) : null;
 }
 
 // A bare `claude-*` id infers provider "anthropic" (API key). When no anthropic

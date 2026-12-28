@@ -22,7 +22,7 @@ const API_RULES = [
   route(["GET"], "/api/hybrid-cls/insights"),
 
   route(["GET"], "/api/combos"),
-  route(["GET"], `/api/combos/(?!presets|upgrades)${ID}`),
+  route(["GET"], `/api/combos/(?!presets|upgrades|status)${ID}`),
 
   route(["GET", "POST"], "/api/providers"),
   route(["GET"], "/api/providers/(?:client|suggested-models|kilo/free-models)"),

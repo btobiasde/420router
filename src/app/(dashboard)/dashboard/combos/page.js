@@ -8,6 +8,7 @@ import { useNotificationStore } from "@/store/notificationStore";
 import useSettingsStore from "@/store/settingsStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
+import useComboStatus from "@/shared/hooks/useComboStatus";
 import dynamic from "next/dynamic";
 import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
 import lazyDialog from "@/shared/components/lazyDialog";
@@ -74,6 +75,7 @@ function AdminCombos() {
   const [comboStrategies, setComboStrategies] = useState(() => useSettingsStore.getState().settings?.comboStrategies || {});
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
+  const status = useComboStatus();
   const [confirmState, setConfirmState] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -593,6 +595,7 @@ function AdminCombos() {
                       selected={selectedIds.includes(combo.id)}
                       onToggleSelect={() => toggleSelect(combo.id)}
                       requests={routingData ? (comboTraffic[combo.name] || 0) : null}
+                      status={status}
                       upgrades={upgrades.filter((u) => u.scope === "combo" && u.comboId === combo.id && !u.ignored)}
                     />
                   ))}
@@ -660,6 +663,7 @@ function AdminCombos() {
           onClose={() => setShowCreateModal(false)}
           onSave={handleCreate}
           activeProviders={activeProviders}
+          status={status}
         />
       )}
 
@@ -671,6 +675,7 @@ function AdminCombos() {
           onClose={() => setEditingCombo(null)}
           onSave={(data) => handleUpdate(editingCombo.id, data)}
           activeProviders={activeProviders}
+          status={status}
         />
       )}
 

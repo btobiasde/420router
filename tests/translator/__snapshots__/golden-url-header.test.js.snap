@@ -1515,6 +1515,25 @@ exports[`GOLDEN buildHeaders (default executor providers) > ollama → headers (
 }
 `;
 
+exports[`GOLDEN buildHeaders (default executor providers) > oneprovider → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
+
 exports[`GOLDEN buildHeaders (default executor providers) > openai → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
@@ -2421,6 +2440,13 @@ exports[`GOLDEN buildUrl (default executor providers) > ollama → url (stream +
 {
   "nonStream": "https://ollama.com/api/chat",
   "stream": "https://ollama.com/api/chat",
+}
+`;
+
+exports[`GOLDEN buildUrl (default executor providers) > oneprovider → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://api.oneprovider.dev/v1/chat/completions",
+  "stream": "https://api.oneprovider.dev/v1/chat/completions",
 }
 `;
 
