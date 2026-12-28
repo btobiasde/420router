@@ -59,6 +59,12 @@ A full limit never locks an account. Slots are counted in memory, so a restart b
 
 ![Agent limits of a provider](screenshots/agent-limits.png)
 
+### Agent slots of an account
+
+Some plans run a fixed number of agents at the same time. For an OpenAI compatible provider, enter that number as **Max concurrent agents** in the settings of the account. While its slots are taken, requests go to the next account of the provider, for example a pay-as-you-go key, and come back when a slot is free. If the provider reports a full plan itself (`plan_slots_busy`), the account is not locked. Without another account the request waits at the provider.
+
+To choose the order of the accounts yourself, use the [steps of a combo](combos.md#steps).
+
 ## Usage caps and usage hours
 
 **Usage caps** are available for Claude accounts. The router stops using an account at a percentage of its 5-hour or weekly limit and takes the next account. You can allow a capped account to help out when every other account is capped too.
