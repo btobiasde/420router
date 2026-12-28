@@ -359,10 +359,6 @@ function comboSeatLimits(combo, combosByName, visiting = new Set(), customCapsBy
   };
 }
 
-/**
- * Build OpenAI-format models list filtered by service kinds.
- * @param {string[]} kindFilter - List of service kinds to include (e.g. ["llm"], ["webSearch","webFetch"]).
- */
 async function resolveApiKeyRecord(request) {
   const auth = request?.headers?.get("authorization") || request?.headers?.get("Authorization") || "";
   const token = auth.replace(/^Bearer\s+/i, "").trim() || request?.headers?.get("x-api-key") || "";
@@ -374,16 +370,25 @@ async function resolveApiKeyRecord(request) {
   }
 }
 
+/**
+ * Build OpenAI-format models list filtered by service kinds.
+ * @param {string[]} kindFilter - List of service kinds to include (e.g. ["llm"], ["webSearch","webFetch"]).
+ * @param {object} [options]
+ * @param {boolean} [options.localOnly] - No upstream requests, and a failed
+ *   connection lookup throws instead of listing the whole static catalog.
+ */
 export async function buildModelsList(kindFilter, options = {}) {
   // When this header is present, the /v1/models request came from another
   // 9router instance's fetchCompatibleModelIds â€” skip dynamic fetch to break
   // cross-instance recursive loops.
-  const skipDynamicFetch = options.skipDynamicFetch === true;
+  const localOnly = options.localOnly === true;
+  const skipDynamicFetch = localOnly || options.skipDynamicFetch === true;
   let connections = [];
   try {
     connections = await getProviderConnections();
     connections = connections.filter(c => c.isActive !== false);
   } catch (e) {
+    if (localOnly) throw e;
     console.log("Could not fetch providers, returning all models");
   }
 
@@ -412,6 +417,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   try {
     disabledByAlias = await getDisabledModels();
   } catch (e) {
+    if (localOnly) throw e;
     console.log("Could not fetch disabled models");
   }
   const isDisabled = (alias, modelId) => Array.isArray(disabledByAlias[alias]) && disabledByAlias[alias].includes(modelId);
@@ -490,7 +496,7 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
   }
 
-  if (connections.length === 0) {
+  if (connections.length === 0 && !localOnly) {
     // DB unavailable -> return static models, filtered by per-model kind
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
       const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
@@ -564,7 +570,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       // Config-driven live catalog override (e.g. Kiro returns dynamic
       // -thinking/-agentic variants per account). On failure, fall back to
       // whatever rawModelIds already holds.
-      const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
+      const liveResolver = localOnly ? null : LIVE_MODEL_RESOLVERS[providerId];
       if (liveResolver && !hasExplicitEnabledModels) {
         try {
           const live = await liveResolver(conn);
@@ -642,7 +648,10 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
-      const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
+      const allowedNodeIds = localOnly && isCompatibleProvider && !hasExplicitEnabledModels
+        ? (options.keyRecord?.access?.allow || []).filter((id) => id.startsWith(`${outputAlias}/`)).map((id) => id.slice(outputAlias.length + 1))
+        : [];
+      const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds, ...allowedNodeIds]));
 
       for (const modelId of mergedModelIds) {
         // Resolve kind: prefer custom/live metadata, then static, then ID heuristics.

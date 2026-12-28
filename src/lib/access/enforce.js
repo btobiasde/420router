@@ -137,6 +137,18 @@ export async function accessDenialForRecord(record, options = {}) {
   });
 }
 
+// The account's blocked and allow-only lists for one key, without spend rules.
+// Resolves to ({ provider, model }) => denial | null.
+export async function accountRestrictionForRecord(record) {
+  if (!record?.ownerUserId) return () => null;
+  const user = await getUserById(record.ownerUserId);
+  if (!user || !user.isActive) return () => ({ status: 403, message: "Account disabled" });
+  if (user.role === "admin") return () => null;
+  const limits = normalizeLimits(user.limits);
+  const routes = await targetRoutes(limits);
+  return ({ provider, model }) => restrictionDenial(limits, { provider, model, routes });
+}
+
 export async function accessDenialForSecret(apiKey, options = {}) {
   if (!apiKey) return null;
   const record = await getApiKeyBySecret(apiKey);

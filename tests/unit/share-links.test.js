@@ -678,3 +678,104 @@ describe("usage series", () => {
     expect((await mod.service.getShareUsage(apiKey, "constructor", { now })).period).toBe("24h");
   });
 });
+
+describe("models through a share link", () => {
+  async function setup({ connections = true, owner = null } = {}) {
+    const mod = await load();
+    const modelsRoute = await import("../../src/app/api/share/[id]/models/route.js");
+    const connectionsRepo = await import("@/lib/db/repos/connectionsRepo.js");
+    const combosRepo = await import("@/lib/db/repos/combosRepo.js");
+    if (connections) {
+      await connectionsRepo.createProviderConnection({ provider: "openai", authType: "apikey", name: "openai-account", apiKey: "sk-upstream-secret" });
+      await connectionsRepo.createProviderConnection({ provider: "anthropic", authType: "apikey", name: "anthropic-account", apiKey: "sk-ant-upstream-secret" });
+      await connectionsRepo.createProviderConnection({
+        provider: "openai-compatible-chat-11111111-2222-3333-4444-555555555555", authType: "apikey", name: "node-account",
+        apiKey: "sk-node-secret", providerSpecificData: { prefix: "node", baseUrl: "http://upstream.invalid/v1" },
+      });
+    }
+    await combosRepo.createCombo({ name: "mixed", models: ["openai/gpt-4o", "anthropic/claude-sonnet-4-6"] });
+    await combosRepo.createCombo({ name: "claude-only", models: ["anthropic/claude-sonnet-4-6"] });
+    await combosRepo.createCombo({ name: "nested", models: ["claude-only"] });
+    await combosRepo.createCombo({ name: "empty", models: [] });
+    const user = owner ? await mod.usersRepo.createUser(owner) : null;
+    const apiKey = await mod.apiKeysRepo.createApiKey("Shared", "machine-12345678", user?.id);
+    const link = await createAdminLink(mod, apiKey.id);
+    const read = async () => {
+      const res = await modelsRoute.GET(shareRequest(link.id, "models", link.secret), ctx(link.id));
+      return { status: res.status, body: await res.json() };
+    };
+    const update = (data) => mod.apiKeysRepo.updateApiKey(apiKey.id, data);
+    return { mod, apiKey, link, modelsRoute, read, update };
+  }
+
+  let fetchSpy;
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  });
+  afterEach(() => {
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("lists model ids and combo names only, and nothing without the right secret", async () => {
+    const { apiKey, link, modelsRoute, read } = await setup();
+    const { status, body } = await read();
+    expect(status).toBe(200);
+    expect(Object.keys(body.data)).toEqual(["models"]);
+    expect(body.data.models).toEqual(expect.arrayContaining(["mixed", "claude-only", "nested", "openai/gpt-4o"]));
+    expect(body.data.models).not.toContain("empty");
+    const text = JSON.stringify(body);
+    for (const hidden of [apiKey.key, "upstream-secret", "sk-node", "-account", "11111111-2222"]) expect(text).not.toContain(hidden);
+
+    const wrong = await modelsRoute.GET(shareRequest(link.id, "models", "wrong"), ctx(link.id));
+    expect(wrong.status).toBe(404);
+  });
+
+  it("follows the key's allow list and keeps an empty one empty", async () => {
+    const { read, update } = await setup();
+    await update({ access: { restricted: true, allow: [] } });
+    expect((await read()).body.data.models).toEqual([]);
+    await update({ access: { restricted: true, allow: ["mixed", "openai/gpt-4o"] } });
+    expect((await read()).body.data.models.sort()).toEqual(["mixed", "openai/gpt-4o"]);
+  });
+
+  it("lists explicitly allowed compatible models without querying the upstream", async () => {
+    const { read, update } = await setup();
+    const { createProviderNode } = await import("@/lib/db/repos/nodesRepo.js");
+    await createProviderNode({
+      id: "openai-compatible-chat-11111111-2222-3333-4444-555555555555", type: "openai-compatible",
+      name: "Custom", prefix: "node", apiType: "chat", baseUrl: "https://upstream.invalid/v1",
+    });
+    await update({ access: { restricted: true, allow: ["node/vendor/private-model"] } });
+    expect((await read()).body.data.models).toEqual(["node/vendor/private-model"]);
+  });
+
+  it("shows only the forced model, and only while the key may call it", async () => {
+    const { read, update } = await setup();
+    await update({ forceModel: "claude-only" });
+    expect((await read()).body.data.models).toEqual(["claude-only"]);
+    await update({ access: { restricted: true, allow: ["mixed"] } });
+    expect((await read()).body.data.models).toEqual([]);
+  });
+
+  it("applies the account's blocked providers, keeping combos with an allowed path", async () => {
+    const limits = { rules: [], blocked: { providers: ["anthropic"], models: [] }, allowOnly: { providers: [], models: [] } };
+    const { read, update } = await setup({ owner: { username: "acct-models", limits } });
+    const { models } = (await read()).body.data;
+    expect(models).toContain("mixed");
+    expect(models).toContain("openai/gpt-4o");
+    expect(models).not.toContain("claude-only");
+    expect(models).not.toContain("nested");
+    expect(models.some((id) => id.startsWith("anthropic/"))).toBe(false);
+    await update({ forceModel: "claude-only" });
+    expect((await read()).body.data.models).toEqual([]);
+  });
+
+  it("never falls back to the static catalog without accounts", async () => {
+    const { read } = await setup({ connections: false });
+    const { status, body } = await read();
+    expect(status).toBe(200);
+    expect(body.data.models).not.toContain("mixed");
+    expect(body.data.models.some((id) => /^(openai|anthropic|cc|cx)\//.test(id))).toBe(false);
+  });
+});
