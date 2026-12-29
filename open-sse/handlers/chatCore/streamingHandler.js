@@ -3,7 +3,7 @@ import { needsTranslation } from "../../translator/index.js";
 import { createSSETransformStreamWithLogger, createPassthroughStreamWithLogger } from "../../utils/stream.js";
 import { pipeWithDisconnect } from "../../utils/streamHandler.js";
 import { PROVIDERS } from "../../config/providers.js";
-import { HTTP_STATUS, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig.js";
+import { HTTP_STATUS, MESSAGE_RECOVERY, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 import { buildAbortedResponsesTerminalBytes } from "../../utils/responsesStreamHelpers.js";
 import { buildStreamErrorBytes } from "../../utils/streamHelpers.js";
 import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine, extractClientIp } from "./requestDetail.js";
@@ -59,7 +59,7 @@ function buildTransformStream({ provider, sourceFormat, targetFormat, userAgent,
 /**
  * Handle streaming response — pipe provider SSE through transform stream to client.
  */
-export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, requestedModel, clientTool, pxpipe, reqTag, log, credentials, onStreamReady }) {
+export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, requestedModel, clientTool, pxpipe, reqTag, log, credentials, onStreamReady, recovery = false }) {
   if (onRequestSuccess) {
     Promise.resolve()
       .then(onRequestSuccess)
@@ -103,6 +103,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 
   const transformStream = buildTransformStream({ provider, sourceFormat, targetFormat, userAgent, reqLogger, toolNameMap, customToolNames, model, connectionId, body, onStreamComplete, apiKey, credentials });
 
+  if (recovery) transformStream.requireMessageFinish = true;
   onStreamReady?.(transformStream.finalizeInterrupted);
 
   // Terminal bytes when the stream aborts after HTTP 200 was already sent, so the
@@ -116,11 +117,16 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   const stallTimeoutMs = needsHeartbeat(provider)
     ? getStallTimeout(provider)
     : (PROVIDERS[provider]?.stallTimeoutMs || STREAM_STALL_TIMEOUT_MS);
-  let transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs);
+  // OpenAI chat nodes may send a role frame and then go silent until the edge
+  // closes the socket. Keep long, deliberately silent Codex reasoning untouched.
+  const chatNode = recovery && targetFormat === FORMATS.OPENAI && provider?.startsWith("openai-compatible-");
+  const idleMs = chatNode ? Math.min(stallTimeoutMs, MESSAGE_RECOVERY.compatibleIdleMs) : stallTimeoutMs;
+  if (chatNode) transformStream.watchChatProgress = true;
+  let transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, idleMs);
   // Codex can be silent while reasoning. Only add pings to Messages streams;
   // the upstream stall deadline and native Responses framing stay unchanged.
   const messagesPing = sourceFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "codex");
-  const heartbeat = needsHeartbeat(provider) || messagesPing;
+  const heartbeat = !recovery && (needsHeartbeat(provider) || messagesPing);
   if (heartbeat) {
     const interval = provider === "claude" ? 15000 : undefined;
     // Only Claude-format clients understand `event: ping`. OpenAI-format SDKs ignore

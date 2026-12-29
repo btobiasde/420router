@@ -265,6 +265,9 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
   };
 
   armStall();
+  // Chat nodes can send empty SSE keep-alives indefinitely. The parser sees
+  // real deltas, including tool arguments that have not yet been emitted.
+  if (transformStream.watchChatProgress) transformStream.onChatProgress = armStall;
   // Aborted (client left, error): the stall watchdog has nothing left to guard.
   streamController.signal?.addEventListener?.("abort", clearStall, { once: true });
   dbg(tag, `pipe start | stallTimeout=${STREAM_STALL_TIMEOUT_MS}ms`);
@@ -309,7 +312,7 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
       if (isDebugEnabled && (chunkCount <= 5 || chunkCount % 20 === 0 || timeSinceLastChunk > 5000)) {
         dbg(tag, `chunk #${chunkCount} | size=${sz}B | gap=${timeSinceLastChunk}ms | total=${totalBytes}B | rate=${timeSinceStart > 0 ? (chunkCount / (timeSinceStart / 1000)).toFixed(1) : "0.0"} chunks/sec`);
       }
-      armStall();
+      if (!transformStream.watchChatProgress) armStall();
       controller.enqueue(chunk);
     },
     flush() {
@@ -326,7 +329,7 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
   });
 
   const transformedBody = providerResponse.body
-    .pipeThrough(upstreamTap)
+    .pipeThrough(upstreamTap, transformStream.requireMessageFinish ? { signal: streamController.signal } : undefined)
     .pipeThrough(transformStream);
 
   return createDisconnectAwareStream(

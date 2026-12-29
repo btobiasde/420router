@@ -11,11 +11,19 @@ const mayQueue = (status) => QUEUE_STATUSES.has(status) || status >= 500;
  * @param {number} total - members the combo may try one after another (0: they run in parallel)
  * @param {object} outer - options of the surrounding step when the combo is nested
  */
-export function createStepPlan(steps, total, outer = {}) {
+export function createStepPlan(steps, total, outer = {}, previousConnection = null) {
   const open = new Map();
   for (const step of steps || []) {
     if (!open.has(step.model)) open.set(step.model, []);
     open.get(step.model).push(step);
+  }
+  // Repeated model names are resolved FIFO. Rotating just the model list would
+  // select the same failed step again. Move the entire step, including its cap.
+  if (previousConnection) {
+    for (const list of open.values()) {
+      const index = list.findIndex(step => step.accounts?.includes(previousConnection));
+      if (list.length > 1 && index >= 0) list.push(...list.splice(0, index + 1));
+    }
   }
   let calls = 0;
   let full = null;

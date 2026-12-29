@@ -2,6 +2,11 @@
 
 // Anthropic Messages SSE events (client format of /v1/messages).
 export const CLAUDE_EVENT = {
+  MESSAGE_START: "message_start",
+  MESSAGE_STOP: "message_stop",
+  PING: "ping",
+  ERROR: "error",
+  CONTENT_BLOCK_STOP: "content_block_stop",
   CONTENT_BLOCK_START: "content_block_start",
   CONTENT_BLOCK_DELTA: "content_block_delta",
   MESSAGE_DELTA: "message_delta",

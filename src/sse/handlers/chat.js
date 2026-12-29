@@ -18,6 +18,7 @@ import { isSlotsBusy } from "open-sse/services/accountFallback.js";
 import { getExhaustedProviderFallback } from "open-sse/utils/cursorIdeModels.js";
 import { matchApiKeyEffort, migrateLegacyForceRules } from "open-sse/utils/apiKeyForce.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
+import { canRecoverMessages, recoverMessages } from "open-sse/services/messageRecovery.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
@@ -130,6 +131,23 @@ export async function handleChat(request, clientRawRequest = null) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
   }
 
+  const pathname = new URL(request.url).pathname;
+  if (body?.stream && canRecoverMessages(pathname, body, detectClientTool(Object.fromEntries(request.headers), body))) {
+    // Each attempt re-enters normal authentication, spend limits, routing and slot
+    // acquisition. Keep the original body untouched by in-place request transforms.
+    return recoverMessages({
+      signal: request.signal,
+      log,
+      dispatch: (route, signal) => routeChat(
+        { url: request.url, headers: request.headers, signal }, structuredClone(body),
+        clientRawRequest && { ...clientRawRequest, body: structuredClone(clientRawRequest.body) }, receivedAt, route,
+      ),
+    });
+  }
+  return routeChat(request, body, clientRawRequest, receivedAt);
+}
+
+async function routeChat(request, body, clientRawRequest, receivedAt, recovery = null) {
   // Build clientRawRequest for logging (if not provided)
   if (!clientRawRequest) {
     const url = new URL(request.url);
@@ -207,6 +225,7 @@ export async function handleChat(request, clientRawRequest = null) {
     // Shared by every account attempt of this request, so the final attempt
     // reports the time spent waiting and on failed accounts before it.
     timing: { receivedAt, waitMs: 0, attempts: 0, uploadMs: uploadMsFrom(request, receivedAt) },
+    recovery,
   };
   const keyPrompt = keyRecord?.customPrompt || "";
   // chatCore records every upstream attempt. A request that never got one,
@@ -290,7 +309,7 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[comboKey] || comboStrategies[modelStr] || {};
     log.info("CHAT", `Combo "${comboKey}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-    const plan = createStepPlan(spread?.steps || comboSteps, augmentedModels.length);
+    const plan = createStepPlan(spread?.steps || comboSteps, augmentedModels.length, {}, recovery?.previousConnection);
     const attempt = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
       skipCrossProviderFallback: true,
       apiKeyThinking,
@@ -303,6 +322,7 @@ export async function handleChat(request, clientRawRequest = null) {
     const runStep = spread ? spread.wrap(attempt) : attempt;
     return settle(plan.finish(handleComboChat({
       body,
+      recovery,
       models: augmentedModels,
       handleSingleModel: withCapacityAdapterStripping((b, m) => runStep(b, m, plan.take(m)), adapterAdded),
       log,
@@ -332,6 +352,7 @@ export async function handleChat(request, clientRawRequest = null) {
     log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
     return settle(handleComboChat({
       body,
+      recovery,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
         (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
@@ -423,7 +444,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
       const nestedSessionId = nestedSession?.sessionId || null;
       log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-      const plan = createStepPlan(spread?.steps || comboSteps, augmentedModels.length, options);
+      const plan = createStepPlan(spread?.steps || comboSteps, augmentedModels.length, options, options.liveSession?.recovery?.previousConnection);
       const attempt = (b, m, step) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, 0, {
         skipCrossProviderFallback: true,
         apiKeyThinking: options.apiKeyThinking,
@@ -437,6 +458,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const runStep = spread ? spread.wrap(attempt) : attempt;
       return plan.finish(handleComboChat({
         body,
+        recovery: options.liveSession?.recovery,
         models: augmentedModels,
         handleSingleModel: withCapacityAdapterStripping((b, m) => runStep(b, m, plan.take(m)), adapterAdded),
         log,
@@ -701,6 +723,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       });
 
       if (result.success) {
+        if (options.liveSession?.recovery) options.liveSession.recovery.connection = credentials.connectionId;
         slotHandedOver = true;
         attemptSucceeded = true;
         // Already over (non-stream, aborted), or answered without an upstream call.

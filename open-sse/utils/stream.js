@@ -1,10 +1,13 @@
 import { translateResponse, initState } from "../translator/index.js";
 import { FORMATS } from "../translator/formats.js";
+import { CLAUDE_EVENT, RESPONSES_EVENT } from "../translator/schema/streamEvents.js";
+import { transientStreamError } from "../services/messageRecovery.js";
+import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { PROVIDERS } from "../config/providers.js";
 import { liftReasoningAliases } from "../translator/concerns/reasoning.js";
 import { appendRequestLog } from "@/lib/usageDb.js";
 import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, estimateOutputTokens, logUsage, addBufferToUsage, filterUsageForFormat, claudeUsageFromOpenAI, COLORS } from "./usageTracking.js";
-import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, ensureStreamToolCallIds } from "./streamHelpers.js";
+import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, ensureStreamToolCallIds, buildStreamErrorBytes } from "./streamHelpers.js";
 import { restoreToolNames } from "./opencodeFingerprint.js";
 import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
 import { dbg, isDebugEnabled } from "./debugLog.js";
@@ -202,6 +205,7 @@ export function createSSEStream(options = {}) {
       const output = formatSSE(item, sourceFormat);
       reqLogger?.appendConvertedChunk?.(output);
       controller.enqueue(sharedEncoder.encode(output));
+      if (stream.requireMessageFinish && item.type === CLAUDE_EVENT.MESSAGE_STOP) finalizeStream();
       sseEmittedCount++;
     }
   };
@@ -245,6 +249,7 @@ export function createSSEStream(options = {}) {
               let parsed = JSON.parse(trimmed.slice(5).trim());
 
               if (parsed.type === "message_start") logDroppedThinking(parsed.message);
+              if (stream.requireMessageFinish && parsed.type === CLAUDE_EVENT.MESSAGE_STOP) finalizeStream();
 
               const idFixed = fixInvalidId(parsed);
 
@@ -394,6 +399,22 @@ export function createSSEStream(options = {}) {
         const parsed = parseSSELine(trimmed, targetFormat);
         if (!parsed) continue;
 
+        if (stream.onChatProgress) {
+          const choice = parsed.choices?.[0];
+          const delta = choice?.delta;
+          if (choice?.finish_reason || delta?.content || delta?.reasoning_content || delta?.reasoning || delta?.reasoning_details?.length
+              || delta?.tool_calls?.some?.(call => call?.id || call?.function?.arguments)) stream.onChatProgress();
+        }
+
+        // Don't translate an upstream rejection into a successful text reply or
+        // an empty EOF. Only a transport/server error may be retried.
+        if (stream.requireMessageFinish && (parsed.error || parsed.type === RESPONSES_EVENT.FAILED || parsed.type === CLAUDE_EVENT.ERROR)) {
+          const error = parsed.error || parsed.response?.error;
+          if (transientStreamError(error)) throw new Error("Upstream stream interrupted");
+          controller.enqueue(buildStreamErrorBytes(HTTP_STATUS.BAD_REQUEST, "Upstream rejected the request", sourceFormat));
+          return;
+        }
+
         // Responses API same-format passthrough: preserve event framing + track terminal state
         const isOpenAIResponsesStream = targetFormat === FORMATS.OPENAI_RESPONSES;
         const keepsOpenAIResponsesFormat = isOpenAIResponsesStream && sourceFormat === FORMATS.OPENAI_RESPONSES;
@@ -401,7 +422,8 @@ export function createSSEStream(options = {}) {
           ? getOpenAIResponsesEventName(currentOpenAIResponsesEvent, parsed)
           : null;
 
-        if (isOpenAIResponsesStream && isOpenAIResponsesTerminalEvent(openAIResponsesEventName, parsed)) {
+        if (isOpenAIResponsesStream && (isOpenAIResponsesTerminalEvent(openAIResponsesEventName, parsed)
+            || (stream.requireMessageFinish && openAIResponsesEventName === RESPONSES_EVENT.INCOMPLETE))) {
           openAIResponsesTerminalSeen = true;
         }
 
@@ -536,6 +558,7 @@ export function createSSEStream(options = {}) {
             const output = formatSSE(item, sourceFormat);
             reqLogger?.appendConvertedChunk?.(output);
             controller.enqueue(sharedEncoder.encode(output));
+            if (stream.requireMessageFinish && item.type === CLAUDE_EVENT.MESSAGE_STOP) finalizeStream();
             sseEmittedCount++;
           }
         }
@@ -604,6 +627,9 @@ export function createSSEStream(options = {}) {
           // counts — so it has to go through.
           const isDoneSentinel = parsed?.done && targetFormat !== FORMATS.OLLAMA;
           if (parsed && !isDoneSentinel) {
+            if (stream.requireMessageFinish && targetFormat === FORMATS.OPENAI_RESPONSES && isOpenAIResponsesTerminalEvent(null, parsed)) {
+              openAIResponsesTerminalSeen = true;
+            }
             // Same accumulation the transform loop does, so finalizeStream() can
             // log a tail chunk's tokens instead of falling back to null.
             const extracted = extractUsage(parsed);
@@ -632,6 +658,12 @@ export function createSSEStream(options = {}) {
 
         if (heldEnd.length) releaseHeldEnd(controller);
 
+        // The Responses translator normally invents a finish on EOF. That can
+        // turn a truncated tool into an executable call before recovery sees it.
+        if (stream.requireMessageFinish && targetFormat === FORMATS.OPENAI_RESPONSES && !openAIResponsesTerminalSeen) {
+          controller.error(new Error("Missing Responses terminal event"));
+          return;
+        }
         const flushed = translateResponse(targetFormat, sourceFormat, null, state);
 
         if (flushed?._openaiIntermediate) {

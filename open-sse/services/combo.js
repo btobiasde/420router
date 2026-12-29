@@ -366,6 +366,7 @@ export async function handleComboChat({
   sessionSticky = true,
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
+  recovery = null,
 }) {
   let rotatedModels = models;
   let activeStickyModel = null;
@@ -452,6 +453,14 @@ export async function handleComboChat({
     rotatedModels = getRotatedModels(models, comboName, comboStrategy, comboStickyLimit);
   }
 
+  // A replay prefers the next configured member, never a globally selected
+  // provider. Keep the failed route as a last resort and still respect modality.
+  const previous = recovery?.previous.get(comboName);
+  if (previous && rotatedModels.length > 1) {
+    const index = rotatedModels.indexOf(previous);
+    if (index >= 0) rotatedModels = rotateModelsFromIndex(rotatedModels, index + 1);
+  }
+
   // Auto-switch: float models that satisfy the request's required capabilities to the front.
   if (autoSwitch) {
     const required = detectRequiredCapabilities(body);
@@ -485,6 +494,12 @@ export async function handleComboChat({
       // otherwise be delivered as a successful empty answer with no failover.
       // Peek the stream for real content before committing to this candidate.
       if (result.ok) {
+        // The outer Messages guard handles empty turns and interrupted streams.
+        // Peeking here would hold its heartbeats and multiply the retry budget.
+        if (recovery && result.body && result.headers.get("content-type")?.includes("text/event-stream")) {
+          recovery.current.set(comboName, modelStr);
+          return result;
+        }
         // With no alternative left, peeking only buffers the stream. Let the
         // client receive headers, heartbeats and reasoning immediately.
         if (i === rotatedModels.length - 1) {

@@ -52,6 +52,17 @@ export const SEARXNG_URL = envUrl("SEARXNG_URL", "http://localhost:8888/search")
 // slow reasoning models aren't aborted mid-stream. Env: STREAM_STALL_TIMEOUT_MS.
 export const STREAM_STALL_TIMEOUT_MS = envMs("STREAM_STALL_TIMEOUT_MS", 360 * 1000);
 
+// A Messages agent can run tools before the last event arrives. Keep the turn
+// private until it is complete, with bounded memory and a finite replay budget.
+export const MESSAGE_RECOVERY = {
+  enabled: process.env.MESSAGE_RECOVERY !== "off",
+  backoffMs: [500, 1500, 4000],
+  heartbeatMs: 15 * 1000,
+  compatibleIdleMs: envMs("MESSAGE_COMPATIBLE_IDLE_MS", 90 * 1000),
+  maxBytes: 32 * 1024 * 1024,
+  maxTotalBytes: 128 * 1024 * 1024,
+};
+
 // Last-resort release of an in-flight slot whose request never reported an end.
 // Far above any real request; only guards against a leak. Env: PENDING_SLOT_MAX_MS.
 export const PENDING_SLOT_MAX_MS = envMs("PENDING_SLOT_MAX_MS", 2 * 60 * 60 * 1000);

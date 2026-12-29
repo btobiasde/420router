@@ -847,7 +847,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Streaming response: the session ends when the stream reports its usage
   // (onStreamComplete), or via the stream controller on error or disconnect.
   const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
-  return handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials, onStreamReady: (finalize) => { finalizeInterrupted = finalize; } });
+  return handleStreamingResponse({ ...sharedCtx, recovery: !!liveSession?.recovery, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials, onStreamReady: (finalize) => { finalizeInterrupted = finalize; } });
 }
 
 export function isTokenExpiringSoon(expiresAt, bufferMs = 5 * 60 * 1000) {
