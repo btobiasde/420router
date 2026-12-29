@@ -163,6 +163,7 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 - **Fast mode** for Claude and Codex models, per combo or requested by the client ([guide](docs/fast-mode.md))
 - **Model updates**: combos and aliases that point to an older or retired model get a one-click suggestion
 - **Several accounts per provider**, with priorities, sticky sessions and automatic failover on rate limits
+- **Recovery of interrupted answers**: if a provider drops the connection, the router asks again and the agent keeps working ([guide](docs/recovery.md))
 - **Format translation** between OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini and provider-specific protocols
 - **Media**: images, video, speech, transcription, embeddings, web search and page fetch
 - **Proxy pools** per account
