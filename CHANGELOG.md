@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.15.0 (2026-12-29)
+
+### Added
+
+- Interrupted answers are recovered for coding agents on `/v1/messages`. The router holds each turn until it is complete and retries up to three times, in combos with the next model or step first. Partial tool calls no longer reach the client
+- Guide in `docs/recovery.md`
+
+### Changed
+
+- Covered requests show their text at the end of each turn instead of word by word, and retries can use additional tokens. `MESSAGE_RECOVERY=off` restores the previous behavior
+
 ## 1.14.0 (2026-12-28)
 
 ### Added
