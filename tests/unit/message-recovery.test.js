@@ -205,6 +205,20 @@ describe("actual translation pipeline", () => {
     expect(await out).toContain("finished");
     expect(dispatch).toHaveBeenCalledOnce();
   });
+  it("passes a second empty answer in a row on, thinking included", async () => {
+    const empty = start + block(0, { type: "thinking" }) + delta(0, { type: "thinking_delta", thinking: "nothing to say" }) + close(0) + end("end_turn");
+    const dispatch = vi.fn(async () => sse(empty));
+    expect(await data(await play(dispatch))).toBe(empty);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps retrying when an empty answer is followed by a fault", async () => {
+    const answers = [start + end("end_turn"), start + text("discard"), start + end("end_turn"), ok];
+    const dispatch = vi.fn(async () => sse(answers.shift()));
+    expect(await data(await play(dispatch))).toBe(ok);
+    expect(dispatch).toHaveBeenCalledTimes(4);
+  });
+
   it("does not turn a definitive provider rejection into a retryable empty completion", async () => {
     const raw = 'data: {"error":{"code":"context_length_exceeded","message":"internal details"}}\n\n';
     const dispatch = vi.fn(() => translate(raw, "openai"));

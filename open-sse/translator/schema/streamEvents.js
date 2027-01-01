@@ -16,6 +16,9 @@ export const CLAUDE_EVENT = {
 export const CLAUDE_DELTA = {
   TEXT: "text_delta",
   INPUT_JSON: "input_json_delta",
+  THINKING: "thinking_delta",
+  SIGNATURE: "signature_delta",
+  CITATIONS: "citations_delta",
 };
 
 // OpenAI Responses API SSE events (client format of /v1/responses).

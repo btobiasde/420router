@@ -133,6 +133,7 @@ export async function recoverMessages({ dispatch, signal, log, config = MESSAGE_
   let bytes = 0;
   let parts = [];
   let retry = 0;
+  let wasEmpty = false;
   const reset = () => {
     retainedBytes -= bytes;
     bytes = 0;
@@ -212,14 +213,18 @@ export async function recoverMessages({ dispatch, signal, log, config = MESSAGE_
                 committed = true;
                 break;
               }
-              if (outcome === "complete") {
-                if (retry) log?.info?.("RECOVERY", `Recovered after ${retry} retries`);
+              // Models end a turn without text when there is nothing to answer. The second
+              // empty answer in a row is meant that way, not a fault to retry or report.
+              if (outcome === "complete" || (outcome === "empty" && wasEmpty)) {
+                if (retry) log?.info?.("RECOVERY", outcome === "empty" ? "Empty again, passing the answer on" : `Recovered after ${retry} retries`);
                 release(controller);
                 break;
               }
+              wasEmpty = outcome === "empty";
               cancelReader();
               reset();
             } else {
+              wasEmpty = false;
               response?.body?.cancel().catch(() => {});
               if (!retryStatus.has(response?.status) || response.headers.has("retry-after") || response.headers.get("x-should-retry") === "false") break;
               outcome = `HTTP ${response.status}`;
