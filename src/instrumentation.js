@@ -16,6 +16,10 @@ export async function register() {
     const { ensureSessionStore } = await import("@/lib/db/repos/sessionsRepo.js");
     await ensureSessionStore();
 
+    // Screenshots and thread ids of running conversations, from the container this one replaces.
+    const { pullMemory } = await import("@/lib/handover/pull.js");
+    await pullMemory();
+
     const { getAdapter } = await import("@/lib/db/driver.js");
     const { startUsageRollupSync } = await import("@/lib/db/repos/usageRollup.js");
     startUsageRollupSync(getAdapter);
