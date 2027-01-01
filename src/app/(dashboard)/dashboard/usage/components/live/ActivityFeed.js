@@ -5,7 +5,7 @@ import Card from "@/shared/components/Card";
 import { Skeleton } from "@/shared/components/Loading";
 import Badge from "@/shared/components/Badge";
 import useProviderNames from "@/shared/hooks/useProviderNames";
-import { fmtInt, fmtTok, fmtClock, usePrefersReducedMotion } from "./useLiveUsage";
+import { fmtInt, fmtTok, fmtClock, providerDisplayName, usePrefersReducedMotion } from "./useLiveUsage";
 
 function isSuccessStatus(status) {
   if (status === null || status === undefined) return false;
@@ -170,7 +170,7 @@ export function ActivityFeed({ recentRequests, errorProvider, pending, connected
               const modelName = req?.requestedModel || req?.model || "unknown";
               const routedModel = req?.model && req.model !== modelName ? req.model : null;
               const statusText = statusLabel(req?.status);
-              const providerLabel = req?.provider ? providerName(req.provider) : null;
+              const providerLabel = req?.provider ? providerDisplayName(req.provider, providerName) : null;
               const tokensTitle = `Prompt ${fmtInt(req?.promptTokens)} tokens in, ${fmtInt(req?.completionTokens)} tokens out`;
               const detailsId = `${baseId}-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}-details`;
               return (

@@ -4,14 +4,13 @@ import { useMemo, useState } from "react";
 import Card from "@/shared/components/Card";
 import { Skeleton } from "@/shared/components/Loading";
 import useProviderNames from "@/shared/hooks/useProviderNames";
-import { Sparkline, fmtInt, fmtMoney, fmtMs, fmtPct, fmtTok, modelColorAt, sortNum, usePrefersReducedMotion } from "./useLiveUsage";
+import { fmtInt, fmtMoney, fmtMs, fmtPct, fmtTok, modelColorAt, providerDisplayName, sortNum, usePrefersReducedMotion } from "./useLiveUsage";
 
 const COLUMNS = [
-  { key: "outTokS", label: "Out tok/s" },
-  { key: "medianTps", label: "Speed" },
-  { key: "reqMin", label: "Req/min" },
-  { key: "shareOutPct", label: "Share" },
-  { key: "ttftP50Ms", label: "TTFT p50" },
+  { key: "outTokS", label: "Output tok/s", hint: "Output tokens per second over the window" },
+  { key: "medianTps", label: "Speed", hint: "Tokens per second while writing a response" },
+  { key: "ttftP50Ms", label: "Start", hint: "Time to first token" },
+  { key: "reqMin", label: "Req/min", hint: "Completed requests per minute" },
   { key: "errors", label: "Errors" },
   { key: "costEst", label: "Cost est." },
 ];
@@ -166,7 +165,8 @@ export function ModelTable({ byModel, isolatedModel = null, hoveredModel = null,
                     key={col.key}
                     scope="col"
                     aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-                    className="px-2 py-2 text-right align-bottom font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label"
+                    title={col.hint}
+                    className="whitespace-nowrap px-2 py-2 text-right align-bottom font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label"
                   >
                     <button
                       type="button"
@@ -195,7 +195,7 @@ export function ModelTable({ byModel, isolatedModel = null, hoveredModel = null,
               const isHovered = hoveredModel === row.model;
               const share = Math.min(100, Math.max(0, typeof row.shareOutPct === "number" && Number.isFinite(row.shareOutPct) ? row.shareOutPct : 0));
               const sublineParts = [];
-              if (row.provider) sublineParts.push(providerName(row.provider));
+              if (row.provider) sublineParts.push(providerDisplayName(row.provider, providerName));
               if (row.sessions > 0) sublineParts.push(`${fmtInt(row.sessions)} sessions`);
               if (row.inFlight > 0) sublineParts.push(`${fmtInt(row.inFlight)} in flight`);
               const subline = sublineParts.join(" · ");
@@ -222,11 +222,17 @@ export function ModelTable({ byModel, isolatedModel = null, hoveredModel = null,
                       className="flex w-full min-w-0 cursor-pointer items-center gap-2 px-2 py-2.5 text-left focus-visible:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70"
                     >
                       <span className="h-2 w-2 shrink-0 " style={{ backgroundColor: color }} aria-hidden="true" />
-                      <span className="min-w-0">
+                      <span className="min-w-0 flex-1">
                         <span className={`block max-w-[260px] truncate text-[13px] font-medium ${isIsolated ? "text-foreground" : "text-w-90"}`} title={row.model}>
                           {row.model}
                         </span>
                         {subline ? <span className="block truncate text-[11px] text-muted">{subline}</span> : null}
+                        <span className="mt-1 flex items-center gap-2" title={`${fmtPct(share / 100, 1)} of output tokens`}>
+                          <span className="h-1 min-w-0 flex-1 overflow-hidden bg-w-10" aria-hidden="true">
+                            <span className="block h-full transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${share}%`, backgroundColor: color }} />
+                          </span>
+                          <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-muted" aria-hidden="true">{fmtPct(share / 100, 0)}</span>
+                        </span>
                       </span>
                     </button>
                   </td>
@@ -237,30 +243,19 @@ export function ModelTable({ byModel, isolatedModel = null, hoveredModel = null,
                     <span key={`${row.model}:${Math.round(row.outTokS || 0)}`} className={`${reducedMotion ? "" : "fade-in"} font-medium text-w-90`}>
                       {fmtTok(row.outTokS)}
                     </span>
-                    <span className="ml-2 hidden align-middle xl:inline-block">
-                      <Sparkline values={row.spark} color={color} />
-                    </span>
                   </td>
-                  <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-w-90" title={`Median generation speed ${fmtTok(row.medianTps)} tok/s per request`}>
+                  <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-w-90" title={`Speed while writing: median ${fmtTok(row.medianTps)} tok/s per request`}>
                     {fmtTok(row.medianTps)}
-                  </td>
-                  <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-w-90" title={`${fmtInt(row.requests)} requests in window`}>
-                    {fmtTok(row.reqMin)}
-                  </td>
-                  <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" title={`${fmtPct(share / 100, 1)} of output tokens`}>
-                    <span className="inline-flex items-center justify-end gap-2">
-                      <span className="h-1.5 w-16 overflow-hidden bg-w-10" aria-hidden="true">
-                        <span className="block h-full transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${share}%`, backgroundColor: color }} />
-                      </span>
-                      <span className="w-9 text-w-90">{fmtPct(share / 100, 0)}</span>
-                    </span>
                   </td>
                   <td
                     className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-w-90"
-                    title={`Router p50 ${fmtMs(row.routerP50Ms)} - total p90 ${fmtMs(row.totalP90Ms)}`}
+                    title={`Start: time to first token p50 ${fmtMs(row.ttftP50Ms)} - router p50 ${fmtMs(row.routerP50Ms)} - total p90 ${fmtMs(row.totalP90Ms)}`}
                   >
                     <span className="block">{fmtMs(row.ttftP50Ms)}</span>
                     <span className="block text-[11px] text-muted">router {fmtMs(row.routerP50Ms)}</span>
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-w-90" title={`${fmtInt(row.requests)} requests in window`}>
+                    {fmtTok(row.reqMin)}
                   </td>
                   <td className={`whitespace-nowrap px-2 py-2.5 text-right tabular-nums ${errorClass}`} title={`${fmtInt(row.errors)} errors - ${fmtPct(row.errorRate, 1)} error rate`}>
                     {fmtInt(row.errors)}
@@ -287,9 +282,9 @@ export function ModelTable({ byModel, isolatedModel = null, hoveredModel = null,
           const isHovered = hoveredModel === row.model;
           const share = Math.min(100, Math.max(0, typeof row.shareOutPct === "number" && Number.isFinite(row.shareOutPct) ? row.shareOutPct : 0));
           const parts = [];
-          if (row.provider) parts.push(providerName(row.provider));
-          parts.push(`${fmtTok(row.reqMin)} req/min`, `${fmtPct(share / 100, 0)} share`, `TTFT ${fmtMs(row.ttftP50Ms)}`);
-          if (Number.isFinite(row.medianTps) && row.medianTps > 0) parts.push(`speed ${fmtTok(row.medianTps)} tok/s p50`);
+          if (row.provider) parts.push(providerDisplayName(row.provider, providerName));
+          parts.push(`${fmtTok(row.reqMin)} req/min`, `${fmtPct(share / 100, 0)} share`, `Start ${fmtMs(row.ttftP50Ms)}`);
+          if (Number.isFinite(row.medianTps) && row.medianTps > 0) parts.push(`Speed ${fmtTok(row.medianTps)} tok/s p50`);
           if (row.sessions > 0) parts.push(`${fmtInt(row.sessions)} sessions`);
           if (row.inFlight > 0) parts.push(`${fmtInt(row.inFlight)} in flight`);
           if (row.errors > 0) parts.push(`${fmtInt(row.errors)} errors`);

@@ -1,5 +1,6 @@
 "use client";
 
+import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 function isFiniteNumber(n) {
@@ -76,6 +77,29 @@ export function fmtReset(iso, nowMs = Date.now()) {
   const clock = { hour: "2-digit", minute: "2-digit" };
   if (at - nowMs < 24 * 60 * 60 * 1000) return new Date(at).toLocaleTimeString("en-GB", clock);
   return new Date(at).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", ...clock });
+}
+
+const PROVIDER_ID_PREFIXES = [
+  ["openai-compatible-", "OpenAI-compatible"],
+  ["anthropic-compatible-", "Anthropic-compatible"],
+  ["custom-embedding-", "Custom embedding"],
+];
+
+export function providerDisplayName(provider, providerName) {
+  if (!provider) return "-";
+  const resolved = typeof providerName === "function" ? providerName(provider) : provider;
+  if (resolved && resolved !== provider) return resolved;
+  const id = String(provider);
+  for (const [prefix, label] of PROVIDER_ID_PREFIXES) {
+    if (id.startsWith(prefix)) return label;
+  }
+  return AI_PROVIDERS[id]?.name || id;
+}
+
+export function fmtRate(n, digits = 1) {
+  if (!isFiniteNumber(n)) return "-";
+  if (Math.abs(n) >= 100) return fmtInt(n);
+  return n.toFixed(digits).replace(/\.0$/, "");
 }
 
 export function sortNum(a, b) {

@@ -30,20 +30,14 @@ function LoadingSkeleton() {
           <Skeleton key={i} className="h-24 motion-reduce:animate-none" />
         ))}
       </div>
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-2">
-          <Skeleton className="h-64 motion-reduce:animate-none" />
-        </div>
-        <Skeleton className="h-64 motion-reduce:animate-none" />
+      <Skeleton className="h-56 motion-reduce:animate-none" />
+      <Skeleton className="h-48 motion-reduce:animate-none" />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Skeleton className="h-72 motion-reduce:animate-none" />
+        <Skeleton className="h-72 motion-reduce:animate-none" />
       </div>
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-2">
-          <Skeleton className="h-48 motion-reduce:animate-none" />
-        </div>
-        <Skeleton className="h-48 motion-reduce:animate-none" />
-      </div>
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Skeleton className="h-48 motion-reduce:animate-none" />
+      <Skeleton className="h-64 motion-reduce:animate-none" />
+      <div className="grid gap-4 xl:grid-cols-2">
         <Skeleton className="h-48 motion-reduce:animate-none" />
         <Skeleton className="h-48 motion-reduce:animate-none" />
       </div>
@@ -190,6 +184,14 @@ export default function LiveDashboard() {
         : models.includes(hoverModel) || byModel.some((row) => row && row.model === hoverModel);
     if (!hoverKnown) setHoverModel(null);
   }, [byModel, hasData, hoverModel, models]);
+
+  const accountNameById = useMemo(() => {
+    const map = {};
+    byAccount.forEach((row) => {
+      if (row && row.connectionId && row.name) map[row.connectionId] = row.name;
+    });
+    return map;
+  }, [byAccount]);
 
   const activeAccount = useMemo(() => {
     if (!connectionFilter) return null;
@@ -382,52 +384,45 @@ export default function LiveDashboard() {
           </div>
         ) : (
           <>
-            <MemoKpiStrip summary={summary} series={series} paused={paused} minutes={minutes} />
+            <MemoKpiStrip summary={summary} paused={paused} minutes={minutes} />
 
-            <div className="grid gap-4 xl:grid-cols-3">
-              <div className="min-w-0 xl:col-span-2">
-                <MemoThroughputChart
-                  series={series}
-                  models={models}
-                  isolatedModel={selectedModel}
-                  hoveredModel={hoverModel}
-                  onHoverModel={handleHoverModel}
-                  onToggleModel={handleToggleModel}
-                  filterActive={Boolean(connectionFilter)}
-                  minutes={minutes}
-                  windowMinutes={data?.windowMinutes}
-                />
-              </div>
+            <MemoAccountTable
+              byAccount={byAccount}
+              limitsById={limitsById}
+              activeConnectionId={connectionFilter}
+              onSelectAccount={handleSelectAccount}
+              loading={false}
+            />
+
+            <MemoSessionsList sessions={sessions} loading={false} now={now} accountNameById={accountNameById} className="min-w-0" />
+
+            <div className="grid items-stretch gap-4 xl:grid-cols-2">
+              <MemoThroughputChart
+                series={series}
+                models={models}
+                isolatedModel={selectedModel}
+                hoveredModel={hoverModel}
+                onHoverModel={handleHoverModel}
+                onToggleModel={handleToggleModel}
+                filterActive={Boolean(connectionFilter)}
+                minutes={minutes}
+                windowMinutes={data?.windowMinutes}
+              />
               <MemoLatencyPanel latency={data?.latency ?? null} isolatedModel={selectedModel} colorIndexByModel={colorIndexByModel} />
             </div>
 
-            <div className="grid gap-4 xl:grid-cols-3">
-              <div className="min-w-0 xl:col-span-2">
-                <MemoModelTable
-                  byModel={byModel}
-                  isolatedModel={selectedModel}
-                  hoveredModel={hoverModel}
-                  onHoverModel={handleHoverModel}
-                  onToggleModel={handleToggleModel}
-                  minutes={minutes}
-                />
-              </div>
-              <MemoAccountTable
-                byAccount={byAccount}
-                limitsById={limitsById}
-                activeConnectionId={connectionFilter}
-                onSelectAccount={handleSelectAccount}
-                loading={false}
-                minutes={minutes}
-              />
-            </div>
+            <MemoModelTable
+              byModel={byModel}
+              isolatedModel={selectedModel}
+              hoveredModel={hoverModel}
+              onHoverModel={handleHoverModel}
+              onToggleModel={handleToggleModel}
+              minutes={minutes}
+            />
 
-            <div className="grid gap-4 xl:grid-cols-3">
-              <MemoSessionsList sessions={sessions} loading={false} now={now} className="order-2 min-w-0 xl:order-1" />
-              <div className="order-1 flex min-w-0 flex-col gap-4 xl:order-2 xl:col-span-2">
-                <MemoRouterHealthPanel router={data?.router ?? null} drain={data?.drain ?? null} cpuHistory={cpuHistory} />
-                <MemoCachePanel cache={data?.cache ?? null} rewrites={summary?.rewrites} summary={summary} />
-              </div>
+            <div className="grid items-stretch gap-4 xl:grid-cols-2">
+              <MemoCachePanel cache={data?.cache ?? null} rewrites={summary?.rewrites} summary={summary} />
+              <MemoRouterHealthPanel router={data?.router ?? null} drain={data?.drain ?? null} cpuHistory={cpuHistory} />
             </div>
 
             <MemoActivityFeed recentRequests={recentRequests} errorProvider={errorProvider} pending={pending} connected={connected} />

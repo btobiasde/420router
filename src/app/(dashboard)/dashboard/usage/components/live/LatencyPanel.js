@@ -104,7 +104,7 @@ export function LatencyPanel({ latency, isolatedModel, colorIndexByModel }) {
 
   if (!latency || count === null) {
     return (
-      <Card title="Latency" subtitle="Completed requests, last window" icon="speed">
+      <Card title="Latency" subtitle="Completed requests, last window" icon="speed" className="flex h-full min-w-0 flex-col">
         <div role="status" aria-busy="true" aria-label="Loading latency data" className="space-y-4">
           <div className="grid grid-cols-4 gap-2 bg-w-10 px-3 py-2.5">
             {[0, 1, 2, 3].map((i) => (
@@ -149,7 +149,7 @@ export function LatencyPanel({ latency, isolatedModel, colorIndexByModel }) {
 
   if (!count || !hasTimings) {
     return (
-      <Card title="Latency" subtitle="Completed requests, last window" icon="speed">
+      <Card title="Latency" subtitle="Completed requests, last window" icon="speed" className="flex h-full min-w-0 flex-col">
         <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
           <span className="material-symbols-outlined text-[28px] text-foreground" aria-hidden="true">
             speed
@@ -194,7 +194,7 @@ export function LatencyPanel({ latency, isolatedModel, colorIndexByModel }) {
   ];
 
   return (
-    <Card title="Latency" subtitle="Completed requests, last window" icon="speed">
+    <Card title="Latency" subtitle="Completed requests, last window" icon="speed" className="flex h-full min-w-0 flex-col">
       <div className="grid grid-cols-4 gap-2 bg-w-10 px-3 py-2.5">
         {tiles.map((tile) => (
           <div

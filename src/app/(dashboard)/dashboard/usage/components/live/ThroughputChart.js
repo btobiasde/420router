@@ -8,7 +8,7 @@ import { cn } from "@/shared/utils/cn";
 import { AXIS_TICK, OTHER_KEY, TOOLTIP_STYLE, fmtClock, fmtInt, fmtTok, modelColorForKey, modelKeyLabel, usePrefersReducedMotion } from "./useLiveUsage";
 
 const METRICS = [
-  { value: "outTokS", label: "Out tok/s", unit: "tok/s", hint: "Output tokens per second, completed requests, stacked by model." },
+  { value: "outTokS", label: "Output tok/s", unit: "tok/s", hint: "Output tokens per second, completed requests, stacked by model." },
   { value: "inTokMin", label: "In tok/min", unit: "tok/min", hint: "Tokens from completed requests per minute - not an instantaneous input rate." },
   { value: "reqMin", label: "Req/min", unit: "req/min", hint: "Completed requests per minute." },
 ];
@@ -203,14 +203,14 @@ export function ThroughputChart({ series, models, isolatedModel, hoveredModel, o
   );
 
   return (
- <Card title="Throughput" action={metricControl} className="flex min-w-0 flex-col p-3 sm:p-4">
+ <Card title="Throughput" action={metricControl} className="flex h-full min-w-0 flex-col p-3 sm:p-4">
  {isLoading ? (
  <div role="status" aria-busy="true">
  <span className="sr-only">Loading throughput</span>
- <Skeleton className="h-56 w-full sm:h-72" />
+ <Skeleton className="min-h-56 w-full flex-1 sm:min-h-72" />
  </div>
  ) : isEmpty ? (
- <div className="flex h-56 flex-col items-center justify-center gap-1 px-4 text-center">
+ <div className="flex min-h-56 flex-1 flex-col items-center justify-center gap-1 px-4 text-center sm:min-h-72">
  <span aria-hidden="true" className="material-symbols-outlined text-[22px] text-foreground">
  speed
  </span>
@@ -282,8 +282,9 @@ export function ThroughputChart({ series, models, isolatedModel, hoveredModel, o
  setCursorT(null);
  onHoverModel?.(null);
  }}
- className="h-56 w-full focus-visible:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 sm:h-72"
+ className="relative h-56 w-full focus-visible:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 sm:h-[440px]"
  >
+ <div className="absolute inset-0">
  <ResponsiveContainer width="100%" height="100%">
  <AreaChart data={rows} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.1} vertical={false} />
@@ -328,6 +329,7 @@ export function ThroughputChart({ series, models, isolatedModel, hoveredModel, o
  })}
  </AreaChart>
  </ResponsiveContainer>
+ </div>
  </div>
  <div aria-live="polite" className="sr-only">
  {announcement}

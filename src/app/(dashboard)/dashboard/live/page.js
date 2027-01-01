@@ -22,14 +22,18 @@ function LiveLoading() {
           </div>
         ))}
       </div>
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Skeleton className="h-64 xl:col-span-2" />
-        <Skeleton className="h-64" />
+      <Skeleton className="h-56" />
+      <Skeleton className="h-48" />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Skeleton className="h-72" />
+        <Skeleton className="h-72" />
       </div>
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Skeleton className="h-48 xl:col-span-2" />
+      <Skeleton className="h-64" />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Skeleton className="h-48" />
         <Skeleton className="h-48" />
       </div>
+      <Skeleton className="h-48" />
     </div>
   );
 }

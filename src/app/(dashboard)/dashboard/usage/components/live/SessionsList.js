@@ -2,169 +2,109 @@
 
 import Link from "next/link";
 import { memo } from "react";
-import { Badge, Button, Card, Skeleton } from "@/shared/components/ui";
+import { Card, Skeleton } from "@/shared/components/ui";
+import useProviderNames from "@/shared/hooks/useProviderNames";
 import { cn } from "@/shared/utils/cn";
-import { fmtAgo, fmtClock, fmtInt, fmtMs, usePrefersReducedMotion } from "./useLiveUsage";
+import { formatCompact } from "@/shared/utils/format";
+import { clientToolLabel } from "open-sse/utils/clientDetector.js";
+import { fmtAgo, fmtInt, fmtMs, providerDisplayName } from "./useLiveUsage";
 
-function isFiniteNumber(n) {
-  return typeof n === "number" && Number.isFinite(n);
+const MIN_MESSAGES = 3;
+const HEAD = ["Client", "Account", "Model", "Context", "Speed", "Start", "Last"];
+const NUMERIC_FROM = 3;
+
+function toRow(session, now, accountNameById, providerName) {
+  const timing = session.lastTiming || {};
+  const seen = typeof session.lastSeenAt === "number" ? session.lastSeenAt : Date.parse(session.lastSeenAt);
+  const provider = session.provider ? providerDisplayName(session.provider, providerName) : "";
+  return {
+    id: session.id,
+    running: session.inFlight || 0,
+    client: session.clientTool ? clientToolLabel(session.clientTool) : "API",
+    key: session.apiKeyName || "No key",
+    messages: session.messages || 0,
+    account: accountNameById?.[session.connectionId] || "-",
+    provider,
+    model: session.model || "Unknown model",
+    context: timing.contextTokens ? formatCompact(timing.contextTokens) : "-",
+    speed: session.speed?.tpsP50 || timing.tps || null,
+    start: session.speed?.ttftP50 ?? timing.ttftMs ?? null,
+    last: session.inFlight > 0 ? "Running" : fmtAgo(seen, now),
+  };
 }
 
-function SessionRow({ session, now, index, reducedMotion }) {
-  if (!session || typeof session !== "object") return null;
-
-  const running = session.status === "running";
-  const lastSeenMs = typeof session.lastSeenAt === "number" ? session.lastSeenAt : Date.parse(session.lastSeenAt);
-  const lastTiming = session.lastTiming || null;
-  const timingFailed = Boolean(lastTiming && lastTiming.ok === false);
-  const hasTps = Boolean(lastTiming && isFiniteNumber(lastTiming.tps) && lastTiming.tps > 0);
-  const hasTotal = Boolean(lastTiming && isFiniteNumber(lastTiming.totalMs) && lastTiming.totalMs >= 0);
-  const messages = isFiniteNumber(session.messages) && session.messages > 0 ? session.messages : 0;
-  const rewrites = isFiniteNumber(session.rewrites) && session.rewrites > 0 ? session.rewrites : 0;
-
-  const titleLine = [session.clientTool || "api", session.apiKeyName || null]
- .filter(Boolean)
- .join(" - ");
-  const modelLine = [session.model || "Unknown model", session.provider || null, session.effort || null]
- .filter(Boolean)
- .join(" - ");
-  const agoLabel = fmtAgo(lastSeenMs, now);
-  const rowTitle = [
- session.model || "Unknown model",
- running ? "running" : "idle",
- `last seen ${fmtClock(session.lastSeenAt)}`,
- isFiniteNumber(session.inFlight) && session.inFlight > 0 ? `${fmtInt(session.inFlight)} in flight` : null,
-  ]
- .filter(Boolean)
- .join(" - ");
-
-  let timingLine;
-  if (!lastTiming) {
- timingLine = "no completed request yet";
-  } else {
- const parts = [];
- if (hasTotal) parts.push(`${fmtMs(lastTiming.totalMs)} total`);
- if (hasTps) parts.push(`${fmtInt(lastTiming.tps)} tok/s`);
- if (agoLabel !== "-") parts.push(agoLabel);
- timingLine = parts.length > 0 ? parts.join(" - ") : "-";
-  }
-
-  const ariaLabel = `Open sessions - ${titleLine}, ${modelLine}, ${running ? "running" : "idle"}, ${timingLine}${messages > 0 ? `, ${fmtInt(messages)} messages` : ""}${rewrites > 0 ? `, ${fmtInt(rewrites)} rewrites` : ""}`;
+export function SessionsList({ sessions, loading = false, now, className, accountNameById }) {
+  const providerName = useProviderNames();
+  const rows = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && (s.inFlight > 0 || (s.messages || 0) >= MIN_MESSAGES))
+    .map((s) => toRow(s, now, accountNameById, providerName))
+    .sort((a, b) => b.running - a.running);
 
   return (
- <Link
- href="/dashboard/sessions"
- title={rowTitle}
- aria-label={ariaLabel}
- className={cn(
- "block px-2 py-2 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal motion-reduce:transition-none",
- "hover:bg-w-5 active:bg-w-10",
- "focus-visible:outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70"
- )}
- >
- <span className="flex items-start gap-2">
- <span
- aria-hidden="true"
- className={cn(
- "mt-1 size-2 shrink-0 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal",
- running ? "bg-highlight" : "bg-faint"
- )}
- />
- <span className="min-w-0 flex-1">
- <span className="block truncate text-[13px] font-medium tracking-tight text-w-90" title={titleLine}>
- {titleLine}
- </span>
- <span className="block truncate text-[11px] text-muted" title={modelLine}>
- {modelLine}
- </span>
- <span
- key={lastTiming ? lastTiming.at || "none" : "none"}
- className={cn(
- "block truncate text-[11px] tabular-nums [animation-fill-mode:backwards]",
- timingFailed ? "text-danger" : "text-muted",
- !reducedMotion && "fade-in"
- )}
- style={!reducedMotion && index > 0 ? { animationDelay: `${Math.min(index, 8) * 40}ms` } : undefined}
- >
- {timingLine}
- </span>
- </span>
- <span aria-hidden="true" className="flex shrink-0 flex-col items-end gap-1">
- {messages > 0 ? (
- <span title={`${fmtInt(messages)} messages`}>
- <Badge variant="default" size="sm" className="tabular-nums">
- {fmtInt(messages)}
- </Badge>
- </span>
- ) : null}
- {rewrites > 0 ? (
- <span title={`${fmtInt(rewrites)} provider rewrites in this session`}>
- <Badge variant="warning" size="sm" className="tabular-nums">
- R{fmtInt(rewrites)}
- </Badge>
- </span>
- ) : null}
- </span>
- </span>
- </Link>
-  );
-}
-
-function SessionsSkeleton() {
-  return (
- <div aria-hidden="true" className="-mx-2 flex flex-col gap-1">
- {[0, 1, 2, 3].map((i) => (
- <div key={i} className="flex items-start gap-2 px-2 py-2">
- <Skeleton className="mt-1 size-2 shrink-0 " />
- <div className="min-w-0 flex-1">
- <Skeleton className="h-3.5 w-1/3" />
- <Skeleton className="mt-1.5 h-3 w-1/2" />
- <Skeleton className="mt-1.5 h-3 w-2/5" />
- </div>
- <Skeleton className="h-5 w-8 shrink-0" />
- </div>
- ))}
- </div>
-  );
-}
-
-export function SessionsList({ sessions, loading = false, now, className }) {
-  const reducedMotion = usePrefersReducedMotion();
-  const isLoading = Boolean(loading);
-  const rows = (Array.isArray(sessions) ? sessions : []).filter((s) => s && typeof s === "object");
-
-  return (
- <Card
- title="Latest sessions"
- className={className}
- aria-busy={isLoading || undefined}
- action={<Button href="/dashboard/sessions" variant="ghost" size="xs" iconRight="arrow_forward" aria-label="Open all sessions" />}
- >
- {isLoading ? (
- <div role="status">
- <span className="sr-only">Loading sessions</span>
- <SessionsSkeleton />
- </div>
- ) : rows.length === 0 ? (
- <div className="flex flex-col items-center px-4 py-8 text-center">
- <span className="flex size-10 items-center justify-center bg-w-10 text-foreground">
- <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
- group
- </span>
- </span>
- <p className="mt-3 text-[13px] font-medium tracking-tight text-w-90">No live sessions.</p>
- <p className="mt-1 text-[12px] text-muted">Idle sessions expire after 1 hour.</p>
- </div>
- ) : (
- <ul className="-mx-2 flex list-none flex-col gap-1">
- {rows.map((session, index) => (
- <li key={session.id ? String(session.id) : `row-${index}`}>
- <SessionRow session={session} now={now} index={index} reducedMotion={reducedMotion} />
- </li>
- ))}
- </ul>
- )}
- </Card>
+    <Card
+      title="Latest conversations"
+      padding="none"
+      className={className}
+      aria-busy={loading || undefined}
+      action={(
+        <Link href="/dashboard/sessions" className="inline-flex items-center gap-1 text-[12px] font-medium text-w-90 hover:text-foreground">
+          All sessions
+          <span aria-hidden="true" className="material-symbols-outlined text-[14px]">arrow_forward</span>
+        </Link>
+      )}
+    >
+      {loading ? (
+        <div role="status" className="flex flex-col gap-3 p-4">
+          <span className="sr-only">Loading conversations</span>
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-7 w-full" />)}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="flex flex-col items-center gap-1 px-4 py-8 text-center">
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px] text-foreground">forum</span>
+          <p className="text-[13px] font-medium text-w-90">No conversations right now</p>
+          <p className="text-[12px] text-muted">They appear as soon as a client sends a request.</p>
+        </div>
+      ) : (
+        <>
+          <table className="ui-table hidden md:table">
+            <thead>
+              <tr>{HEAD.map((label, i) => <th key={label} className={i >= NUMERIC_FROM ? "text-right" : undefined}>{label}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden="true" className={cn("size-1.5 shrink-0", row.running ? "bg-highlight" : "bg-w-24")} />
+                      <span className="text-[13px] text-foreground">{row.client}</span>
+                      <span className="text-[12px] text-muted">{row.key}, {fmtInt(row.messages)} messages</span>
+                    </span>
+                  </td>
+                  <td className="max-w-[220px] truncate text-[13px]" title={`${row.account} ${row.provider}`}>{row.account} <span className="text-[12px] text-muted">{row.provider}</span></td>
+                  <td className="max-w-[240px] truncate font-mono text-[12px]" title={row.model}>{row.model}</td>
+                  <td className="text-right font-mono text-[12px]">{row.context}</td>
+                  <td className="whitespace-nowrap text-right font-mono text-[12px]">{row.speed ? `${fmtInt(row.speed)} tok/s` : "-"}</td>
+                  <td className="text-right font-mono text-[12px]">{row.start === null ? "-" : fmtMs(row.start)}</td>
+                  <td className={cn("whitespace-nowrap text-right text-[12px]", row.running ? "text-highlight" : "text-muted")}>{row.running > 1 ? `${row.running} running` : row.last}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="flex flex-col divide-y divide-w-5 md:hidden">
+            {rows.map((row) => (
+              <li key={row.id} className="flex min-w-0 flex-col gap-1 px-4 py-2.5 text-[12px] text-w-70">
+                <span className="flex items-center justify-between gap-3">
+                  <span className="truncate text-[13px] font-medium text-foreground">{row.client} - {row.key}</span>
+                  <span className={row.running ? "text-highlight" : "text-muted"}>{row.last}</span>
+                </span>
+                <span className="truncate font-mono">{row.model}</span>
+                <span>{row.account}, {row.context} context{row.speed ? `, ${fmtInt(row.speed)} tok/s` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
   );
 }
 
