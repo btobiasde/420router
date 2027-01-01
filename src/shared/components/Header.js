@@ -3,17 +3,37 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import PropTypes from "prop-types";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import HeaderMenu from "@/shared/components/HeaderMenu";
 import ThemeToggle from "@/shared/components/ThemeToggle";
-import CommandPalette from "@/shared/components/CommandPalette";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
 import { getPageInfo, getSectionTabs } from "@/shared/constants/navigation";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { fetchJson, invalidateClientFetch } from "@/shared/services/clientFetchCache";
 import useSettingsStore from "@/store/settingsStore";
+import { rememberNodeIcons } from "@/shared/utils/providerIcon";
 import { cn } from "@/shared/utils/cn";
+
+const PALETTE_PRELOAD_MS = 600;
+const loadPalette = () => import("@/shared/components/CommandPalette");
+const CommandPalette = dynamic(loadPalette, { ssr: false });
+const EDITOR_SELECTOR = ".monaco-editor, [data-monaco-editor], .inputarea";
+
+function usePaletteShortcut(onToggle) {
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      if (String(event.key || "").toLowerCase() !== "k") return;
+      if (document.activeElement?.closest?.(EDITOR_SELECTOR)) return;
+      event.preventDefault();
+      onToggle();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onToggle]);
+}
 
 function useProviderName(ready) {
   const [names, setNames] = useState({});
@@ -22,6 +42,7 @@ function useProviderName(ready) {
     let cancelled = false;
     fetchJson("/api/provider-nodes").then((data) => {
       if (cancelled || !data) return;
+      rememberNodeIcons(data.nodes);
       const map = {};
       for (const node of data.nodes || []) {
         if (node?.id && node?.name) map[node.id] = node.name;
@@ -65,6 +86,18 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
   const [loginMethod, setLoginMethod] = useState("");
   const [role, setRole] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteUsed, setPaletteUsed] = useState(false);
+
+  const togglePalette = useCallback(() => {
+    setPaletteUsed(true);
+    setPaletteOpen((value) => !value);
+  }, []);
+  usePaletteShortcut(togglePalette);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => loadPalette().catch(() => {}), PALETTE_PRELOAD_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const providerName = useProviderName(role === "admin" || role === "operator");
   const pageInfo = useMemo(() => {
@@ -78,6 +111,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
     () => (breadcrumbs.length ? [] : getSectionTabs(pathname, role, { translator })),
     [breadcrumbs.length, pathname, role, translator]
   );
+  const reserveTabs = !role && breadcrumbs.length === 0 && getSectionTabs(pathname, "admin", { translator }).length > 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -214,7 +248,8 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
           <HeaderSearch />
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
+            onClick={togglePalette}
+            onPointerEnter={() => { loadPalette().catch(() => {}); }}
             aria-label="Search"
             className="tick-corners flex h-8 items-center justify-center gap-2 rounded-none border border-w-10 bg-transparent px-2.5 font-mono text-[13px] leading-none tracking-[0.02em] text-w-70 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:border-w-20 hover:text-foreground"
           >
@@ -227,11 +262,11 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
             </kbd>
           </button>
           <ThemeToggle variant="chip" />
-          <HeaderMenu onLogout={handleLogout} />
+          <HeaderMenu role={role} onLogout={handleLogout} />
         </div>
       </header>
-      {tabs.length > 0 ? <SectionTabs tabs={tabs} className="h-10 shrink-0 border-b border-w-10 px-1 lg:hidden" /> : null}
-      <CommandPalette role={role || "user"} open={paletteOpen} onOpenChange={setPaletteOpen} />
+      {tabs.length > 0 ? <SectionTabs tabs={tabs} className="h-10 shrink-0 border-b border-w-10 px-1 lg:hidden" /> : reserveTabs ? <div aria-hidden="true" className="h-10 shrink-0 border-b border-w-10 lg:hidden" /> : null}
+      {paletteUsed ? <CommandPalette role={role || "user"} open={paletteOpen} onOpenChange={setPaletteOpen} /> : null}
     </>
   );
 }
