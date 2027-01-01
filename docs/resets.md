@@ -4,7 +4,7 @@ Claude and Codex subscriptions can have a 5-hour limit, a weekly limit or both. 
 
 ## Events
 
-The **Events** page shows the next weekly reset, the current use and the reset tokens of every account. Below it lists what happened:
+The **History** page, a tab of **Limits**, shows the next weekly reset, the current use and the reset tokens of every account. Below it lists what happened:
 
 | Event | Meaning |
 | --- | --- |
@@ -16,7 +16,7 @@ The **Events** page shows the next weekly reset, the current use and the reset t
 
 Codex early resets appear in Events and Discord after two matching readings at least 30 seconds apart. A reading from the previous window between them does not cancel the first. Regular 5-hour resets are left out on purpose. Events are kept for 180 days. Recording starts with the installation, earlier events are not available.
 
-![Events page](screenshots/events.png)
+![History page](screenshots/events.png)
 
 ## Redeem a reset token
 

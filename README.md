@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-34e2a0.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-22%2B-34e2a0.svg)
 ![Providers](https://img.shields.io/badge/providers-150%2B-34e2a0.svg)
-![Tests](https://img.shields.io/badge/tests-5%2C500%2B-34e2a0.svg)
+![Tests](https://img.shields.io/badge/tests-5%2C800%2B-34e2a0.svg)
 
 [Quick start](#quick-start) · [Highlights](#highlights) · [All features](#all-features) · [Architecture](#architecture) · [Configuration](#configuration) · [Origin](#origin-and-credits)
 
@@ -21,7 +21,7 @@
 
 - **Automatic failover:** choose the next account or model to try when a provider is down or rate-limited.
 - **Spend controls:** set daily, weekly or monthly budgets by team, provider or model.
-- **Subscription tracking:** see Claude and Codex quotas, early resets and reset tokens in one dashboard.
+- **Subscription tracking:** see what is left of every plan, how long it lasts, and early resets of Claude and Codex.
 - **Local storage:** the gateway runs as one Node.js process with SQLite. No external database or queue is required.
 
 ## In production
@@ -61,7 +61,7 @@ Keep `JWT_SECRET` and `API_KEY_SECRET` the same across restarts.
 
 1. Open `http://localhost:20128` and log in as `admin`.
 2. Add an account or API key under **Providers**.
-3. Create a key under **Endpoint**.
+3. Create a key under **API keys**.
 4. Send a request:
 
 ```bash
@@ -78,7 +78,7 @@ export ANTHROPIC_BASE_URL=http://localhost:20128
 export ANTHROPIC_AUTH_TOKEN=YOUR_ROUTER_KEY
 ```
 
-The dashboard has setup guides for the other clients under **CLI Tools**.
+The dashboard has setup guides for the other clients under **Connect a tool**.
 
 <details>
 <summary><b>Docker</b></summary>
@@ -96,6 +96,14 @@ docker run -d --name 420router -p 20128:20128 \
 </details>
 
 ## Highlights
+
+### See what runs out first
+
+The Limits page shows every provider with what is left of its plan and how long it lasts at your pace. What runs out first is on top. For each provider you see the models that use it up, and you can cap the effort of a model or send it somewhere else until the limit resets.
+
+<img src="docs/screenshots/limits.png" alt="Limits page with all providers and the accounts of the chosen one" width="900">
+
+[Read more about the Limits page](docs/limits.md#the-limits-page)
 
 ### Limits on every level
 
@@ -179,7 +187,8 @@ This optional Python service is off by default. It does not change hosted API re
 ### Limits and access
 
 - **Spend limits** in dollars by day, week or month, for everything, a provider or a model
-- **Agent limits** per provider and per model
+- **Agent limits** per provider, per model and per account
+- **Model rules** on the Limits page: cap the effort or reroute a model until its limit resets
 - **Usage caps** and **usage hours** per account, with an owner's share and exceptions
 - **Key rules**: requests per minute, allowed models, forced model, reasoning effort and an extra prompt
 - **Accounts and templates**, and an audit log
@@ -189,8 +198,9 @@ This optional Python service is off by default. It does not change hosted API re
 
 ### Subscriptions
 
-- **Events** for regular and early resets, reset tokens and reached weekly limits of Claude and Codex
-- **Limits page** with the quota of all accounts, where you can redeem reset tokens
+- **History** for regular and early resets, reset tokens and reached weekly limits of Claude and Codex
+- **Limits page** with the quota of all accounts, an estimate of how long they last, and reset tokens to redeem ([guide](docs/limits.md#the-limits-page))
+- **Plans and balances** of OpenScale, DeepRelay, API Volta, OpenCode Go and others
 - **Discord alerts** for early resets and new tokens, to several webhooks
 - **Auto-ping** that starts the 5-hour window right after a reset or at fixed times
 
@@ -201,8 +211,15 @@ This optional Python service is off by default. It does not change hosted API re
 - **Usage** by provider, model, key and client, still fast with hundreds of thousands of requests
 - **Errors**: every failed upstream attempt, even if a fallback answered the request
 - **Cache rewrites with their cause**: see why a conversation was billed in full again ([guide](docs/caching.md))
-- **Probe tasks** and the **Models page** with new releases
+- **Speed tests** and the **Models page** with new releases
 - **Peak and off-peak prices**, editable for every model
+
+### Dashboard
+
+- **Search** with Ctrl+K: every page, setting, provider, combo, key and tool, in English and German and with small typos
+- **Settings** in one place, with the full version history and a link to report a bug
+- **Works on a phone**, in light and dark mode
+- **Accessible**: keyboard navigation and names for screen readers
 
 ### Token savings
 
@@ -221,6 +238,10 @@ This optional Python service is off by default. It does not change hosted API re
 <tr>
 <td><img src="docs/screenshots/accounts.png" alt="Accounts with priorities and usage hours"></td>
 <td><img src="docs/screenshots/errors.png" alt="Failed upstream attempts over time"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/search.png" alt="Search that opens a setting directly"></td>
+<td><img src="docs/screenshots/settings.png" alt="Settings with version, bug report and version history"></td>
 </tr>
 </table>
 
@@ -276,6 +297,11 @@ client ── /v1/* ──► auth, limits ──► combo ──► account ─
 - Put the router behind HTTPS before you expose it, and leave **Require API key** on.
 - The database contains provider tokens. Protect the data folder and its backups.
 - Some providers do not allow their subscriptions to be used through a proxy. The dashboard warns you there; check the terms of your provider.
+
+## Help and versions
+
+- Found a bug? [Open an issue](https://github.com/btobiasde/420router/issues/new/choose). The link under **Settings > System and about** fills in your version.
+- Every version is listed in the [changelog](CHANGELOG.md) and under [releases](https://github.com/btobiasde/420router/releases).
 
 ## Development
 

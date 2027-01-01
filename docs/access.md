@@ -12,7 +12,7 @@ There are three ways to give someone else access, from least to most:
 
 A share link opens a page for one API key: requests, tokens, cost and cache hit rate, a chart by model, the key's spend limits and its latest requests. It needs no login.
 
-Create one under **Endpoint** with **Share link** in the menu of a key, or under **Access** for keys that belong to an account. The tab **Share links** on the Endpoint page lists all links. There you can copy a link again, change when it expires, or revoke it.
+Create one under **API keys** with **Share link** in the menu of a key, or under **People and spend** for keys that belong to an account. The tab **Share links** on the Endpoint page lists all links. There you can copy a link again, change when it expires, or revoke it.
 
 ### Set up a client
 
@@ -36,7 +36,7 @@ Good to know:
 
 ## Operators
 
-An operator is a login for someone who helps you, but should not be able to break anything. Create it under **Access > Users > New user** with the role **Operator**.
+An operator is a login for someone who helps you, but should not be able to break anything. Create it under **People and spend > Users > New user** with the role **Operator**.
 
 | Operators can | Operators cannot |
 | --- | --- |
