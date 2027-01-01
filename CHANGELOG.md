@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.21.0 (2026-12-31)
+
+### Added
+
+- A page for free models at OpenRouter, OpenCode Zen and OpenCode Go. It is checked every hour, shows what is left of each limit, and each model can be tested and put into a combo. Guide in `docs/free-models.md`
+- Agent limit per account, asked for when a key is added and changed with one click in the account table
+
+### Changed
+
+- The navigation has 12 entries instead of 20. Related pages are tabs in the header, old links keep working
+- The overview starts with the accounts: agents running, speed, plan left, errors and state
+- Used combos come first, account names replace counts, and steps that are off are folded
+- All row menus use one component that opens next to its button and is never cut off by a table
+
+### Fixed
+
+- Auto Spread treated a provider with a plan limit and one account as an overflow account
+- The limits headline names the limit that runs out first, not always the weekly one
+- The Combos page no longer waits for the search for newer models
+- `/dashboard/media-providers` returned 404
+
 ## 1.19.1 (2026-12-30)
 
 Version numbers now follow the router this repository is built from, so 1.16 to 1.18 are left out here.
