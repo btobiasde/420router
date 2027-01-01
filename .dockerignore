@@ -34,3 +34,4 @@ tests
 docs
 .github
 *.md
+!CHANGELOG.md
