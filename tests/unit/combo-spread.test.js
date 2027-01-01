@@ -408,6 +408,70 @@ describe("pay as you go right behind the plans", () => {
   });
 });
 
+describe("a slow plan behind faster steps", () => {
+  const CHAIN = [
+    { model: "malibu/flash", accounts: ["mal"] },
+    { model: "ocg/deepseek-flash", accounts: ["go1", "go2"] },
+    { model: "os/deepseek/flash", accounts: ["plan"] },
+    { model: "os/deepseek/flash", accounts: ["payg"] },
+    { model: "ocg/subq-savant", accounts: ["go1", "go2"] },
+  ];
+  const last = (agent) => seatOf(agent).at(-1);
+  const limitGo = () => { answers = { go1: [429, "usage limit reached"], go2: [429, "usage limit reached"] }; };
+
+  it("gets no agent while the steps before it have room", async () => {
+    setCombo(CHAIN);
+    for (const a of agents(11)) await ask(a);
+    expect(count()).toEqual({ mal: 5, go1: 3, go2: 3 });
+  });
+
+  it("takes over when they are limited, up to its slots, then pay as you go", async () => {
+    setCombo(CHAIN);
+    for (const a of agents(5)) await ask(a);
+    limitGo();
+    for (const a of agents(6, 6)) await ask(a);
+    expect(agents(6, 6).map(last)).toEqual(["plan", "plan", "plan", "plan", "payg", "payg"]);
+  });
+
+  it("keeps its agents when the faster steps work again, new agents go there", async () => {
+    setCombo(CHAIN);
+    for (const a of agents(5)) await ask(a);
+    limitGo();
+    await ask("agent 6");
+    answers = {};
+    await ask("agent 6");
+    expect(last("agent 6")).toBe("plan");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 11 * MIN);
+    for (const a of agents(5)) await ask(a);
+    await ask("agent 7");
+    expect(last("agent 7")).toMatch(/^go/);
+  });
+
+  it("takes an agent back from pay as you go once a place is free, and not before", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    setCombo(CHAIN);
+    for (const a of agents(5)) await ask(a);
+    limitGo();
+    for (const a of agents(5, 6)) await ask(a);
+    expect(last("agent 10")).toBe("payg");
+    await ask("agent 10");
+    expect(last("agent 10")).toBe("payg");
+    for (let i = 0; i < 2; i++) {
+      vi.setSystemTime(Date.now() + 20000);
+      for (const a of [...agents(5), "agent 10"]) await ask(a);
+    }
+    expect(last("agent 10")).toBe("plan");
+  });
+
+  it("shows the plan as overflow with its slots", async () => {
+    setCombo(CHAIN);
+    await ask("a");
+    const view = await describeSpread("chain", CHAIN);
+    expect(view.accounts.map((a) => [a.id, a.role, a.max])).toEqual([["mal", "pool", 5], ["go1", "next", null], ["go2", "next", null], ["plan", "next", 4], ["payg", "next", null]]);
+  });
+});
+
 describe("several models on one account", () => {
   const TWO = [
     { model: "malibu/flash", accounts: ["mal"] },

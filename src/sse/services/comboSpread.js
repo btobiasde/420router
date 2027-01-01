@@ -3,9 +3,11 @@
 // one account and a 300K conversation that moves is read again from scratch.
 //
 // Roles follow from what the router already knows, nobody sets a number:
-//   pool     accounts with agent slots (maxAgents) share the agents; the limit of
-//            a provider counts as the slots of its only account
-//   next     steps without slots take over in chain order once the pool is full
+//   pool     accounts with agent slots (maxAgents) at the start of the chain share
+//            the agents; the limit of a provider counts as the slots of its only account
+//   next     everything behind the first step without slots takes over in chain order
+//            once the pool is full. A plan there keeps its slots but waits for its turn,
+//            so a slow plan belongs behind the faster steps.
 //   reserve  the last step, if it has no slots: used last, never kept
 // An account without slots next to a plan of the same provider is its pay-as-you-go
 // key: an agent there returns to a plan as soon as a place is free.
@@ -98,11 +100,12 @@ function restore() {
 function assignRoles(seats) {
   const hasSlots = seats.some((seat) => seat.max > 0);
   const lastStep = seats.at(-1)?.stepIndex ?? 0;
+  const firstOpenStep = Math.min(...seats.filter((seat) => !(seat.max > 0)).map((seat) => seat.stepIndex));
   const known = new Set();
   for (const seat of seats) {
     const first = !seat.account || !known.has(seat.account);
     if (seat.account) known.add(seat.account);
-    if (first && (!hasSlots || seat.max > 0)) seat.role = POOL;
+    if (first && (!hasSlots || (seat.max > 0 && seat.stepIndex < firstOpenStep))) seat.role = POOL;
     else if (hasSlots && !(seat.max > 0) && seat.stepIndex === lastStep && lastStep > 0) seat.role = RESERVE;
     else seat.role = NEXT;
     seat.paid = !(seat.max > 0) && seats.some((other) => other.max > 0 && other.provider === seat.provider);
@@ -230,6 +233,10 @@ function fits(seat, tokens, now) {
   }
   return tokens < limit.tokens * LIMIT_MARGIN;
 }
+
+/** A pay-as-you-go agent may go back: a plan of the pool or of its own provider has room. */
+const planHasRoom = (ranked, home) => ranked.some(({ seat, group }) => group === GROUP.pool
+  || (group === GROUP.next && seat.max > 0 && seat.provider === home.provider));
 
 function rank(seats, { agentId, tokens, now }) {
   const health = healthOf(seats, now);
@@ -375,7 +382,7 @@ export async function planSpread({ combo, steps, body, sessionId = null, client 
     const full = home.max > 0 && getInFlightCount(home.account) >= home.max;
     const leaves = !fits(home, tokens, now)
       || (home.role === RESERVE && best < GROUP.reserve)
-      || (home.paid && best === GROUP.pool)
+      || (home.paid && planHasRoom(ranked, home))
       || (unlockMs > 0 && (!warm || unlockMs > HOME_WAIT_MS))
       || (full && !warm);
     if (leaves) home = null;
