@@ -2,48 +2,32 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
-  Badge,
-  Button,
   Card,
   Crosshairs,
-  EmptyState,
   PageHeader,
   Skeleton,
   StatTile,
-  Tooltip,
 } from "@/shared/components/ui";
-import ProviderIcon from "@/shared/components/ProviderIcon";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 import { fetchJson } from "@/shared/services/clientFetchCache";
 import { cn } from "@/shared/utils/cn";
 import {
-  formatAgo,
   formatCompact,
   formatInt,
-  formatMs,
   formatPercent,
-  formatTime,
   formatUsd,
 } from "@/shared/utils/format";
 import OverviewChart from "./OverviewChart";
 import NewModelsCard from "./NewModelsCard";
 import RecentEventsCard from "./RecentEventsCard";
+import FreeModelsCard from "./FreeModelsCard";
+import AccountsNow from "./AccountsNow";
 
 const LIVE_POLL_MS = 10 * 1000;
 const OVERVIEW_POLL_MS = 30 * 1000;
 const LIVE_URL = "/api/sessions/live?minutes=15";
 const OVERVIEW_URL = "/api/overview";
-
-const STATE_BADGE = {
-  ok: { variant: "highlight", dot: true, label: "OK" },
-  degraded: { variant: "warning", dot: true, label: "Degraded" },
-  failing: { variant: "danger", dot: true, label: "Failing" },
-  idle: { variant: "default", dot: true, label: "Idle" },
-  off: { variant: "default", dot: false, label: "Off" },
-  scheduled: { variant: "default", dot: false, label: "Off hours" },
-};
 
 const SEVERITY_DOT = {
   danger: "bg-danger",
@@ -124,14 +108,12 @@ function LiveLine({ live, loading }) {
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-w-70">
       <span aria-hidden="true" className="live-dot inline-block size-1.5 shrink-0 bg-highlight" />
       <span>
-        <span className="font-mono text-foreground">{formatInt(running)}</span> running {running === 1 ? "session" : "sessions"}
+        <span className="font-mono text-foreground">{formatInt(Number(summary.inFlight) || 0)}</span> {Number(summary.inFlight) === 1 ? "request" : "requests"} running in <span className="font-mono text-foreground">{formatInt(running)}</span> {running === 1 ? "session" : "sessions"}
       </span>
       <span aria-hidden="true" className="text-faint">-</span>
       <span>
         <span className="font-mono text-foreground">{formatTokS(outTokS)}</span> tok/s now
       </span>
-      <span aria-hidden="true" className="text-faint">-</span>
-      <span className="text-muted">last 15 minutes</span>
     </span>
   );
 }
@@ -139,7 +121,7 @@ function LiveLine({ live, loading }) {
 function AttentionSection({ items, loading, error, onRetry }) {
   return (
     <section aria-label="Needs attention" className="flex min-w-0 flex-col gap-2">
-      <h2 className="ui-kicker">Needs attention</h2>
+      {items?.length ? <h2 className="ui-kicker">Needs attention</h2> : null}
       {loading ? (
         <Skeleton className="h-10 w-full" />
       ) : error ? (
@@ -154,9 +136,9 @@ function AttentionSection({ items, loading, error, onRetry }) {
           </button>
         </div>
       ) : !items || items.length === 0 ? (
-        <div className="flex items-center gap-2.5 border border-w-10 bg-background px-4 py-3">
+        <div className="flex items-center gap-2.5 border border-w-10 bg-background px-4 py-2">
           <span aria-hidden="true" className="size-1.5 shrink-0 bg-highlight" />
-          <span className="text-[13px] text-w-90">All systems normal</span>
+          <span className="text-[13px] text-w-90">Nothing needs your attention</span>
         </div>
       ) : (
         <ul className="flex flex-col divide-y divide-w-5 border border-w-10 bg-background">
@@ -360,236 +342,17 @@ function TopList({ title, rows, loading, nameKey, emptyText }) {
   );
 }
 
-function StateBadge({ account }) {
-  const state = account?.state || "idle";
-  const cfg = STATE_BADGE[state] || STATE_BADGE.idle;
-  const badge = (
-    <Badge variant={cfg.variant} dot={cfg.dot}>{cfg.label}</Badge>
-  );
-  if (state === "scheduled" && account?.scheduleLabel) {
-    return <Tooltip text={account.scheduleLabel}>{badge}</Tooltip>;
-  }
-  return badge;
-}
-
-function errorTone(rate) {
-  if (!isNum(rate)) return "text-muted";
-  if (rate >= 0.05) return "text-danger";
-  if (rate >= 0.01) return "text-warning";
-  return "text-w-90";
-}
-
-const QUIET_STATES = new Set(["idle", "off"]);
-
-function AccountsSection({ accounts: allAccounts, loading, onOpenProviders }) {
-  const [showAll, setShowAll] = useState(false);
-  const inUse = (allAccounts || []).filter((account) => !QUIET_STATES.has(account.state));
-  const quietCount = (allAccounts || []).length - inUse.length;
-  const accounts = showAll || inUse.length === 0 ? allAccounts : inUse;
-  return (
-    <Card
-      title="Account health"
-      padding="none"
-      className="min-w-0"
-      action={!loading && inUse.length > 0 && quietCount > 0 ? (
-        <Button variant="ghost" size="xs" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
-          {showAll ? "Hide unused" : `Show ${quietCount} unused`}
-        </Button>
-      ) : null}
-    >
-      {loading ? (
-        <div className="flex flex-col gap-3 p-4" role="status" aria-busy="true">
-          <span className="sr-only">Loading account health</span>
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="flex items-center gap-3">
-              <Skeleton className="size-7 shrink-0" />
-              <Skeleton className="h-3.5 w-36" />
-              <Skeleton className="ml-auto h-5 w-16" />
-            </div>
-          ))}
-        </div>
-      ) : !accounts || accounts.length === 0 ? (
-        <EmptyState
-          icon="dns"
-          title="No accounts"
-          description="Add a provider connection to see its health here."
-          actionLabel="Open providers"
-          onAction={onOpenProviders}
-        />
-      ) : (
-        <>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="ui-table min-w-[760px]">
-              <thead>
-                <tr>
-                  <th>Account</th>
-                  <th>State</th>
-                  <th className="text-right">Requests</th>
-                  <th className="text-right">Error rate</th>
-                  <th>Last error</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accounts.map((account) => {
-                  const href = `/dashboard/providers/${encodeURIComponent(account.provider || "")}`;
-                  const failed = Number(account.failed) || 0;
-                  const attempts = failed + (Number(account.requests) || 0);
-                  const errorRateText = attempts > 0 ? formatRate(account.errorRate) : "-";
-                  return (
-                    <tr key={account.connectionId || `${account.provider}-${account.name}`}>
-                      <td>
-                        <Link href={href} className="group flex min-w-0 items-center gap-2.5">
-                          <ProviderIcon
-                            providerId={account.provider}
-                            alt={account.providerName || account.provider}
-                            size={20}
-                            className="max-h-5 max-w-5 shrink-0 object-contain"
-                            fallbackText={(account.providerName || account.provider || "?").slice(0, 2).toUpperCase()}
-                          />
-                          <span className="min-w-0">
-                            <span className="block truncate text-[13px] font-medium text-foreground group-hover:underline">{account.name || account.connectionId}</span>
-                            <span className="block truncate font-mono text-[11px] text-w-70">{account.providerName || account.provider}</span>
-                          </span>
-                        </Link>
-                      </td>
-                      <td><StateBadge account={account} /></td>
-                      <td className="text-right font-mono" title={formatInt(account.requests)}>{formatInt(account.requests)}</td>
-                      <td className={cn("text-right font-mono", errorTone(account.errorRate))} title={failed > 0 ? `${formatInt(failed)} failed attempts` : undefined}>
-                        {errorRateText}
-                      </td>
-                      <td className="font-mono text-[12px] text-w-70">
-                        {account.lastErrorAt ? (
-                          <Tooltip text={`${account.lastErrorLabel || "Error"} at ${formatTime(account.lastErrorAt)}`}>
-                            <span className="whitespace-nowrap">{account.lastErrorLabel || "Error"} - {formatAgo(account.lastErrorAt)}</span>
-                          </Tooltip>
-                        ) : (
-                          <span className="text-faint">None</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <ul className="flex flex-col divide-y divide-w-5 md:hidden">
-            {accounts.map((account) => {
-              const href = `/dashboard/providers/${encodeURIComponent(account.provider || "")}`;
-              const failed = Number(account.failed) || 0;
-              return (
-                <li key={account.connectionId || `${account.provider}-${account.name}`} className="min-w-0">
-                  <Link href={href} className="flex min-w-0 flex-col gap-2 px-4 py-3 hover:bg-w-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <ProviderIcon
-                        providerId={account.provider}
-                        alt={account.providerName || account.provider}
-                        size={20}
-                        className="max-h-5 max-w-5 shrink-0 object-contain"
-                        fallbackText={(account.providerName || account.provider || "?").slice(0, 2).toUpperCase()}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-foreground">{account.name || account.connectionId}</span>
-                        <span className="block truncate font-mono text-[11px] text-w-70">{account.providerName || account.provider}</span>
-                      </span>
-                      <StateBadge account={account} />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[12px] text-w-70">
-                      <span title={formatInt(account.requests)}>{formatInt(account.requests)} req</span>
-                      {failed + (Number(account.requests) || 0) > 0 ? <span className={errorTone(account.errorRate)} title={failed > 0 ? `${formatInt(failed)} failed attempts` : undefined}>{formatRate(account.errorRate)} errors</span> : null}
-                      {account.lastErrorAt ? <span className="truncate">{account.lastErrorLabel || "Error"} - {formatAgo(account.lastErrorAt)}</span> : null}
-                    </div>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-    </Card>
-  );
-}
-
-function probeStatusBadge(status) {
-  if (status === "ok" || status === "success") return <Badge variant="highlight" dot>OK</Badge>;
-  if (status === "busy") return <Badge variant="warning" dot>Busy</Badge>;
-  if (!status) return <Badge>Unknown</Badge>;
-  return <Badge variant="danger" dot>Error</Badge>;
-}
-
-function ProbesSection({ probes, loading }) {
-  return (
-    <Card
-      title="Probe speeds"
-      padding="none"
-      className="min-w-0"
-      action={(
-        <Link
-          href="/dashboard/probes"
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-w-90 transition-[background-color,color] duration-150 ease-terminal hover:text-foreground"
-        >
-          Open probes
-          <span aria-hidden="true" className="material-symbols-outlined text-[14px]">arrow_forward</span>
-        </Link>
-      )}
-    >
-      {loading ? (
-        <div className="flex flex-col gap-3 p-4" role="status" aria-busy="true">
-          <span className="sr-only">Loading probe speeds</span>
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex items-center gap-3">
-              <Skeleton className="h-3.5 w-36" />
-              <Skeleton className="ml-auto h-3.5 w-16" />
-            </div>
-          ))}
-        </div>
-      ) : !probes || probes.length === 0 ? (
-        <div className="flex flex-col items-center gap-1 px-4 py-8 text-center">
-          <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-foreground">speed</span>
-          <p className="text-[13px] text-muted">No probe results yet. Probes run within a minute when an account is active.</p>
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="ui-table min-w-[520px]">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th>Status</th>
-                <th className="text-right">tok/s</th>
-                <th className="text-right">TTFT</th>
-                <th className="text-right">Measured</th>
-              </tr>
-            </thead>
-            <tbody>
-              {probes.map((probe) => (
-                <tr key={probe.connectionId || probe.name}>
-                  <td className="max-w-[220px] truncate">{probe.name || probe.connectionId}</td>
-                  <td>{probeStatusBadge(probe.status)}</td>
-                  <td className="text-right font-mono">{formatTokS(probe.tps)}</td>
-                  <td className="text-right font-mono">{isNum(probe.ttftMs) ? formatMs(probe.ttftMs) : "-"}</td>
-                  <td className="text-right font-mono text-[12px] text-w-70">{probe.at ? formatAgo(probe.at) : "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
-  );
-}
-
 function readData(response) {
   if (!response || response.success === false) return null;
   return response.data || null;
 }
 
 export default function OverviewClient() {
-  const router = useRouter();
   const [overview, setOverview] = useState(null);
   const [live, setLive] = useState(null);
   const [loading, setLoading] = useState(true);
   const [liveLoading, setLiveLoading] = useState(true);
   const [error, setError] = useState("");
-  const [liveError, setLiveError] = useState(false);
   const overviewRef = useRef(null);
   const liveRef = useRef(null);
 
@@ -616,9 +379,8 @@ export default function OverviewClient() {
       if (!data) throw new Error("live");
       liveRef.current = data;
       setLive(data);
-      setLiveError(false);
     } catch {
-      if (!liveRef.current) setLiveError(true);
+      if (!liveRef.current) setLive(null);
     } finally {
       setLiveLoading(false);
     }
@@ -641,33 +403,31 @@ export default function OverviewClient() {
   };
 
   const attention = overview?.attention || [];
-  const accounts = overview?.accounts || [];
   const sectionLoading = loading && !overview;
 
   return (
-    <div className="flex min-w-0 flex-col gap-8">
-      <PageHeader title="Overview" description="What the router did in the last 24 hours and what needs attention.">
-        <LiveLine live={live} loading={liveLoading} />
-      </PageHeader>
+    <div className="flex min-w-0 flex-col gap-5">
+      <PageHeader title="Overview" actions={<LiveLine live={live} loading={liveLoading} />} />
 
       <AttentionSection items={attention} loading={sectionLoading} error={error} onRetry={retry} />
+
+      <AccountsNow accounts={overview?.accounts} plans={overview?.plans} probes={overview?.probes} live={live?.byAccount} loading={sectionLoading} />
 
       <StatGrid data={overview} loading={sectionLoading} error={error} onRetry={retry} />
 
       <OverviewChart series={overview?.series} loading={sectionLoading} />
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <TopList title="Top models" rows={overview?.topModels} loading={sectionLoading} nameKey="model" emptyText="No model usage in the last 24 hours." />
-        <TopList title="Top keys" rows={overview?.topKeys} loading={sectionLoading} nameKey="name" emptyText="No key usage in the last 24 hours." />
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2 lg:[&>*:only-child]:col-span-2">
+        <FreeModelsCard />
+        <NewModelsCard />
       </div>
 
-      <NewModelsCard />
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <TopList title="Top models, 24 hours" rows={overview?.topModels} loading={sectionLoading} nameKey="model" emptyText="No model usage in the last 24 hours." />
+        <TopList title="Top keys, 24 hours" rows={overview?.topKeys} loading={sectionLoading} nameKey="name" emptyText="No key usage in the last 24 hours." />
+      </div>
 
       <RecentEventsCard />
-
-      <AccountsSection accounts={accounts} loading={sectionLoading} onOpenProviders={() => router.push("/dashboard/providers")} />
-
-      <ProbesSection probes={overview?.probes} loading={sectionLoading} />
     </div>
   );
 }
