@@ -14,9 +14,9 @@ const CONVERSATIONS_PER_SESSION = 6;
 const SESSIONS_KEPT = 500;
 // Nothing older can still be cached (longest TTL is one hour).
 const KEEP_MS = 2 * 60 * 60 * 1000;
-// Long strings (tool output, file contents) are sampled: their length plus head
-// and tail. Short ones are hashed in full, so a changed date or id is seen.
-const LONG_STRING_CHARS = 16384;
+// Very long strings (screenshots) are sampled: their length plus head and tail.
+// Everything else is hashed in full, so a new date inside a system prompt is seen.
+const LONG_STRING_CHARS = 256 * 1024;
 const SAMPLE_CHARS = 4096;
 const BILLING_BLOCK = /^x-anthropic-billing-header:/;
 // Top-level fields whose change drops the cache of the messages.
@@ -87,7 +87,9 @@ export function fingerprint(body) {
   const parts = [...head];
   const messages = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : [];
   messages.forEach((msg, i) => {
-    const content = Array.isArray(msg?.content) ? msg.content : [msg?.content ?? msg];
+    // A plain prompt is a block while it carries the cache marker and a string later on.
+    const content = Array.isArray(msg?.content) ? msg.content
+      : [typeof msg?.content === "string" ? { type: "text", text: msg.content } : msg?.content ?? msg];
     content.forEach((block, j) => {
       parts.push(part(`messages[${i}].${msg?.role || msg?.type || "?"}[${j}]${block?.type ? `:${block.type}` : ""}`, block));
     });

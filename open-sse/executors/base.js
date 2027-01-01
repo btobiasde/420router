@@ -103,7 +103,8 @@ export class BaseExecutor {
     return { status: response.status, message: bodyText || `HTTP ${response.status}` };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null, directFetch = null, clsHeaders = null }) {
+  // `encodeBody(transformedBody, headers)` lets the caller send another form of the final body.
+  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null, directFetch = null, encodeBody = null, clsHeaders = null }) {
     const fallbackCount = this.getFallbackCount();
     let lastError = null;
     let lastStatus = 0;
@@ -126,7 +127,7 @@ export class BaseExecutor {
         if (dynamic != null) waitMs = dynamic;
       }
       retryAttemptsByUrl[urlIndex]++;
-      log?.debug?.("RETRY", `${reason} retry ${retryAttemptsByUrl[urlIndex]}/${attempts} after ${waitMs / 1000}s`);
+      log?.info?.("RETRY", `${this.provider} | ${reason}, retry ${retryAttemptsByUrl[urlIndex]}/${attempts} after ${waitMs / 1000}s`);
       await new Promise(resolve => setTimeout(resolve, waitMs));
       return true;
     };
@@ -160,7 +161,7 @@ export class BaseExecutor {
       const mergedSignal = signal ? AbortSignal.any([signal, connectCtrl.signal]) : connectCtrl.signal;
 
       try {
-        const requestBody = this.prepareRequestBody(transformedBody, headers);
+        const requestBody = encodeBody ? encodeBody(transformedBody, headers) : this.prepareRequestBody(transformedBody, headers);
         const requestBodySize = typeof requestBody === "string"
           ? requestBody.length
           : requestBody?.byteLength ?? requestBody?.length ?? "?";

@@ -19,6 +19,8 @@ import { getExhaustedProviderFallback } from "open-sse/utils/cursorIdeModels.js"
 import { matchApiKeyEffort, migrateLegacyForceRules } from "open-sse/utils/apiKeyForce.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { canRecoverMessages, recoverMessages } from "open-sse/services/messageRecovery.js";
+import { messageThreadsEnabled, openMessageThread } from "open-sse/services/messageThreads.js";
+import { cloneJson } from "open-sse/utils/sharedJson.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
@@ -132,6 +134,24 @@ export async function handleChat(request, clientRawRequest = null) {
   }
 
   const pathname = new URL(request.url).pathname;
+  // A client that sends only its new messages gets the full request put together here,
+  // so nothing behind this point has to know about threads.
+  const thread = messageThreadsEnabled() && pathname.endsWith("/v1/messages")
+    ? openMessageThread({ body, headers: request.headers, apiKey: extractApiKey(request) })
+    : null;
+  if (thread?.response) {
+    log.info("THREAD", "Conversation unknown, asking the client for all of it");
+    return thread.response;
+  }
+  if (thread) {
+    if (thread.type === "continue") log.info("THREAD", `Client sent ${thread.sent} of ${thread.body.messages.length} messages`);
+    const full = { url: request.url, headers: thread.headers, signal: request.signal };
+    return thread.follow(await answerChat(full, thread.body, clientRawRequest, receivedAt, pathname));
+  }
+  return answerChat(request, body, clientRawRequest, receivedAt, pathname);
+}
+
+async function answerChat(request, body, clientRawRequest, receivedAt, pathname) {
   if (body?.stream && canRecoverMessages(pathname, body, detectClientTool(Object.fromEntries(request.headers), body))) {
     // Each attempt re-enters normal authentication, spend limits, routing and slot
     // acquisition. Keep the original body untouched by in-place request transforms.
@@ -139,8 +159,8 @@ export async function handleChat(request, clientRawRequest = null) {
       signal: request.signal,
       log,
       dispatch: (route, signal) => routeChat(
-        { url: request.url, headers: request.headers, signal }, structuredClone(body),
-        clientRawRequest && { ...clientRawRequest, body: structuredClone(clientRawRequest.body) }, receivedAt, route,
+        { url: request.url, headers: request.headers, signal }, cloneJson(body),
+        clientRawRequest && { ...clientRawRequest, body: cloneJson(clientRawRequest.body) }, receivedAt, route,
       ),
     });
   }

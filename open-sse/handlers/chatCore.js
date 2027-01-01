@@ -5,6 +5,9 @@ import { FORMATS } from "../translator/formats.js";
 import { ROLE } from "../translator/schema/roles.js";
 import { normalizeClaudePassthrough, isClaudeCompactRequest, anchorClaudeCache, keepEffortCached, tolerateHistoryEdits } from "../translator/formats/claude.js";
 import { anchorClearedHistory } from "../services/clearedHistoryCache.js";
+import { restoreClearedOutputs } from "../services/clearedOutputs.js";
+import { restoreRemovedMedia } from "../services/removedMedia.js";
+import { followThread, planThread, threadRefusal, upstreamThreadsEnabled } from "../services/upstreamThreads.js";
 import { createStreamController } from "../utils/streamHandler.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
@@ -46,7 +49,7 @@ import { prefetchRemoteImages } from "../translator/concerns/prefetch.js";
 import { parseSuffix, injectThinkingIntent, thinkingConfigFromProviderMode } from "../translator/concerns/thinkingUnified.js";
 import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translator/concerns/toolCall.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
-import { applySessionInstructions, beginSessionRequest } from "../services/liveSessions.js";
+import { applySessionInstructions, beginSessionRequest, getSession } from "../services/liveSessions.js";
 
 /**
  * Core chat handler - shared between SSE and Worker
@@ -439,6 +442,25 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     });
   } catch { savings = null; }
 
+  // Claude Code leaves old screenshots out once a request gets large. Back in place they
+  // keep the cached prefix and the thinking blocks valid.
+  if (passthrough && clientTool === "claude" && provider === "claude") {
+    const media = restoreRemovedMedia(translatedBody, liveSession?.apiKeyId);
+    if (media?.restored || media?.removed) {
+      log?.info?.("MEDIA", `${provider}/${model} | ${media.restored} removed image(s) back in place${media.removed ? `, ${media.removed} removed at the request limit` : ""}, ${(media.bytes / 1e6).toFixed(1)} MB`);
+    }
+  }
+
+  // Kilo Code and OpenCode clear old tool outputs, which costs a rewrite of the cache.
+  if (!passthrough && !probe && provider === "claude" && finalFormat === FORMATS.CLAUDE) {
+    const outputs = restoreClearedOutputs(translatedBody, liveSession?.apiKeyId, { contextTokens: getSession(liveSession?.id)?.contextTokens });
+    if (outputs) {
+      log?.info?.("CACHE", `${provider}/${model} | ${outputs.released
+        ? `large context, accepting ${outputs.released} cleared tool output(s)`
+        : `${outputs.restored} cleared tool output(s) back in place`}`);
+    }
+  }
+
   // Pin cache breakpoints to the final body — every saver above can reshape
   // system/tools/messages, and a stale anchor costs a full prefix rewrite.
   if (passthrough && clientTool === "claude") anchorClaudeCache(translatedBody, provider);
@@ -591,9 +613,29 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const upstreamStream = stream || (targetFormat === FORMATS.CLAUDE && (provider === "claude" || provider === "anthropic" || servesAnthropicApi));
   const cls = hybridCls && !probe && !credentials?.runtimeTransport?.baseUrl
     && targetFormat === FORMATS.OPENAI && hybridCls.model === translatedBody.model ? hybridCls : null;
+
+  // A long conversation goes to Anthropic as a thread: only the new messages of a turn
+  // are sent. "thread" continues or starts one, "replay" starts over, "plain" sends all.
+  const threads = provider === "claude" && !probe && upstreamThreadsEnabled();
+  let threadPlan = null;
+  const encodeFor = (mode) => {
+    // The executor repeats a request after a network error or a 5xx: same bytes again.
+    let encoded = null;
+    return (wire, headers) => {
+      if (encoded === null) {
+        threadPlan = mode === "plain" ? null : planThread({
+          body: wire, headers, connectionId, replay: mode === "replay", closing: compactRequest,
+          onSkip: (reason) => log?.info?.("THREAD", `${provider}/${model} | not used: ${reason}`),
+        });
+        encoded = JSON.stringify(threadPlan ? threadPlan.body : wire);
+      }
+      Object.assign(headers, threadPlan?.headers);
+      return encoded;
+    };
+  };
   try {
     if (upstreamStream && !stream) translatedBody.stream = true;
-    const dispatch = () => executor.execute({
+    const send = (mode) => executor.execute({
       model,
       body: translatedBody,
       stream: upstreamStream,
@@ -605,7 +647,25 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       proxyOptions,
       providerOverrides,
       clsHeaders: cls?.headers,
+      encodeBody: threads ? encodeFor(mode) : null,
     });
+    const dispatch = async () => {
+      let sent = await send("thread");
+      // Refused before the model ran. The full conversation always works.
+      for (let action = null; threadPlan && !sent.response.ok; sent = await send(action)) {
+        const refusal = await threadRefusal(threadPlan, sent.response);
+        if (!refusal) break;
+        log?.info?.("THREAD", `${provider}/${model} | ${threadPlan.kind} refused (${refusal.reason}), sending the full conversation`);
+        sent.response.body?.cancel?.().catch(() => {});
+        action = refusal.action === action ? "plain" : refusal.action;
+      }
+      if (threadPlan && sent.response.ok) {
+        if (threadPlan.kind === "continue") log?.info?.("THREAD", `${provider}/${model} | sent ${threadPlan.sent} of ${threadPlan.total} messages`);
+        else if (threadPlan.reason) log?.info?.("THREAD", `${provider}/${model} | sent all ${threadPlan.total} messages: ${threadPlan.reason}`);
+        sent.response = followThread(threadPlan, sent.response);
+      }
+      return sent;
+    };
     let result = await dispatch();
     // Fast mode has limits of its own: a refusal must not lock the account.
     if (!result.response.ok && fast && await isFastModeRefusal(result.response)) {

@@ -72,7 +72,7 @@ const ANTHROPIC_BETA_HEAVY_AGENT = ["advanced-tool-use-2025-11-20", "effort-2025
 const ANTHROPIC_BETA_REDACT_THINKING = "redact-thinking-2026-02-12";
 
 // Effort set by a system message inside messages[] (keeps the prompt cache).
-const ANTHROPIC_BETA_MESSAGE_EFFORT = "mid-conversation-output-config-2026-07-01";
+export const ANTHROPIC_BETA_MESSAGE_EFFORT = "mid-conversation-output-config-2026-07-01";
 
 // `thinking.block_binding`: what happens to thinking blocks whose history changed.
 const ANTHROPIC_BETA_BLOCK_BINDING = "thinking-binding-controls-2026-08-01";
