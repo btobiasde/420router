@@ -5,7 +5,7 @@ import { formatDateTime } from "@/shared/utils/format";
 import { PROVIDER_LABEL, formatRelative } from "./eventHelpers";
 
 function resetText(account) {
-  if (!account.weeklyResetAt) return account.readAt ? "No weekly reset reported" : "No reading yet";
+  if (!account.weeklyResetAt) return account.readAt ? "No reset reported" : "No data yet";
   const passed = Date.parse(account.weeklyResetAt) <= Date.now();
   return `${passed ? "Was due" : "Resets"} ${formatDateTime(account.weeklyResetAt)} (${formatRelative(account.weeklyResetAt)})`;
 }

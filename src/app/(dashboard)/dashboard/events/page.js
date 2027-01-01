@@ -1,7 +1,7 @@
 import EventsClient from "./EventsClient";
 
 export const metadata = {
-  title: "Events - 420router",
+  title: "Resets - 420router",
 };
 
 export default function EventsPage() {

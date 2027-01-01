@@ -94,6 +94,8 @@ const DEFAULT_SETTINGS = {
     roleIds: "",
     content: "Codex limits just reset early.\n{summary}",
   },
+  // Discord message when a model becomes free or stops being free, over the Claude webhooks.
+  freeModelAlerts: { enabled: false },
 };
 
 async function readRaw() {

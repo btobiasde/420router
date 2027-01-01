@@ -12,6 +12,7 @@ export const EVENT_GROUPS = {
   resets: ["weekly_reset", "weekly_reset_early", "session_reset_early"],
   tokens: ["reset_token_received", "reset_token_used"],
   limits: ["weekly_limit_reached"],
+  models: ["free_model_added", "free_model_ended"],
 };
 export const EVENT_TYPES = Object.values(EVENT_GROUPS).flat();
 

@@ -7,9 +7,11 @@ export const EVENT_STYLE = {
   reset_token_received: { icon: "redeem", tone: "text-highlight" },
   reset_token_used: { icon: "check_circle", tone: "text-icon" },
   weekly_limit_reached: { icon: "block", tone: "text-warning" },
+  free_model_added: { icon: "redeem", tone: "text-highlight" },
+  free_model_ended: { icon: "sell", tone: "text-warning" },
 };
 
-export const PROVIDER_LABEL = { claude: "Claude", codex: "Codex" };
+export const PROVIDER_LABEL = { claude: "Claude", codex: "Codex", openrouter: "OpenRouter", opencode: "OpenCode Zen", "opencode-go": "OpenCode Go" };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -35,6 +37,7 @@ export function eventFacts(event) {
   const detail = event.detail || {};
   const percent = (value) => (typeof value === "number" ? `${Math.round(value)}%` : "?");
   const facts = [];
+  if (event.type.startsWith("free_model")) return facts;
   if (event.type.startsWith("reset_token")) {
     if (typeof detail.left === "number") facts.push(`${detail.left} left`);
     if (detail.expiresAt) facts.push(`Expires ${formatDateTime(detail.expiresAt)}`);

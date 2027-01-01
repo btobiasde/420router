@@ -158,6 +158,7 @@ Probe tasks send a short prompt on a schedule and record the time to the first t
 - **150+ providers** through API keys, OAuth accounts or any OpenAI or Anthropic compatible URL
 - **Combos**: one model name for a chain of models, with fallback, auto spread, round robin, smart routing or fusion ([guide](docs/combos.md))
 - **Steps** in a combo: pick the accounts, switch steps on and off and see which ones are ready
+- **Free models**: a list of everything that costs nothing, with what is left of each limit ([guide](docs/free-models.md))
 - **Auto Spread**: parallel agents share your accounts, and each conversation stays where its prompt cache is ([guide](docs/combos.md#auto-spread))
 - **Effort limit** per combo, so no client asks for more reasoning than you want ([guide](docs/combos.md#effort-limit))
 - **Fast mode** for Claude and Codex models, per combo or requested by the client ([guide](docs/fast-mode.md))

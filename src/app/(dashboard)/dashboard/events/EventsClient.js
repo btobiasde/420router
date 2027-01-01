@@ -10,8 +10,9 @@ import { PROVIDER_LABEL } from "./eventHelpers";
 const TYPE_OPTIONS = [
   { value: "", label: "All" },
   { value: "resets", label: "Resets" },
-  { value: "tokens", label: "Tokens" },
+  { value: "tokens", label: "Reset tokens" },
   { value: "limits", label: "Limits" },
+  { value: "models", label: "Free models" },
 ];
 const PROVIDER_OPTIONS = [
   { value: "", label: "All providers" },
@@ -38,7 +39,7 @@ export default function EventsClient() {
       setLoading(false);
     } catch (err) {
       if (err.name === "AbortError") return;
-      setError("Events could not be loaded.");
+      setError("Resets could not be loaded.");
       setLoading(false);
     }
   }, [filters]);
@@ -65,7 +66,7 @@ export default function EventsClient() {
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <PageHeader title="Events" description="Limit resets and reset tokens of your Claude and Codex accounts.">
+      <PageHeader title="History" description="Limit resets, reset tokens and free model changes, newest first.">
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <div role="group" aria-label="Event type" className="min-w-0">
             <SegmentedControl options={TYPE_OPTIONS} value={filters.type} onChange={(type) => change({ type })} />

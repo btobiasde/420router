@@ -70,7 +70,7 @@ export async function listEvents({ types = [], provider = null, connectionId = n
 
 export async function getEventAccounts() {
   const db = await getAdapter();
-  return db.all(`SELECT connectionId, provider, accountName AS name FROM events GROUP BY connectionId ORDER BY accountName`);
+  return db.all(`SELECT connectionId, provider, accountName AS name FROM events WHERE type NOT LIKE 'free_model_%' GROUP BY connectionId ORDER BY accountName`);
 }
 
 export function getRecordingSince() {

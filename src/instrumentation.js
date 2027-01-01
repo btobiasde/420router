@@ -11,6 +11,10 @@ export async function register() {
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
 
+    // Hourly look at which models are free, for the Free models page and its alerts.
+    const { startFreeModelWatch } = await import("@/lib/modelCatalog/freeModels.js");
+    startFreeModelWatch();
+
     // Load the session history before the server takes traffic: parsing it on
     // the first LLM request would hold that request up.
     const { ensureSessionStore } = await import("@/lib/db/repos/sessionsRepo.js");
