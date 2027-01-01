@@ -35,7 +35,7 @@ export default function RowMenu({ label, items, disabled = false, className }) {
     const above = rect.top - MARGIN;
     const flip = below < height && above > below;
     setPosition({
-      right: Math.max(MARGIN, window.innerWidth - rect.right),
+      ...(rect.right < window.innerWidth / 2 ? { left: Math.max(MARGIN, rect.left) } : { right: Math.max(MARGIN, window.innerWidth - rect.right) }),
       maxHeight: Math.max(ITEM_HEIGHT * 2, flip ? above : below),
       ...(flip ? { bottom: window.innerHeight - rect.top + GAP } : { top: rect.bottom + GAP }),
     });

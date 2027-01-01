@@ -1,5 +1,6 @@
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { isLongWindow } from "@/shared/services/resetAlertModel.js";
+import { formatUsd } from "@/shared/utils/format.js";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 export const QUOTA_CACHE_KEY = "quotaCacheData";
@@ -9,14 +10,9 @@ export const CLAUDE_REFRESH_INTERVAL_MS = 600000;
 export const CURSOR_REFRESH_INTERVAL_MS = 300000;
 export const DEPLETED_QUOTA_THRESHOLD = 5;
 export const AUTO_REFRESH_STORAGE_KEY = "quotaAutoRefresh";
-export const CONNECTIONS_PAGE_SIZE = 20;
+export const CONNECTIONS_PAGE_SIZE = 100;
 export const ACCOUNT_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 export const ACCOUNT_PAGE_SIZE_MAX = 500;
-export const ACCOUNT_FILTER_OPTIONS = [
-  { value: "all", label: "All accounts" },
-  { value: "active", label: "Active" },
-  { value: "inactive", label: "Turned off" },
-];
 export const QUOTA_SORT_OPTIONS = [
   { value: "default", label: "Default quota order" },
   { value: "remaining-asc", label: "% quota: low to high" },
@@ -29,71 +25,6 @@ export function getConnectionLabel(connection) {
     || connection.email?.trim()
     || connection.displayName?.trim()
     || null;
-}
-
-export function getConnectionQuotaRemaining(connection, quotaData) {
-  const quota = quotaData[connection.id]?.quotas?.[0];
-  if (!quota) return Number.POSITIVE_INFINITY;
-  if (typeof quota.remaining === "number") return quota.remaining;
-  return Number.POSITIVE_INFINITY;
-}
-
-// Stable group-by-provider: first-seen provider order, original order within group.
-function groupByProviderStable(connections) {
-  const seen = new Map();
-  for (const conn of connections) {
-    const key = conn.provider || "";
-    if (!seen.has(key)) seen.set(key, []);
-    seen.get(key).push(conn);
-  }
-  return Array.from(seen.values()).flat();
-}
-
-export function sortVisibleConnections(
-  connections,
-  quotaData,
-  expiringFirst,
-  providerFilter,
-  quotaSortMode,
-) {
-  if (providerFilter === "codex" && quotaSortMode !== "default") {
-    return [...connections].sort((a, b) => {
-      const remainingA = getConnectionQuotaRemaining(a, quotaData);
-      const remainingB = getConnectionQuotaRemaining(b, quotaData);
-      const remainingDiff =
-        quotaSortMode === "remaining-asc"
-          ? remainingA - remainingB
-          : remainingB - remainingA;
-      if (remainingDiff !== 0) return remainingDiff;
-      return (getConnectionLabel(a) || "").localeCompare(
-        getConnectionLabel(b) || "",
-      );
-    });
-  }
-
-  if (!expiringFirst) return groupByProviderStable(connections);
-
-  const getEarliestResetTime = (connection) => {
-    const resetTimes = (quotaData[connection.id]?.quotas || [])
-      .map((quota) =>
-        quota.resetAt
-          ? new Date(quota.resetAt).getTime()
-          : Number.POSITIVE_INFINITY,
-      )
-      .filter((time) => Number.isFinite(time));
-    return resetTimes.length > 0
-      ? Math.min(...resetTimes)
-      : Number.POSITIVE_INFINITY;
-  };
-
-  return [...connections].sort((a, b) => {
-    const expiryDiff = getEarliestResetTime(a) - getEarliestResetTime(b);
-    if (expiryDiff !== 0) return expiryDiff;
-    return (
-      (a.provider || "").localeCompare(b.provider || "") ||
-      (getConnectionLabel(a) || "").localeCompare(getConnectionLabel(b) || "")
-    );
-  });
 }
 
 export function buildLoadingState(connections) {
@@ -180,16 +111,8 @@ export function getSafeTotals(totals, fallbackTotal = 0) {
   );
 }
 
-export function shouldResetPage(previousValue, nextValue) {
-  return previousValue !== nextValue;
-}
-
 export function getPaginationPageValue(dataPagination, fallbackPage) {
   return dataPagination?.page || fallbackPage;
-}
-
-export function getProviderOptions(dataProviderOptions) {
-  return dataProviderOptions || [];
 }
 
 export async function reconcileConnectionsPage(fetchConnections, targetPage) {
@@ -589,6 +512,7 @@ export function parseQuotaData(provider, data) {
               total: quota.total || 0,
               remaining: quota.remaining,
               resetAt: quota.resetAt || null,
+              runway: quota.runway || null,
             });
           });
         }
@@ -692,6 +616,7 @@ export function parseQuotaData(provider, data) {
               remaining: quota.remaining !== undefined ? quota.remaining : Math.max(0, (quota.total || 100) - (quota.used || 0)),
               remainingPercentage: quota.remainingPercentage !== undefined ? quota.remainingPercentage : calculatePercentage(quota.used, quota.total),
               resetAt: quota.resetAt || null,
+              runway: quota.runway || null,
             });
           });
         }
@@ -825,6 +750,7 @@ export function parseQuotaData(provider, data) {
               remainingPercentage: quota.remainingPercentage,
               isCreditBalance: quota.isCreditBalance ?? true,
               currency: quota.currency || (name.includes("(") ? name.slice(name.indexOf("(") + 1, name.indexOf(")")) : "USD"),
+              runway: quota.runway || null,
             });
           });
         }
@@ -948,6 +874,9 @@ export function parseQuotaData(provider, data) {
               percentageIsUsed: quota.percentageIsUsed === true,
               resetAt: quota.resetAt || null,
               emptyMessage: quota.emptyMessage || null,
+              ...(quota.isCreditBalance ? { isCreditBalance: true, currency: quota.currency || "USD" } : {}),
+              ...(quota.unit ? { unit: quota.unit } : {}),
+              runway: quota.runway || null,
             });
           });
         }
@@ -1031,6 +960,8 @@ export function getAccountHeadline(provider, quotaEntry) {
       windowLabel: pick === weekly ? "this week" : pick === session ? "this session" : null,
       resetAt: pick.resetsAt || null,
       unlimited: false,
+      runway: pick.runway || null,
+      credit: null,
     };
   }
 
@@ -1040,7 +971,14 @@ export function getAccountHeadline(provider, quotaEntry) {
   const agents = quotas.length === 1 && AGENT_PATTERN.test(quotas[0].name || "") ? quotas[0] : null;
   if (agents) return { agents: { running: Number(agents.used) || 0, max: Number(agents.total) || 0 }, percentLeft: 100, windowLabel: null, resetAt: null, unlimited: false };
 
+  const credits = quotas.filter((quota) => quota.isCreditBalance === true);
+  if (credits.length === quotas.length) {
+    const [balance] = credits.sort((a, b) => b.total - a.total);
+    return { percentLeft: null, windowLabel: null, resetAt: null, unlimited: false, runway: balance.runway || null, credit: { amount: balance.total, currency: balance.currency || "USD" } };
+  }
+
   const candidates = quotas
+    .filter((quota) => quota.emptyMessage !== "Live" && quota.isCreditBalance !== true)
     .map((quota) => ({ quota, percentLeft: getQuotaPercentLeft(quota) }))
     .filter((entry) => entry.percentLeft !== null);
 
@@ -1056,8 +994,12 @@ export function getAccountHeadline(provider, quotaEntry) {
     windowLabel: windowLabelForName(pick.quota.name),
     resetAt: pick.quota.resetAt || null,
     unlimited: false,
+    runway: pick.quota.runway || null,
+    credit: null,
   };
 }
+
+export const formatCredit = ({ amount, currency }) => (currency === "USD" ? formatUsd(amount) : `${Number(amount).toFixed(2)} ${currency}`);
 
 export function formatResetWhen(resetAt, now = Date.now()) {
   if (!resetAt) return null;
@@ -1070,13 +1012,3 @@ export function formatResetWhen(resetAt, now = Date.now()) {
   return `${weekday} ${hours}:${minutes}`;
 }
 
-export function getEarliestResetTime(quotaEntry) {
-  const times = (quotaEntry?.quotas || [])
-    .map((quota) => (quota.resetAt ? new Date(quota.resetAt).getTime() : Number.POSITIVE_INFINITY))
-    .filter((time) => Number.isFinite(time));
-  const limitTimes = (quotaEntry?.raw?.limits || [])
-    .map((limit) => (limit.resetsAt ? new Date(limit.resetsAt).getTime() : Number.POSITIVE_INFINITY))
-    .filter((time) => Number.isFinite(time));
-  const all = [...times, ...limitTimes];
-  return all.length ? Math.min(...all) : Number.POSITIVE_INFINITY;
-}

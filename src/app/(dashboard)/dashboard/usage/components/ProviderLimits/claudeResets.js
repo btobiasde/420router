@@ -28,6 +28,12 @@ export function grantState(g, now = Date.now()) {
   return { label: g.useRequiresLimit ? "Only at limit" : "Unavailable", tone: "text-warning" };
 }
 
+export function openGrants(resetCredits, now = Date.now()) {
+  return (resetCredits?.grants || []).filter((g) => Number(g.resetsLeft) > 0 && !g.paused
+    && !(g.endsAt && new Date(g.endsAt).getTime() <= now)
+    && !(g.startsAt && new Date(g.startsAt).getTime() > now));
+}
+
 export function usableGrants(resetCredits, now = Date.now()) {
   return (resetCredits?.grants || []).filter((g) => isGrantUsable(g, now));
 }

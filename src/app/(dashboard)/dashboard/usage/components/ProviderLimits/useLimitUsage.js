@@ -1,0 +1,34 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+
+const REFRESH_MS = 60 * 1000;
+const USAGE_URL = "/api/limits/usage";
+const EMPTY = { providers: {}, rules: [], speed: {} };
+
+export default function useLimitUsage() {
+  const [data, setData] = useState(() => peekJson(USAGE_URL) || EMPTY);
+  const [status, setStatus] = useState(() => (peekJson(USAGE_URL) ? "ready" : "loading"));
+
+  const reload = useCallback(async () => {
+    try {
+      const response = await fetch(USAGE_URL);
+      const body = await response.json();
+      if (!response.ok || !body.success) throw new Error(body.message);
+      primeJson(USAGE_URL, body.data);
+      setData(body.data);
+      setStatus("ready");
+    } catch {
+      setStatus((current) => (current === "ready" ? current : "error"));
+    }
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const timer = setInterval(() => { if (!document.hidden) reload(); }, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [reload]);
+
+  return { ...data, status, reload };
+}

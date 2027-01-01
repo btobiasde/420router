@@ -5,8 +5,8 @@
  * parameter and always defaulted to "All providers". The dropdown selection
  * updated only local state and did not update the URL.
  *
- * Fix: ProviderLimits initializes providerFilter from useSearchParams and
- * wraps setProviderFilter to call router.replace when the filter changes.
+ * Fix: ProviderLimits reads the chosen provider from useSearchParams and
+ * selectProvider writes it back to the URL.
  *
  * Because ProviderLimits is a JSX file we cannot import it in Vitest without
  * a full Next.js setup. We verify the source text instead.
@@ -35,15 +35,15 @@ describe("ProviderLimits — URL ?provider= sync (#4217)", () => {
     expect(src).toContain("usePathname");
   });
 
-  it("initializes providerFilter from searchParams.get('provider')", () => {
+  it("initializes the chosen provider from searchParams.get('provider')", () => {
     expect(src).toMatch(/searchParams.*get.*provider/);
   });
 
-  it("calls router.replace when provider filter changes", () => {
-    expect(src).toContain("router.replace");
+  it("updates the URL without a server round trip when the provider changes", () => {
+    expect(src).toContain("history.replaceState");
   });
 
-  it("removes ?provider from URL when 'all' is selected", () => {
+  it("removes ?provider from URL when no provider is chosen", () => {
     expect(src).toContain("params.delete");
   });
 

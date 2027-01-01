@@ -4,8 +4,13 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import Badge from "@/shared/components/Badge";
-import QuotaTable from "./QuotaTable";
-import ClaudeLimitsPanel from "./ClaudeLimitsPanel";
+import LimitsSkeleton, { LIMITS_TEXT, LIMITS_TITLE } from "./LimitsSkeleton";
+import OverallStatus from "./OverallStatus";
+import ProviderDetail from "./ProviderDetail";
+import ProviderList from "./ProviderList";
+import { buildAccount, buildProvider, overallStatus, sortProviders } from "./limitsModel";
+import useLimitUsage from "./useLimitUsage";
+import { formatCredit } from "./runwayParts";
 import { clearsLabel, isGrantUsable } from "./claudeResets";
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
@@ -16,8 +21,6 @@ import {
   getHiddenQuotaRows,
   getQuotaVisibilityKey,
   getConnectionLabel,
-  getConnectionQuotaRemaining,
-  sortVisibleConnections,
   buildLoadingState,
   filterQuotaStateByConnections,
   getConnectionsEmptyMessage,
@@ -25,9 +28,7 @@ import {
   getConnectionsPaginationSummary,
   getSafePagination,
   getSafeTotals,
-  shouldResetPage,
   getPaginationPageValue,
-  getProviderOptions,
   reconcileConnectionsPage,
   getQuotaCache,
   setQuotaCache,
@@ -40,22 +41,25 @@ import {
   CONNECTIONS_PAGE_SIZE,
   ACCOUNT_PAGE_SIZE_OPTIONS,
   ACCOUNT_PAGE_SIZE_MAX,
-  ACCOUNT_FILTER_OPTIONS,
   getAccountHeadline,
   formatResetWhen,
-  getEarliestResetTime,
 } from "./utils";
-import Card from "@/shared/components/Card";
-import { Button, ConfirmModal, EmptyState, Modal, Select, Skeleton, Spinner } from "@/shared/components/ui";
+import { Button, ConfirmModal, EmptyState, Modal, PageHeader, Select, Skeleton, Spinner } from "@/shared/components/ui";
 import { useNotificationStore } from "@/store/notificationStore";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import lazyDialog from "@/shared/components/lazyDialog";
+import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { rememberNodeIcons } from "@/shared/utils/providerIcon";
 import RowMenu from "@/shared/components/RowMenu";
 import ScheduleBadge from "@/shared/components/ScheduleBadge";
 
 const EditConnectionModal = lazyDialog(() => import("@/shared/components/EditConnectionModal"));
 const AccountScheduleModal = lazyDialog(() => import("@/shared/components/AccountScheduleModal"));
+const loadRuleModal = () => import("./LimitRuleModal");
+const loadSpeedModal = () => import("./SpeedModal");
+const LimitRuleModal = lazyDialog(loadRuleModal);
+const SpeedModal = lazyDialog(loadSpeedModal);
 const AutoPingScheduleModal = lazyDialog(() => import("@/app/(dashboard)/dashboard/providers/[id]/AutoPingScheduleModal"));
 
 // Maps the stored providerSpecificData.authMethod to a human label for Kiro.
@@ -70,14 +74,23 @@ const KIRO_METHOD_LABELS = {
   api_key: "API Key",
 };
 
+const NODES_URL = "/api/provider-nodes";
+const VIEW_KEY = "limits/view";
+const STORED_QUOTA_MAX_AGE_MS = 60 * 60 * 1000;
+const FIRST_LOAD_MAX_MS = 4000;
+const DESKTOP_QUERY = "(min-width: 1024px)";
+
+const nodeNamesOf = (data) => Object.fromEntries((data?.nodes || []).filter((node) => node?.id && node?.name).map((node) => [node.id, node.name]));
+
+function storedQuotas(list) {
+  const stored = getQuotaCache();
+  const oldest = Date.now() - STORED_QUOTA_MAX_AGE_MS;
+  return Object.fromEntries(list.filter(({ id }) => Date.parse(stored[id]?.cachedAt || "") > oldest).map(({ id }) => [id, stored[id]]));
+}
+
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",
   codex: "codexAutoPing",
-};
-
-const AUTO_PING_TOOLTIPS = {
-  claude: "When your 5h quota runs out, auto-sends a request the moment it resets so a new window starts right away.",
-  codex: "Auto-starts the next 5h Codex window after reset by sending a tiny request. Consumes a small amount of quota.",
 };
 
 function kiroMethodLabel(conn) {
@@ -177,8 +190,9 @@ export default function ProviderLimits() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [connections, setConnections] = useState([]);
-  const [quotaData, setQuotaData] = useState({});
+  const [known] = useState(() => peekJson(VIEW_KEY) || null);
+  const [connections, setConnections] = useState(known?.connections || []);
+  const [quotaData, setQuotaData] = useState(known?.quotaData || {});
   const [loading, setLoading] = useState({});
   const [errors, setErrors] = useState({});
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -186,11 +200,12 @@ export default function ProviderLimits() {
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [hoursConnection, setHoursConnection] = useState(null);
   const [bulkConfirm, setBulkConfirm] = useState(null);
-  const [lastUpdated, setLastUpdated] = useState(null);
   const [hasHydratedAutoRefresh, setHasHydratedAutoRefresh] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [countdown, setCountdown] = useState(60);
-  const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const [connectionsLoading, setConnectionsLoading] = useState(!known);
+  const [waited, setWaited] = useState(false);
+  const [settled, setSettled] = useState(Boolean(known));
   const [deletingId, setDeletingId] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
   const [resettingLimitId, setResettingLimitId] = useState(null);
@@ -198,35 +213,30 @@ export default function ProviderLimits() {
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
-  const [nodeNames, setNodeNames] = useState({});
+  const [nodeNames, setNodeNames] = useState(() => { const nodes = peekJson(NODES_URL); return nodes ? nodeNamesOf(nodes) : null; });
   const [proxyPools, setProxyPools] = useState([]);
-  // Initialize providerFilter from URL ?provider= param so the page
-  // can be bookmarked / deep-linked to a specific provider (#4217).
-  const [providerFilter, _setProviderFilter] = useState(
-    () => searchParams?.get("provider") || "all"
-  );
-  const [collapsedGroups, setCollapsedGroups] = useState({ off: true, nodata: true });
-  // Wrapper: keeps URL in sync with the selected provider so the view can be
-  // bookmarked. Replaces the URL without adding to browser history.
-  const setProviderFilter = useCallback((value) => {
-    _setProviderFilter(value);
-    try {
-      const params = new URLSearchParams(searchParams?.toString() || "");
-      if (value === "all") {
-        params.delete("provider");
-      } else {
-        params.set("provider", value);
-      }
-      const newUrl = params.toString() ? `${pathname}?${params.toString()}` : pathname;
-      router.replace(newUrl, { scroll: false });
-    } catch { /* non-fatal: URL sync is best-effort */ }
-  }, [pathname, router, searchParams]);
-  const [providerOptions, setProviderOptions] = useState([]);
-  const [accountFilter, setAccountFilter] = useState("all");
-  const [quotaSortMode, setQuotaSortMode] = useState("default");
+  const [picked, setPicked] = useState(() => searchParams?.get("provider") || null);
+  const [pinned, setPinned] = useState(null);
+  const [showOff, setShowOff] = useState(false);
+  const limitUsage = useLimitUsage();
+  const [ruleTarget, setRuleTarget] = useState(null);
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [speedTarget, setSpeedTarget] = useState(null);
+  const listScroll = useRef(0);
+  const selectProvider = useCallback((provider) => {
+    setPicked(provider);
+    const region = document.querySelector(".app-scroll-region");
+    if (region && !window.matchMedia(DESKTOP_QUERY).matches) {
+      if (provider) listScroll.current = region.scrollTop;
+      requestAnimationFrame(() => region.scrollTo({ top: provider ? 0 : listScroll.current }));
+    }
+    const params = new URLSearchParams(searchParams?.toString() || "");
+    if (provider) params.set("provider", provider);
+    else params.delete("provider");
+    const query = params.toString();
+    window.history.replaceState(null, "", query ? `${pathname}?${query}` : pathname);
+  }, [pathname, searchParams]);
   const [quotaVisibility, setQuotaVisibility] = useState({});
-  const [expiringFirst, setExpiringFirst] = useState(false);
-  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [bulkToggling, setBulkToggling] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(CONNECTIONS_PAGE_SIZE);
@@ -239,7 +249,7 @@ export default function ProviderLimits() {
     total: 0,
     totalPages: 1,
   });
-  const [totals, setTotals] = useState({
+  const [totals, setTotals] = useState(known?.totals || {
     eligibleConnections: 0,
     providerFilteredConnections: 0,
   });
@@ -254,13 +264,9 @@ export default function ProviderLimits() {
         const params = new URLSearchParams({
           page: String(targetPage),
           pageSize: String(pageSize),
-          accountStatus: accountFilter,
+          accountStatus: "all",
           sort: "priority",
         });
-
-        if (providerFilter !== "all") {
-          params.set("provider", providerFilter);
-        }
 
         const response = await fetch(
           `/api/providers/client?${params.toString()}`,
@@ -273,7 +279,6 @@ export default function ProviderLimits() {
         const nextTotals = getSafeTotals(data.totals, connectionList.length);
 
         setConnections(connectionList);
-        setProviderOptions(getProviderOptions(data.providerOptions));
         setPagination(nextPagination);
         setTotals(nextTotals);
         setPage(getPaginationPageValue(data.pagination, targetPage));
@@ -281,13 +286,12 @@ export default function ProviderLimits() {
       } catch (error) {
         console.error("Error fetching connections:", error);
         setConnections([]);
-        setProviderOptions([]);
         setPagination({ page: 1, pageSize, total: 0, totalPages: 1 });
         setTotals({ eligibleConnections: 0, providerFilteredConnections: 0 });
         return [];
       }
     },
-    [accountFilter, expiringFirst, page, pageSize, providerFilter],
+    [page, pageSize],
   );
 
   // Fetch quota for a specific connection
@@ -359,7 +363,6 @@ export default function ProviderLimits() {
   const refreshProvider = useCallback(
     async (connectionId, provider) => {
       await fetchQuota(connectionId, provider, { force: true });
-      setLastUpdated(new Date());
     },
     [fetchQuota],
   );
@@ -390,7 +393,6 @@ export default function ProviderLimits() {
         }
 
         await fetchQuota(connectionId, provider, { force: true });
-        setLastUpdated(new Date());
       } catch (error) {
         setErrors((prev) => ({ ...prev, [connectionId]: error.message || "Failed to reset limit" }));
       } finally {
@@ -581,7 +583,6 @@ export default function ProviderLimits() {
           .map((conn) => fetchQuota(conn.id, conn.provider)),
       );
 
-      setLastUpdated(new Date());
     } catch (error) {
       console.error("Error refreshing all providers:", error);
     } finally {
@@ -591,23 +592,19 @@ export default function ProviderLimits() {
 
   useEffect(() => {
     const initializeData = async () => {
-      setConnectionsLoading(true);
       const visibleConnections = await fetchConnections(page);
-      setConnectionsLoading(false);
-
-      // Always fetch fresh quota on mount, no cache display
       setLoading(buildLoadingState(visibleConnections));
       setErrors((prev) =>
         filterQuotaStateByConnections(prev, visibleConnections),
       );
-      setQuotaData((prev) =>
-        filterQuotaStateByConnections(prev, visibleConnections),
-      );
+      setQuotaData((prev) => ({ ...storedQuotas(visibleConnections), ...filterQuotaStateByConnections(prev, visibleConnections) }));
+
+      setConnectionsLoading(false);
 
       await Promise.all(
         visibleConnections.map((conn) => fetchQuota(conn.id, conn.provider)),
       );
-      setLastUpdated(new Date());
+      setSettled(true);
     };
 
     initializeData();
@@ -642,15 +639,25 @@ export default function ProviderLimits() {
 
   // Compatible provider nodes: show their display name instead of the node id.
   useEffect(() => {
-    fetch("/api/provider-nodes", { cache: "no-store" })
+    fetch(NODES_URL, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!Array.isArray(data?.nodes)) return;
-        const map = {};
-        for (const node of data.nodes) if (node?.id && node?.name) map[node.id] = node.name;
-        setNodeNames(map);
+        if (data) {
+          rememberNodeIcons(data.nodes);
+          primeJson(NODES_URL, data);
+        }
+        setNodeNames((current) => (data ? nodeNamesOf(data) : current || {}));
       })
-      .catch(() => {});
+      .catch(() => setNodeNames((current) => current || {}));
+  }, []);
+
+  useEffect(() => {
+    if (!connectionsLoading) primeJson(VIEW_KEY, { connections, quotaData, totals });
+  }, [connections, connectionsLoading, quotaData, totals]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), FIRST_LOAD_MAX_MS);
+    return () => clearTimeout(timer);
   }, []);
 
   const handleSaveAutoPing = useCallback(async (connectionId, provider, { reactive, schedule }) => {
@@ -818,24 +825,81 @@ export default function ProviderLimits() {
     };
   }, [autoRefresh, refreshAll, hasHydratedAutoRefresh]);
 
-  const sortedConnections = useMemo(
-    () =>
-      sortVisibleConnections(
-        connections,
-        quotaData,
-        expiringFirst,
-        providerFilter,
-        quotaSortMode,
-      ).sort((a, b) => Number(a.isActive === false) - Number(b.isActive === false)),
-    [connections, quotaData, expiringFirst, providerFilter, quotaSortMode],
-  );
+  const activeConnections = useMemo(() => connections.filter((conn) => conn.isActive !== false), [connections]);
+  const inactiveConnections = useMemo(() => connections.filter((conn) => conn.isActive === false), [connections]);
+
+  const providers = useMemo(() => {
+    const groups = Map.groupBy(activeConnections, (conn) => conn.provider);
+    return sortProviders([...groups].map(([provider, list]) => ({
+      ...buildProvider({
+        provider,
+        label: providerLabel(provider, nodeNames),
+        accounts: list.map((conn) => {
+          const entry = quotaData[conn.id] || null;
+          const quotas = (entry?.quotas || []).filter((quota) => quota.name !== "error");
+          return buildAccount(conn, {
+            entry,
+            quotas: filterQuotasByVisibility(provider, quotas, quotaVisibility),
+            hidden: getHiddenQuotaRows(provider, quotas, quotaVisibility),
+            loading: Boolean(loading[conn.id]),
+            error: errors[conn.id] || null,
+          });
+        }),
+      }),
+      iconSrc: `/providers/${provider}.png`,
+    })));
+  }, [activeConnections, errors, loading, nodeNames, quotaData, quotaVisibility]);
+
+  const overall = useMemo(() => overallStatus(providers), [providers]);
+  const firstLoad = connectionsLoading || nodeNames === null || (!settled && !waited && overall.loading);
+  useEffect(() => {
+    if (firstLoad) return;
+    loadSpeedModal();
+    loadRuleModal();
+  }, [firstLoad]);
+  const ruleCounts = useMemo(() => Object.fromEntries(providers.map(({ provider }) => [provider, limitUsage.rules.filter((rule) => rule.provider === provider).length])), [limitUsage.rules, providers]);
+  const firstProvider = !overall.loading && providers.length > 0 ? providers[0].provider : null;
+  useEffect(() => {
+    if (firstProvider) setPinned((current) => current || firstProvider);
+  }, [firstProvider]);
+  const openProvider = providers.find((item) => item.provider === picked) || null;
+  const shownProvider = openProvider || providers.find((item) => item.provider === pinned) || providers[0] || null;
+  const shownRules = limitUsage.rules.filter((rule) => rule.provider === shownProvider?.provider);
+
+  const changeRule = async (request) => {
+    setRuleBusy(true);
+    try {
+      const response = await request;
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.success) return body.message || "Could not save the rule";
+      await limitUsage.reload();
+      setRuleTarget(null);
+      return null;
+    } catch {
+      return "Could not reach the router";
+    } finally {
+      setRuleBusy(false);
+    }
+  };
+
+  const saveRule = async (rule) => {
+    const message = await changeRule(fetch("/api/limits/rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rule) }));
+    if (!message) notify.success(`Rule for ${rule.model} saved. It applies from the next request.`);
+    return message;
+  };
+
+  const removeRule = async ({ provider, model }) => {
+    const message = await changeRule(fetch(`/api/limits/rules?${new URLSearchParams({ provider, model })}`, { method: "DELETE" }));
+    if (message) notify.error(message);
+    else notify.success(`Rule for ${model} removed.`);
+  };
 
   // Connection is depleted when any quota entry hit the threshold
   const isConnectionDepleted = (conn) => {
     const quotas = quotaData[conn.id]?.quotas;
     if (!quotas?.length) return false;
     return quotas.some((q) => {
-      if (!q.total || q.total <= 0) return false;
+      if (!q.total || q.total <= 0 || q.emptyMessage === "Live") return false;
       return calculatePercentage(q.used, q.total) <= DEPLETED_QUOTA_THRESHOLD;
     });
   };
@@ -864,26 +928,22 @@ export default function ProviderLimits() {
     [bulkToggling, fetchConnections, page],
   );
 
-  const depletedIds = sortedConnections.filter((c) => (c.isActive ?? true) && isConnectionDepleted(c)).map((c) => c.id);
-  const availableIds = sortedConnections
+  const depletedIds = connections.filter((c) => (c.isActive ?? true) && isConnectionDepleted(c)).map((c) => c.id);
+  const availableIds = connections
     .filter((c) => !(c.isActive ?? true) && quotaData[c.id]?.quotas?.length > 0 && !isConnectionDepleted(c))
     .map((c) => c.id);
 
-  const selectedProviderLabel =
-    providerFilter === "all" ? "All providers" : providerLabel(providerFilter, nodeNames);
   const hasEligibleConnections = totals.eligibleConnections > 0;
-  const hasVisibleConnections = sortedConnections.length > 0;
-  const emptyState = getConnectionsEmptyMessage(
-    totals,
-    providerFilter,
-    accountFilter,
-  );
+  const emptyState = getConnectionsEmptyMessage(totals, "all", "all");
   const connectionsPageSummary = getConnectionsPaginationSummary(pagination);
   const isCustomPageSize = !ACCOUNT_PAGE_SIZE_OPTIONS.includes(pageSize);
   const pageSizeLabel = getPageSizeLabel(pageSize, isCustomPageSize);
 
-  if (!connectionsLoading && !hasEligibleConnections) {
+  if (firstLoad) return <LimitsSkeleton />;
+
+  if (!hasEligibleConnections) {
     return (
+      <PageHeader title={LIMITS_TITLE} description={LIMITS_TEXT}>
       <EmptyState
         icon="cloud_off"
         title="No providers connected"
@@ -891,163 +951,57 @@ export default function ProviderLimits() {
         actionLabel="Open providers"
         onAction={() => router.push("/dashboard/providers")}
       />
+      </PageHeader>
     );
   }
 
-  if (!connectionsLoading && !hasVisibleConnections) {
+  if (!connections.length) {
     return (
+      <PageHeader title={LIMITS_TITLE} description={LIMITS_TEXT}>
       <EmptyState
         icon={emptyState.icon}
         title={emptyState.title}
         description={emptyState.description}
       />
+      </PageHeader>
     );
   }
 
-  const remainingOf = (conn) => {
-    const headline = getAccountHeadline(conn.provider, quotaData[conn.id]);
-    if (!headline) return null;
-    return headline.unlimited ? 100 : headline.percentLeft;
-  };
-
-  const activeWithData = [];
-  const inactiveConnections = [];
-  const noDataConnections = [];
-
-  for (const conn of sortedConnections) {
-    if (conn.isActive === false) {
-      inactiveConnections.push(conn);
-      continue;
-    }
-    const quota = quotaData[conn.id];
-    const isLoading = Boolean(loading[conn.id]);
-    const error = errors[conn.id];
-    const rawQuotas = (quota?.quotas || []).filter((row) => !(row.name === "error" && row.message));
-    const claudeLimits = conn.provider === "claude" && quota?.raw?.limits?.length;
-    const missing = error || (quota?.message && !rawQuotas.length) || (!claudeLimits && rawQuotas.length === 0);
-    if (!isLoading && missing) {
-      noDataConnections.push(conn);
-      continue;
-    }
-    activeWithData.push(conn);
-  }
-
-  activeWithData.sort((a, b) => {
-    const loadingDiff = Number(Boolean(loading[a.id])) - Number(Boolean(loading[b.id]));
-    if (loadingDiff !== 0) return loadingDiff;
-    if (expiringFirst) {
-      const resetDiff = getEarliestResetTime(quotaData[a.id]) - getEarliestResetTime(quotaData[b.id]);
-      if (resetDiff !== 0) return resetDiff;
-    }
-    const remainingA = remainingOf(a);
-    const remainingB = remainingOf(b);
-    if (remainingA === remainingB) return 0;
-    if (remainingA === null) return 1;
-    if (remainingB === null) return -1;
-    return remainingA - remainingB;
-  });
-
-  const toggleGroup = (key) => setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-
-  const renderHeadline = (conn, quota, isLoading, error, isInactive) => {
-    if (isLoading) return <Skeleton className="h-5 w-56 max-w-full" />;
-    const headline = getAccountHeadline(conn.provider, quota);
-    if (!headline) {
-      const text = isInactive ? "Account is switched off" : error || quota?.message ? "Could not load usage" : "No quota data";
-      return (
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <p className="min-w-0 truncate text-[13px] text-muted" title={error || quota?.message || undefined}>{text}</p>
-          {!isInactive && (error || quota?.message) ? (
-            <Button size="xs" variant="secondary" onClick={() => refreshProvider(conn.id, conn.provider)}>Retry</Button>
-          ) : null}
-        </div>
-      );
-    }
-    if (headline.agents) {
-      return <p className="min-w-0 text-[15px] leading-6 text-foreground"><span className="font-semibold tabular-nums">{headline.agents.running} of {headline.agents.max}</span> agents running</p>;
-    }
-    const resetWhen = formatResetWhen(headline.resetAt);
-    const tone = headline.unlimited
-      ? "text-foreground"
-      : headline.percentLeft > 70
-        ? "text-highlight"
-        : headline.percentLeft >= 30
-          ? "text-warning"
-          : "text-danger";
-    return (
-      <p className="min-w-0 text-[15px] leading-6 text-foreground">
-        <span className={`font-semibold tabular-nums ${tone}`}>
-          {headline.unlimited ? "Unlimited" : `${headline.percentLeft}% left`}
-        </span>
-        {headline.windowLabel ? <span> {headline.windowLabel}</span> : null}
-        {resetWhen ? <span className="text-muted">, resets {resetWhen}</span> : null}
-      </p>
-    );
-  };
-
-  const renderCard = (conn) => {
-    const quota = quotaData[conn.id];
-    const isLoading = loading[conn.id];
-    const error = errors[conn.id];
-    const isInactive = conn.isActive === false;
+  const accountMenu = (conn, rowBusy) => {
     const isCodex = conn.provider === "codex";
-    const claudeReset = conn.provider === "claude" ? quota?.raw?.resetCredits : null;
-    const resetLabel = isCodex ? "Codex reset credit" : "Claude limit reset";
-    const resetCreditCount = getCodexResetCreditCount(quota);
-    const isResettingLimit = resettingLimitId === conn.id;
-    const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
-    const rawQuotas = (quota?.quotas || []).filter((row) => !(row.name === "error" && row.message));
-    const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
-    const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
+    const claudeReset = conn.provider === "claude" ? quotaData[conn.id]?.raw?.resetCredits : null;
     const canAutoPing = Boolean(AUTO_PING_SETTINGS_KEYS[conn.provider]) && conn.authType === "oauth";
     const pingConfig = autoPingConfigs[conn.provider] || {};
     const autoPingOn = pingConfig.connections?.[conn.id] === true || pingConfig.schedules?.[conn.id]?.enabled === true;
-    const claudeLimits = conn.provider === "claude" && quota?.raw?.limits?.length;
-    const hasData = !isLoading && !error && !(quota?.message && !rawQuotas.length) && (claudeLimits || rawQuotas.length > 0);
-
     return (
-      <Card
-        key={conn.id}
-        padding="none"
-        className={`min-w-0 ${isInactive ? "opacity-60" : ""}`}
-      >
-        <div className="border-b border-w-8 px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden bg-w-5">
-                <ProviderIcon
-                  src={`/providers/${conn.provider}.png`}
-                  alt={conn.provider}
-                  size={32}
-                  className="object-contain"
-                  fallbackText={conn.provider?.slice(0, 2).toUpperCase() || "PR"}
-                />
-              </div>
-              <div className="min-w-0">
-                <h3 className="truncate text-[13px] font-medium text-foreground">
-                  {providerLabel(conn.provider, nodeNames)}
-                </h3>
-                {getConnectionLabel(conn) ? (
-                  <p className="truncate text-[12px] text-muted">
-                    {getConnectionLabel(conn)}
-                  </p>
-                ) : null}
-                {getConnectionSecondaryLabel(conn) ? (
-                  <p className="truncate text-[11px] text-faint">
-                    {getConnectionSecondaryLabel(conn)}
-                  </p>
-                ) : null}
-                {!isInactive && conn.scheduleState && <div className="mt-1"><ScheduleBadge state={conn.scheduleState} /></div>}
-                {conn.provider === "kiro" && (
-                  <div className="mt-1 flex flex-wrap items-center gap-1">
+      <RowMenu
+        label={`More actions for ${getConnectionLabel(conn) || providerLabel(conn.provider, nodeNames)}`}
+        disabled={rowBusy}
+        items={[
+          { label: "Usage hours", icon: "schedule", onClick: () => setHoursConnection(conn), active: conn.usageSchedule?.enabled === true },
+          canAutoPing && { label: "Auto-ping", icon: "bolt", onClick: () => setScheduleConnection(conn), active: autoPingOn },
+          (isCodex || claudeReset) && { label: "Limit resets", icon: "restart_alt", onClick: () => (isCodex ? handleViewCodexResetCredits(conn) : handleViewClaudeResets(conn, claudeReset)) },
+          { label: "Edit", icon: "edit", onClick: () => { setSelectedConnection(conn); setShowEditModal(true); } },
+          { label: "Delete", icon: "delete", onClick: () => setDeleteConfirmId(conn.id), danger: true },
+        ]}
+      />
+    );
+  };
+
+  const renderAccountBadges = (conn) => {
+    const secondary = getConnectionSecondaryLabel(conn);
+    return (
+      <>
+        {secondary && <span className="min-w-0 truncate text-[12px] text-muted" title={secondary}>{secondary}</span>}
+        {conn.scheduleState && <ScheduleBadge state={conn.scheduleState} />}
+        {conn.provider === "kiro" && (
+                  <span className="flex flex-wrap items-center gap-1">
                     <Badge size="sm">{kiroMethodLabel(conn)}</Badge>
                     {kiroRegion(conn) && <Badge size="sm">{kiroRegion(conn)}</Badge>}
                     <Badge
                       size="sm"
                       variant={
-                        isInactive
-                          ? "neutral"
-                          : conn.testStatus === "active" || conn.testStatus === "success"
+                        conn.testStatus === "active" || conn.testStatus === "success"
                             ? "success"
                             : conn.testStatus === "error" || conn.testStatus === "expired" || conn.testStatus === "unavailable"
                               ? "danger"
@@ -1055,7 +1009,7 @@ export default function ProviderLimits() {
                       }
                       dot
                     >
-                      {isInactive ? "disabled" : conn.testStatus || "unknown"}
+                      {conn.testStatus || "unknown"}
                     </Badge>
                     {conn.providerSpecificData?.profileArn && (
                       <button
@@ -1072,227 +1026,52 @@ export default function ProviderLimits() {
                         </code>
                       </button>
                     )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              {(isCodex || claudeReset) && (
-                <>
-                  <Tooltip
-                    text={
-                      resetCreditCount > 0
-                        ? claudeReset
-                          ? `${resetCreditCount} reset${resetCreditCount === 1 ? "" : "s"} available - choose which one to use`
-                          : `Use one ${resetLabel}. Available: ${resetCreditCount}`
-                        : `No ${resetLabel}s available`
-                    }
-                  >
-                    <button
-                      type="button"
-                      onClick={() => (claudeReset
-                        ? handleViewClaudeResets(conn, claudeReset)
-                        : setResetConfirmState({ connection: conn, resetCreditCount }))}
-                      disabled={resetCreditCount <= 0 || isLoading || rowBusy}
-                      aria-label={
-                        resetCreditCount > 0
-                          ? `Use one ${resetLabel}. ${resetCreditCount} available.`
-                          : `No ${resetLabel}s available`
-                      }
-                      className={`flex h-8 min-w-10 items-center justify-center gap-1 border px-2 font-mono text-[11px] tabular-nums transition-[background-color,border-color,color,opacity] duration-150 ease-terminal disabled:cursor-not-allowed disabled:opacity-60 ${
-                        resetCreditCount > 0
-                          ? "border-highlight-border bg-highlight-soft text-highlight hover:bg-w-10"
-                          : "border-w-10 bg-surface-2 text-muted"
-                      }`}
-                    >
-                      {isResettingLimit ? (
-                        <Spinner size="sm" />
-                      ) : (
-                        <span className="material-symbols-outlined text-[15px]">restart_alt</span>
-                      )}
-                      <span>{resetCreditCount}</span>
-                    </button>
-                  </Tooltip>
-                  <Tooltip text={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}>
-                    <button
-                      type="button"
-                      onClick={() => (isCodex ? handleViewCodexResetCredits(conn) : handleViewClaudeResets(conn, claudeReset))}
-                      disabled={isLoading || rowBusy}
-                      aria-label={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}
-                      className="flex size-8 items-center justify-center border border-w-10 text-muted transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span className="material-symbols-outlined text-[17px]">schedule</span>
-                    </button>
-                  </Tooltip>
-                </>
-              )}
-              <Tooltip text="Refresh quota">
-                <button
-                  type="button"
-                  onClick={() => refreshProvider(conn.id, conn.provider)}
-                  disabled={isLoading || rowBusy}
-                  aria-label="Refresh quota"
-                  className="flex size-8 items-center justify-center text-muted transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-5 hover:text-foreground disabled:opacity-50"
-                >
-                  {isLoading ? (
-                    <Spinner size="sm" className="text-muted" />
-                  ) : (
-                    <span className="material-symbols-outlined text-[18px] text-muted">refresh</span>
-                  )}
-                </button>
-              </Tooltip>
-              <RowMenu
-                label={`More actions for ${getConnectionLabel(conn) || providerLabel(conn.provider, nodeNames)}`}
-                disabled={rowBusy}
-                items={[
-                  { label: "Usage hours", icon: "schedule", onClick: () => setHoursConnection(conn), active: conn.usageSchedule?.enabled === true },
-                  canAutoPing && { label: "Auto-ping", icon: "bolt", onClick: () => setScheduleConnection(conn), active: autoPingOn },
-                  { label: "Edit", icon: "edit", onClick: () => { setSelectedConnection(conn); setShowEditModal(true); } },
-                  { label: "Delete", icon: "delete", onClick: () => setDeleteConfirmId(conn.id), danger: true },
-                ]}
-              />
-              <div
-                className="inline-flex items-center pl-0.5"
-                title={
-                  (conn.isActive ?? true)
-                    ? "Disable connection"
-                    : "Enable connection"
-                }
-              >
-                <Toggle
-                  size="sm"
-                  aria-label={`Use ${getConnectionLabel(conn) || providerLabel(conn.provider, nodeNames)}`}
-                  checked={conn.isActive ?? true}
-                  disabled={rowBusy}
-                  onChange={(nextActive) =>
-                    handleToggleConnectionActive(conn.id, nextActive)
-                  }
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="border-b border-w-8 px-4 py-2.5">
-          {renderHeadline(conn, quota, isLoading, error, isInactive)}
-        </div>
-
-        {isLoading && (
-          <div className="flex flex-col gap-2 px-4 py-3">
-            <Skeleton className="h-3 w-1/3" />
-            <Skeleton className="h-1.5 w-full" />
-            <Skeleton className="h-1.5 w-2/3" />
-          </div>
+          </span>
         )}
-
-        {hasData && (
-          <div className="px-2 py-1.5">
-            {claudeLimits ? (
-              <ClaudeLimitsPanel
-                limits={quota.raw.limits}
-                resetCredits={quota.raw.resetCredits}
-                weeklyBreakdown={quota.raw.weeklyBreakdown}
-                usageCaps={quota.raw.usageCaps}
-                usageCapState={quota.raw.usageCapState}
-                busy={rowBusy || Boolean(resettingLimitId)}
-                onUseGrant={(grant) => setResetConfirmState({ connection: conn, grant, resetCreditCount })}
-              />
-            ) : (
-              <QuotaTable
-                quotas={visibleQuotas}
-                compact
-                sortMode="default"
-                showSortLabel={
-                  conn.provider === "codex" && quotaSortMode !== "default"
-                }
-                onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
-              />
-            )}
-            {quota?.message && rawQuotas.length > 0 && !error && !isLoading && (
-              <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">{quota.message}</p>
-            )}
-            {hiddenQuotaRows.length > 0 && (
-              <div className="mt-2 flex min-w-0 items-center gap-1.5 border-t border-w-5 px-1 pt-2 text-[11px] text-muted">
-                <span className="material-symbols-outlined shrink-0 text-[14px] text-icon">visibility_off</span>
-                <span className="shrink-0">Hidden:</span>
-                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap pb-1">
-                  {hiddenQuotaRows.map((quotaRow) => (
-                    <button
-                      key={getQuotaVisibilityKey(quotaRow)}
-                      type="button"
-                      onClick={() => handleShowQuota(conn.provider, quotaRow)}
-                      className="shrink-0 border border-w-10 px-1.5 py-0.5 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-5 hover:text-foreground"
-                      title="Show this quota row"
-                    >
-                      {quotaRow.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Card>
+      </>
     );
   };
 
-  const renderCompactRow = (conn, kind) => {
-    const quota = quotaData[conn.id];
-    const isLoading = loading[conn.id];
-    const error = errors[conn.id];
-    const isInactive = conn.isActive === false;
-    const headline = getAccountHeadline(conn.provider, quota);
-    const resetWhen = headline ? formatResetWhen(headline.resetAt) : null;
-    const canAutoPing = Boolean(AUTO_PING_SETTINGS_KEYS[conn.provider]) && conn.authType === "oauth";
-    const pingConfig = autoPingConfigs[conn.provider] || {};
-    const autoPingOn = pingConfig.connections?.[conn.id] === true || pingConfig.schedules?.[conn.id]?.enabled === true;
-    const rowBusy = deletingId === conn.id || togglingId === conn.id || resettingLimitId === conn.id;
-    const headlineText = headline?.agents
-      ? `${headline.agents.running} of ${headline.agents.max} agents running`
-      : headline
-      ? `${headline.unlimited ? "Unlimited" : `${headline.percentLeft}% left`}${headline.windowLabel ? ` ${headline.windowLabel}` : ""}${resetWhen ? `, resets ${resetWhen}` : ""}`
-      : null;
-    const statusText = kind === "off"
-      ? "Switched off"
-      : headlineText || (error || quota?.message ? "Usage could not be loaded" : "No quota data");
+  const renderAccountActions = (conn) => {
+    const isLoading = Boolean(loading[conn.id]);
+    const isResettingLimit = resettingLimitId === conn.id;
+    const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
+    const credits = conn.provider === "codex" ? getCodexResetCreditCount(quotaData[conn.id]) : 0;
     const name = getConnectionLabel(conn) || providerLabel(conn.provider, nodeNames);
     return (
-      <div key={conn.id} className="flex min-w-0 items-center gap-2.5 border-b border-w-5 px-3 py-2 last:border-b-0">
-        <div className="flex size-6 shrink-0 items-center justify-center overflow-hidden bg-w-5">
-          <ProviderIcon
-            src={`/providers/${conn.provider}.png`}
-            alt={conn.provider}
-            size={20}
-            className="object-contain"
-            fallbackText={conn.provider?.slice(0, 2).toUpperCase() || "PR"}
-          />
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[13px] font-medium text-foreground">{providerLabel(conn.provider, nodeNames)}</span>
-          {getConnectionLabel(conn) ? <span className="truncate text-[12px] text-muted">{getConnectionLabel(conn)}</span> : null}
-        </div>
-        <span className={`hidden min-w-0 max-w-[42%] truncate text-[12px] sm:block ${kind === "off" ? "text-muted" : "text-w-70"}`} title={statusText}>
-          {statusText}
-        </span>
-        {isLoading ? <Spinner size="sm" className="text-muted" /> : null}
-        {kind === "nodata" && !isLoading ? (
-          <Button size="xs" variant="secondary" onClick={() => refreshProvider(conn.id, conn.provider)} disabled={rowBusy}>Retry</Button>
-        ) : null}
-        <RowMenu
-          label={`More actions for ${name}`}
-          disabled={rowBusy}
-          items={[
-            { label: "Usage hours", icon: "schedule", onClick: () => setHoursConnection(conn), active: conn.usageSchedule?.enabled === true },
-            canAutoPing && { label: "Auto-ping", icon: "bolt", onClick: () => setScheduleConnection(conn), active: autoPingOn },
-            { label: "Edit", icon: "edit", onClick: () => { setSelectedConnection(conn); setShowEditModal(true); } },
-            { label: "Delete", icon: "delete", onClick: () => setDeleteConfirmId(conn.id), danger: true },
-          ]}
-        />
+      <div className="flex items-center gap-1">
+        {credits > 0 && (
+          <Tooltip text="Use one Codex reset credit">
+            <button
+              type="button"
+              onClick={() => setResetConfirmState({ connection: conn, resetCreditCount: credits })}
+              disabled={isLoading || rowBusy}
+              aria-label={`Use one Codex reset credit. ${credits} available.`}
+              className="flex h-8 min-w-10 items-center justify-center gap-1 border border-highlight-border bg-highlight-soft px-2 text-[12px] tabular-nums text-highlight transition-[background-color,color,opacity] duration-150 ease-terminal hover:bg-w-10 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isResettingLimit ? <Spinner size="sm" /> : <span className="material-symbols-outlined text-[15px]" aria-hidden="true">restart_alt</span>}
+              <span>{credits}</span>
+            </button>
+          </Tooltip>
+        )}
+        <Tooltip text="Refresh">
+          <button
+            type="button"
+            onClick={() => refreshProvider(conn.id, conn.provider)}
+            disabled={isLoading || rowBusy}
+            aria-label={`Refresh ${name}`}
+            className="flex size-8 items-center justify-center text-icon transition-[background-color,color,opacity] duration-150 ease-terminal hover:bg-w-5 hover:text-foreground focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-w-70 disabled:opacity-50"
+          >
+            {isLoading ? <Spinner size="sm" className="text-muted" /> : <span className="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>}
+          </button>
+        </Tooltip>
+        {accountMenu(conn, rowBusy)}
         <Toggle
           size="sm"
+          className="pl-1"
           aria-label={`Use ${name}`}
-          checked={conn.isActive ?? true}
+          title={`Turn off ${name}`}
+          checked
           disabled={rowBusy}
           onChange={(nextActive) => handleToggleConnectionActive(conn.id, nextActive)}
         />
@@ -1300,504 +1079,436 @@ export default function ProviderLimits() {
     );
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setProviderMenuOpen((prev) => !prev)}
-            className="flex h-8 items-center justify-between gap-1.5 border border-w-10 bg-surface px-2.5 text-[13px] text-foreground transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-5"
-            aria-haspopup="menu"
-            aria-expanded={providerMenuOpen}
-            title="Filter providers"
-          >
-            <span className="flex min-w-0 items-center gap-1.5">
-              {providerFilter === "all" ? (
-                <span className="material-symbols-outlined text-[14px] text-icon">apps</span>
-              ) : (
-                <ProviderIcon
-                  src={`/providers/${providerFilter}.png`}
-                  alt={providerFilter}
-                  size={18}
-                  className="size-[18px] object-contain"
-                  fallbackText={providerFilter.slice(0, 2).toUpperCase()}
-                />
-              )}
-              <span className="hidden truncate lg:inline">{selectedProviderLabel}</span>
-            </span>
-            <span className="material-symbols-outlined text-[14px] text-icon">expand_more</span>
-          </button>
-
-          {providerMenuOpen && (
-            <>
-              <button
-                type="button"
-                className="fixed inset-0 z-30 bg-transparent"
-                aria-label="Close provider filter"
-                onClick={() => setProviderMenuOpen(false)}
-              />
-              <div className="absolute left-0 z-40 mt-1 w-64 border border-w-10 bg-surface-2 p-1 shadow-[var(--shadow-popup)] sm:w-72">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (shouldResetPage(providerFilter, "all")) {
-                      setPage(1);
-                    }
-                    setProviderFilter("all");
-                    setProviderMenuOpen(false);
-                  }}
-                  className={`flex h-[30px] w-full items-center gap-2 px-3 text-left text-[13px] transition-[background-color,border-color,color,opacity] duration-150 ease-terminal ${providerFilter === "all" ? "bg-w-10 text-foreground" : "text-w-90 hover:bg-w-5"}`}
-                >
-                  <span className="material-symbols-outlined text-[16px] text-icon">apps</span>
-                  <span className="font-medium">All providers</span>
-                  {providerFilter === "all" && (
-                    <span className="material-symbols-outlined ml-auto text-[16px] text-highlight">check</span>
-                  )}
-                </button>
-                <div className="my-1 h-px bg-w-10" />
-                <div className="max-h-72 overflow-y-auto">
-                  {providerOptions.map((provider) => (
-                    <button
-                      key={provider}
-                      type="button"
-                      onClick={() => {
-                        if (shouldResetPage(providerFilter, provider)) {
-                          setPage(1);
-                        }
-                        setProviderFilter(provider);
-                        setProviderMenuOpen(false);
-                      }}
-                      className={`flex h-[30px] w-full items-center gap-2 px-3 text-left text-[13px] transition-[background-color,border-color,color,opacity] duration-150 ease-terminal ${providerFilter === provider ? "bg-w-10 text-foreground" : "text-w-90 hover:bg-w-5"}`}
-                    >
-                      <ProviderIcon
-                        src={`/providers/${provider}.png`}
-                        alt={provider}
-                        size={18}
-                        className="size-[18px] object-contain"
-                        fallbackText={provider.slice(0, 2).toUpperCase()}
-                      />
-                      <span className="font-medium">{providerLabel(provider, nodeNames)}</span>
-                      {providerFilter === provider && (
-                        <span className="material-symbols-outlined ml-auto text-[16px] text-highlight">check</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="w-36">
-          <Select
-            value={accountFilter}
-            onChange={(event) => {
-              const nextValue = event.target.value;
-              if (shouldResetPage(accountFilter, nextValue)) {
-                setPage(1);
-              }
-              setAccountFilter(nextValue);
-            }}
-            options={ACCOUNT_FILTER_OPTIONS}
-            placeholder="All accounts"
-            aria-label="Filter accounts by status"
-          />
-        </div>
-
-        <Button
-          variant="secondary"
-          size="md"
-          icon="refresh"
-          onClick={() => refreshAll(true)}
-          disabled={refreshingAll}
-          title="Refresh all"
-          aria-label="Refresh all"
-        >
-          <span className="hidden sm:inline">Refresh</span>
-        </Button>
-
-        <RowMenu
-          label="More options"
-          disabled={bulkToggling}
-          items={[
-            {
-              label: autoRefresh ? `Auto-refresh on (${countdown}s)` : "Auto-refresh off",
-              icon: autoRefresh ? "toggle_on" : "toggle_off",
-              active: autoRefresh,
-              onClick: () => setAutoRefresh((prev) => !prev),
-            },
-            {
-              label: expiringFirst ? "Expiring first on" : "Expiring first off",
-              icon: "hourglass_top",
-              active: expiringFirst,
-              onClick: () => setExpiringFirst((prev) => !prev),
-            },
-            providerFilter === "codex" && {
-              label: "Codex: default order",
-              icon: "sort",
-              active: quotaSortMode === "default",
-              onClick: () => setQuotaSortMode("default"),
-            },
-            providerFilter === "codex" && {
-              label: "Codex: lowest left first",
-              icon: "arrow_upward",
-              active: quotaSortMode === "remaining-asc",
-              onClick: () => setQuotaSortMode("remaining-asc"),
-            },
-            providerFilter === "codex" && {
-              label: "Codex: highest left first",
-              icon: "arrow_downward",
-              active: quotaSortMode === "remaining-desc",
-              onClick: () => setQuotaSortMode("remaining-desc"),
-            },
-            {
-              label: `Turn off empty (${depletedIds.length})`,
-              icon: "block",
-              disabled: depletedIds.length === 0,
-              onClick: () => setBulkConfirm({ ids: depletedIds, isActive: false }),
-            },
-            {
-              label: `Turn on available (${availableIds.length})`,
-              icon: "check_circle",
-              disabled: availableIds.length === 0,
-              onClick: () => setBulkConfirm({ ids: availableIds, isActive: true }),
-            },
-          ]}
+  const renderOffRow = (conn) => {
+    const rowBusy = deletingId === conn.id || togglingId === conn.id;
+    const label = providerLabel(conn.provider, nodeNames);
+    const name = getConnectionLabel(conn);
+    return (
+      <div key={conn.id} className="flex min-w-0 items-center gap-2.5 border-b border-w-5 px-3 py-1.5 last:border-b-0">
+        <span className="flex size-7 shrink-0 items-center justify-center overflow-hidden bg-w-5">
+          <ProviderIcon src={`/providers/${conn.provider}.png`} alt="" size={20} fallbackText={label.slice(0, 2).toUpperCase()} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] text-w-90" title={label}>{label}</span>
+          {name && <span className="block truncate text-[12px] text-muted" title={name}>{name}</span>}
+        </span>
+        {accountMenu(conn, rowBusy)}
+        <Toggle
+          size="sm"
+          className="pl-1"
+          aria-label={`Use ${name || label}`}
+          title={`Turn on ${name || label}`}
+          checked={false}
+          disabled={rowBusy}
+          onChange={(nextActive) => handleToggleConnectionActive(conn.id, nextActive)}
         />
       </div>
+    );
+  };
 
-      {expiringFirst && (
-        <div className="border border-warning/30 bg-warning-soft px-3 py-2 text-[12px] text-warning">
-          Expiring-first sorts accounts by the next reset and applies within the current page.
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {activeWithData.map(renderCard)}
-      </div>
-
-      {inactiveConnections.length > 0 && (
-        <CollapsibleGroup
-          title="Switched off"
-          count={inactiveConnections.length}
-          open={!collapsedGroups.off}
-          onToggle={() => toggleGroup("off")}
-        >
-          {inactiveConnections.map((conn) => renderCompactRow(conn, "off"))}
-        </CollapsibleGroup>
-      )}
-
-      {noDataConnections.length > 0 && (
-        <CollapsibleGroup
-          title="No data"
-          count={noDataConnections.length}
-          open={!collapsedGroups.nodata}
-          onToggle={() => toggleGroup("nodata")}
-        >
-          {noDataConnections.map((conn) => renderCompactRow(conn, "nodata"))}
-        </CollapsibleGroup>
-      )}
-
-      <div className="border border-w-10 bg-surface px-4 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="font-mono text-[11px] text-muted">{connectionsPageSummary}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-32">
-              <Select
-                value={isCustomPageSize ? "custom" : String(pageSize)}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  if (nextValue === "custom") return;
-                  const nextPageSize = Number.parseInt(nextValue, 10);
-                  if (Number.isFinite(nextPageSize)) {
-                    setPage(1);
-                    setPageSize(nextPageSize);
-                    setCustomPageSizeInput(String(nextPageSize));
-                  }
-                }}
-                options={[...ACCOUNT_PAGE_SIZE_OPTIONS.map((option) => ({ value: String(option), label: `${option} / page` })), { value: "custom", label: "Custom" }]}
-                placeholder="Per page"
-                aria-label="Accounts per page"
-              />
-            </div>
-            <input
-              type="number"
-              min="1"
-              max={String(ACCOUNT_PAGE_SIZE_MAX)}
-              inputMode="numeric"
-              value={customPageSizeInput}
-              onChange={(event) => setCustomPageSizeInput(event.target.value)}
-              onBlur={() => {
-                const parsedValue = Number.parseInt(customPageSizeInput, 10);
-                if (!Number.isFinite(parsedValue)) {
-                  setCustomPageSizeInput(String(pageSize));
-                  return;
-                }
-                const nextPageSize = Math.min(ACCOUNT_PAGE_SIZE_MAX, Math.max(1, parsedValue));
-                setPage(1);
-                setPageSize(nextPageSize);
-                setCustomPageSizeInput(String(nextPageSize));
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                const parsedValue = Number.parseInt(customPageSizeInput, 10);
-                if (!Number.isFinite(parsedValue)) {
-                  setCustomPageSizeInput(String(pageSize));
-                  return;
-                }
-                const nextPageSize = Math.min(ACCOUNT_PAGE_SIZE_MAX, Math.max(1, parsedValue));
-                setPage(1);
-                setPageSize(nextPageSize);
-                setCustomPageSizeInput(String(nextPageSize));
-              }}
-              className="h-8 w-20 border border-w-10 bg-well px-2 text-[13px] text-foreground hover:border-w-16 focus:border-w-40 focus:outline-none"
-              aria-label="Custom accounts per page"
-              placeholder="Custom"
-            />
-            <span className="font-mono text-[11px] text-muted">Page {pagination.page} / {pagination.totalPages}</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPage(1)}
-              disabled={pagination.page <= 1 || connectionsLoading || refreshingAll}
-            >
-              First
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              icon="chevron_left"
-              onClick={() => setPage((currentPage) => Math.max(1, currentPage - 1))}
-              disabled={pagination.page <= 1 || connectionsLoading || refreshingAll}
-              aria-label="Previous accounts page"
-              className="px-0"
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              icon="chevron_right"
-              onClick={() => setPage((currentPage) => Math.min(pagination.totalPages, currentPage + 1))}
-              disabled={pagination.page >= pagination.totalPages || connectionsLoading || refreshingAll}
-              aria-label="Next accounts page"
-              className="px-0"
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPage(pagination.totalPages)}
-              disabled={pagination.page >= pagination.totalPages || connectionsLoading || refreshingAll}
-            >
-              Last
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <ConfirmModal
-        isOpen={Boolean(bulkConfirm)}
-        onClose={() => setBulkConfirm(null)}
-        onConfirm={async () => {
-          await bulkSetActive(bulkConfirm.ids, bulkConfirm.isActive);
-          setBulkConfirm(null);
-        }}
-        title={bulkConfirm?.isActive ? "Turn on accounts?" : "Turn off accounts?"}
-        message={`${bulkConfirm?.ids.length || 0} ${bulkConfirm?.ids.length === 1 ? "account" : "accounts"} on this page will be switched ${bulkConfirm?.isActive ? "on" : "off"}.`}
-        confirmText={bulkConfirm?.isActive ? "Turn on" : "Turn off"}
-        variant={bulkConfirm?.isActive ? "primary" : "danger"}
-        loading={bulkToggling}
-      />
-
-      {hoursConnection && (
-        <AccountScheduleModal
-          key={hoursConnection.id}
-          isOpen
-          onClose={() => setHoursConnection(null)}
-          connection={hoursConnection}
-          onSaved={(saved) => setConnections((prev) => prev.map((c) => (
-            c.id === saved.id ? { ...c, usageSchedule: saved.usageSchedule, scheduleState: saved.scheduleState } : c
-          )))}
-        />
-      )}
-
-      <ConfirmModal
-        isOpen={Boolean(deleteConfirmId)}
-        onClose={() => setDeleteConfirmId(null)}
-        onConfirm={() => handleDeleteConnection(deleteConfirmId)}
-        title="Delete connection?"
-        message="This removes the connection and its stored credentials. This cannot be undone."
-        confirmText="Delete"
-        cancelText="Cancel"
-        variant="danger"
-        loading={Boolean(deletingId)}
-      />
-
-      <ConfirmModal
-        isOpen={Boolean(resetConfirmState)}
-        onClose={() => {
-          if (!resettingLimitId) setResetConfirmState(null);
-        }}
-        onConfirm={async () => {
-          const connection = resetConfirmState?.connection;
-          if (!connection) return;
-          await handleResetCodexLimit(connection.id, connection.provider, resetConfirmState?.grant?.id || null);
-          setResetConfirmState(null);
-        }}
-        title={resetConfirmState?.connection?.provider === "claude" ? "Reset Claude limits?" : "Reset Codex limit?"}
-        message={resetConfirmState?.connection?.provider === "claude"
-          ? `Use "${resetConfirmState.grant?.label || resetConfirmState.grant?.id || "reset"}" for ${getConnectionLabel(resetConfirmState.connection) || "this account"}. Refills ${clearsLabel(resetConfirmState.grant?.clears) || "limits"} now; your weekly reset day stays ${formatCreditDate(quotaData[resetConfirmState.connection.id]?.raw?.resetCredits?.weeklyResetsAt)}. This cannot be undone. ${resetConfirmState.grant?.resetsLeft ?? 0} of this reset left.`
-          : `Use 1 Codex reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
-        confirmText="Reset limit"
-        cancelText="Cancel"
-        variant="danger"
-        loading={Boolean(resettingLimitId)}
-      />
-
-      <Modal
-        isOpen={Boolean(resetCreditsState)}
-        onClose={() => setResetCreditsState(null)}
-        title={resetCreditsState?.data?.kind === "claude" ? "Claude Code Limit Resets" : "Codex Reset Credit Expiry"}
-        size="2xl"
+  const pageActions = (
+    <>
+      <Button
+        variant="secondary"
+        size="md"
+        icon="refresh"
+        onClick={() => refreshAll(true)}
+        loading={refreshingAll}
+        title="Refresh all"
+        aria-label="Refresh all"
       >
-        {resetCreditsState ? (
-          <div className="space-y-3">
-            <p className="truncate text-xs text-muted">
-              {getConnectionLabel(resetCreditsState.connection) || (resetCreditsState.data?.kind === "claude" ? "Claude account" : "Codex account")}
-            </p>
-            {resetCreditsState.loading ? (
-              <div className="flex flex-col gap-px border border-w-10 bg-w-10" role="status" aria-busy="true" aria-label="Loading reset credits">
-                {[0, 1, 2, 3].map((row) => (
-                  <div key={row} className="flex h-10 items-center gap-4 bg-surface px-4">
-                    <Skeleton className="h-3 w-32" />
-                    <Skeleton className="h-3 w-16" />
-                    <Skeleton className="h-3 w-24" />
-                    <Skeleton className="ml-auto h-3 w-20" />
-                  </div>
-                ))}
-              </div>
-            ) : resetCreditsState.error ? (
-              <div className="border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
-                {resetCreditsState.error}
-              </div>
-            ) : resetCreditsState.data?.kind === "claude" && resetCreditsState.data.grants?.length ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border border-w-10 bg-w-2 px-3 py-2 text-xs text-muted">
-                  <span>{resetCreditsState.data.availableCount ?? 0} reset{resetCreditsState.data.availableCount === 1 ? "" : "s"} left</span>
-                  <span>Weekly reset day: {formatCreditDate(resetCreditsState.data.weeklyResetsAt)}</span>
-                </div>
-                <div className="overflow-x-auto border border-w-10">
-                  <table className="ui-table min-w-[640px]">
-                    <thead>
-                      <tr>
-                        <th>Reset</th>
-                        <th>Left</th>
-                        <th>Refills</th>
-                        <th>Use By</th>
-                        <th>Remaining</th>
-                        <th><span className="sr-only">Action</span></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(resetCreditsState.data.grants || []).map((grant) => (
-                        <tr key={grant.id}>
-                          <td>
-                            <div className="text-w-90">{grant.label || grant.id}</div>
-                            <span className="mt-1 inline-block bg-highlight-soft px-1.5 py-0.5 font-mono text-[11px] text-highlight">
-                              {claudeGrantStatus(grant)}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap font-medium tabular-nums text-w-90">{grant.resetsLeft} / {grant.resetsTotal}</td>
-                          <td className="text-muted">{clearsLabel(grant.clears) || "limits"}</td>
-                          <td className="text-w-90">{formatCreditDate(grant.endsAt)}</td>
-                          <td className="whitespace-nowrap font-medium text-w-90">{formatTimeRemaining(grant.endsAt)}</td>
-                          <td className="whitespace-nowrap text-right">
-                            {isGrantUsable(grant) && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const connection = resetCreditsState.connection;
-                                  setResetCreditsState(null);
-                                  setResetConfirmState({ connection, grant, resetCreditCount: resetCreditsState.data.availableCount ?? 0 });
-                                }}
-                                disabled={Boolean(resettingLimitId)}
-                                className="h-7 border border-w-10 bg-surface-2 px-2.5 text-[12px] font-medium text-foreground transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-10 disabled:cursor-not-allowed disabled:opacity-50"
-                                aria-label={`Use reset: ${grant.label || grant.id}`}
-                              >
-                                Use
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : resetCreditsState.data?.credits?.length ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border border-w-10 bg-w-2 px-3 py-2 text-xs text-muted">
-                  <span>{resetCreditsState.data.credits.length} reset credit{resetCreditsState.data.credits.length === 1 ? "" : "s"}</span>
-                  <span>{resetCreditsState.data.availableCount ?? 0} available</span>
-                </div>
-                <div className="overflow-x-auto border border-w-10">
-                  <table className="ui-table min-w-[560px]">
-                    <thead>
-                      <tr>
-                        <th>Status</th>
-                        <th>Granted At</th>
-                        <th>Expires At</th>
-                        <th>Remaining</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {resetCreditsState.data.credits.map((credit, index) => (
-                        <tr key={`${credit.status}-${credit.expiresAt || index}`}>
-                          <td>
-                            <span className="inline-block bg-highlight-soft px-1.5 py-0.5 font-mono text-[11px] text-highlight">
-                              {credit.status || "unknown"}
-                            </span>
-                          </td>
-                          <td className="text-muted">{formatCreditDate(credit.grantedAt)}</td>
-                          <td className="text-w-90">{formatCreditDate(credit.expiresAt)}</td>
-                          <td className="font-medium text-w-90">{formatTimeRemaining(credit.expiresAt)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : (
-              <div className="ui-empty px-3 py-8 text-center text-sm text-muted">
-                {resetCreditsState.data?.kind === "claude" ? "No limit resets available for this account." : "No reset credit details returned for this account."}
-              </div>
+        <span className="hidden sm:inline">Refresh</span>
+      </Button>
+
+      <RowMenu
+        label="More options"
+        disabled={bulkToggling}
+        items={[
+          {
+            label: autoRefresh ? `Auto-refresh on (${countdown}s)` : "Auto-refresh off",
+            icon: autoRefresh ? "toggle_on" : "toggle_off",
+            active: autoRefresh,
+            onClick: () => setAutoRefresh((prev) => !prev),
+          },
+          {
+            label: `Turn off empty (${depletedIds.length})`,
+            icon: "block",
+            disabled: depletedIds.length === 0,
+            onClick: () => setBulkConfirm({ ids: depletedIds, isActive: false }),
+          },
+          {
+            label: `Turn on available (${availableIds.length})`,
+            icon: "check_circle",
+            disabled: availableIds.length === 0,
+            onClick: () => setBulkConfirm({ ids: availableIds, isActive: true }),
+          },
+        ]}
+      />
+    </>
+  );
+
+  return (
+    <PageHeader title={LIMITS_TITLE} description={LIMITS_TEXT} actions={pageActions}>
+      <div className="flex flex-col gap-4">
+        <div className={openProvider ? "hidden lg:block" : ""}>
+          <OverallStatus overall={overall} onSelect={selectProvider} />
+        </div>
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[360px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)]">
+          <div className={`min-w-0 flex-col gap-4 ${openProvider ? "hidden lg:flex" : "flex"}`}>
+            {providers.length > 0 && <ProviderList providers={providers} selected={shownProvider?.provider} speed={limitUsage.speed} ruleCounts={ruleCounts} onSelect={selectProvider} />}
+            {inactiveConnections.length > 0 && (
+              <CollapsibleGroup title="Switched off" count={inactiveConnections.length} open={showOff || !providers.length} onToggle={() => setShowOff((open) => !open)}>
+                {inactiveConnections.map(renderOffRow)}
+              </CollapsibleGroup>
             )}
           </div>
-        ) : null}
-      </Modal>
+          <div className={`min-w-0 lg:sticky lg:top-0 ${openProvider ? "" : "hidden lg:block"}`}>
+            {shownProvider ? (
+              <ProviderDetail
+                key={shownProvider.provider}
+                provider={shownProvider}
+                speed={limitUsage.speed[shownProvider.provider]}
+                usage={limitUsage.providers[shownProvider.provider]}
+                usageStatus={limitUsage.status}
+                rules={shownRules}
+                ruleBusy={ruleBusy}
+                grantBusy={Boolean(resettingLimitId)}
+                onSpeed={() => setSpeedTarget({ provider: shownProvider.provider, label: shownProvider.label, accounts: shownProvider.accounts.length })}
+                onEditRule={(entry) => setRuleTarget({ provider: shownProvider.provider, label: shownProvider.label, runway: shownProvider.runway, entry, rule: shownRules.find((rule) => rule.model === entry.model) || null })}
+                onRemoveRule={removeRule}
+                onRetryUsage={limitUsage.reload}
+                onRetryAccount={(conn) => refreshProvider(conn.id, conn.provider)}
+                onBack={() => selectProvider(null)}
+                onHideQuota={(conn, quota) => handleHideQuota(conn.provider, quota)}
+                onShowQuota={(conn, quota) => handleShowQuota(conn.provider, quota)}
+                onUseGrant={(conn, grant) => setResetConfirmState({ connection: conn, grant, resetCreditCount: grant.resetsLeft })}
+                renderAccountActions={renderAccountActions}
+                renderAccountBadges={renderAccountBadges}
+              />
+            ) : (
+              <p className="border border-w-10 bg-surface px-4 py-6 text-[13px] text-muted">Every account is switched off. Turn one on to see its limits.</p>
+            )}
+          </div>
+        </div>
 
-      <EditConnectionModal
-        isOpen={showEditModal}
-        connection={selectedConnection}
-        proxyPools={proxyPools}
-        onSave={handleUpdateConnection}
-        onClose={() => {
-          setShowEditModal(false);
-          setSelectedConnection(null);
-        }}
-      />
+        {(pagination.totalPages > 1 || pageSize !== CONNECTIONS_PAGE_SIZE) && (
+        <div className="border border-w-10 bg-surface px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="font-mono text-[11px] text-muted">{connectionsPageSummary}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-32">
+                <Select
+                  value={isCustomPageSize ? "custom" : String(pageSize)}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    if (nextValue === "custom") return;
+                    const nextPageSize = Number.parseInt(nextValue, 10);
+                    if (Number.isFinite(nextPageSize)) {
+                      setPage(1);
+                      setPageSize(nextPageSize);
+                      setCustomPageSizeInput(String(nextPageSize));
+                    }
+                  }}
+                  options={[...ACCOUNT_PAGE_SIZE_OPTIONS.map((option) => ({ value: String(option), label: `${option} / page` })), { value: "custom", label: "Custom" }]}
+                  placeholder="Per page"
+                  aria-label="Accounts per page"
+                />
+              </div>
+              <input
+                type="number"
+                min="1"
+                max={String(ACCOUNT_PAGE_SIZE_MAX)}
+                inputMode="numeric"
+                value={customPageSizeInput}
+                onChange={(event) => setCustomPageSizeInput(event.target.value)}
+                onBlur={() => {
+                  const parsedValue = Number.parseInt(customPageSizeInput, 10);
+                  if (!Number.isFinite(parsedValue)) {
+                    setCustomPageSizeInput(String(pageSize));
+                    return;
+                  }
+                  const nextPageSize = Math.min(ACCOUNT_PAGE_SIZE_MAX, Math.max(1, parsedValue));
+                  setPage(1);
+                  setPageSize(nextPageSize);
+                  setCustomPageSizeInput(String(nextPageSize));
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  const parsedValue = Number.parseInt(customPageSizeInput, 10);
+                  if (!Number.isFinite(parsedValue)) {
+                    setCustomPageSizeInput(String(pageSize));
+                    return;
+                  }
+                  const nextPageSize = Math.min(ACCOUNT_PAGE_SIZE_MAX, Math.max(1, parsedValue));
+                  setPage(1);
+                  setPageSize(nextPageSize);
+                  setCustomPageSizeInput(String(nextPageSize));
+                }}
+                className="h-8 w-20 border border-w-10 bg-well px-2 text-[13px] text-foreground hover:border-w-16 focus:border-w-40 focus:outline-none"
+                aria-label="Custom accounts per page"
+                placeholder="Custom"
+              />
+              <span className="font-mono text-[11px] text-muted">Page {pagination.page} / {pagination.totalPages}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPage(1)}
+                disabled={pagination.page <= 1 || connectionsLoading || refreshingAll}
+              >
+                First
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                icon="chevron_left"
+                onClick={() => setPage((currentPage) => Math.max(1, currentPage - 1))}
+                disabled={pagination.page <= 1 || connectionsLoading || refreshingAll}
+                aria-label="Previous accounts page"
+                className="px-0"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                icon="chevron_right"
+                onClick={() => setPage((currentPage) => Math.min(pagination.totalPages, currentPage + 1))}
+                disabled={pagination.page >= pagination.totalPages || connectionsLoading || refreshingAll}
+                aria-label="Next accounts page"
+                className="px-0"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPage(pagination.totalPages)}
+                disabled={pagination.page >= pagination.totalPages || connectionsLoading || refreshingAll}
+              >
+                Last
+              </Button>
+            </div>
+          </div>
+        </div>
+        )}
 
-      {scheduleConnection && (
-        <AutoPingScheduleModal
-          isOpen={!!scheduleConnection}
-          onClose={() => setScheduleConnection(null)}
-          connection={scheduleConnection}
-          reactive={autoPingConfigs[scheduleConnection.provider]?.connections?.[scheduleConnection.id] === true}
-          schedule={autoPingConfigs[scheduleConnection.provider]?.schedules?.[scheduleConnection.id] || null}
-          onSave={(result) => handleSaveAutoPing(scheduleConnection.id, scheduleConnection.provider, result)}
+        <ConfirmModal
+          isOpen={Boolean(bulkConfirm)}
+          onClose={() => setBulkConfirm(null)}
+          onConfirm={async () => {
+            await bulkSetActive(bulkConfirm.ids, bulkConfirm.isActive);
+            setBulkConfirm(null);
+          }}
+          title={bulkConfirm?.isActive ? "Turn on accounts?" : "Turn off accounts?"}
+          message={`${bulkConfirm?.ids.length || 0} ${bulkConfirm?.ids.length === 1 ? "account" : "accounts"} on this page will be switched ${bulkConfirm?.isActive ? "on" : "off"}.`}
+          confirmText={bulkConfirm?.isActive ? "Turn on" : "Turn off"}
+          variant={bulkConfirm?.isActive ? "primary" : "danger"}
+          loading={bulkToggling}
         />
-      )}
-    </div>
+
+        {ruleTarget && (
+          <LimitRuleModal
+            key={`${ruleTarget.provider}/${ruleTarget.entry.model}`}
+            isOpen
+            target={ruleTarget}
+            saving={ruleBusy}
+            onClose={() => setRuleTarget(null)}
+            onSave={saveRule}
+            onRemove={removeRule}
+          />
+        )}
+
+        {speedTarget && (
+          <SpeedModal isOpen provider={speedTarget.provider} label={speedTarget.label} accounts={speedTarget.accounts} onClose={() => setSpeedTarget(null)} />
+        )}
+
+        {hoursConnection && (
+          <AccountScheduleModal
+            key={hoursConnection.id}
+            isOpen
+            onClose={() => setHoursConnection(null)}
+            connection={hoursConnection}
+            onSaved={(saved) => setConnections((prev) => prev.map((c) => (
+              c.id === saved.id ? { ...c, usageSchedule: saved.usageSchedule, scheduleState: saved.scheduleState } : c
+            )))}
+          />
+        )}
+
+        <ConfirmModal
+          isOpen={Boolean(deleteConfirmId)}
+          onClose={() => setDeleteConfirmId(null)}
+          onConfirm={() => handleDeleteConnection(deleteConfirmId)}
+          title="Delete connection?"
+          message="This removes the connection and its stored credentials. This cannot be undone."
+          confirmText="Delete"
+          cancelText="Cancel"
+          variant="danger"
+          loading={Boolean(deletingId)}
+        />
+
+        <ConfirmModal
+          isOpen={Boolean(resetConfirmState)}
+          onClose={() => {
+            if (!resettingLimitId) setResetConfirmState(null);
+          }}
+          onConfirm={async () => {
+            const connection = resetConfirmState?.connection;
+            if (!connection) return;
+            await handleResetCodexLimit(connection.id, connection.provider, resetConfirmState?.grant?.id || null);
+            setResetConfirmState(null);
+          }}
+          title={resetConfirmState?.connection?.provider === "claude" ? "Reset Claude limits?" : "Reset Codex limit?"}
+          message={resetConfirmState?.connection?.provider === "claude"
+            ? `Use "${resetConfirmState.grant?.label || resetConfirmState.grant?.id || "reset"}" for ${getConnectionLabel(resetConfirmState.connection) || "this account"}. Refills ${clearsLabel(resetConfirmState.grant?.clears) || "limits"} now; your weekly reset day stays ${formatCreditDate(quotaData[resetConfirmState.connection.id]?.raw?.resetCredits?.weeklyResetsAt)}. This cannot be undone. ${resetConfirmState.grant?.resetsLeft ?? 0} of this reset left.`
+            : `Use 1 Codex reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
+          confirmText="Reset limit"
+          cancelText="Cancel"
+          variant="danger"
+          loading={Boolean(resettingLimitId)}
+        />
+
+        <Modal
+          isOpen={Boolean(resetCreditsState)}
+          onClose={() => setResetCreditsState(null)}
+          title={resetCreditsState?.data?.kind === "claude" ? "Claude Code Limit Resets" : "Codex Reset Credit Expiry"}
+          size="2xl"
+        >
+          {resetCreditsState ? (
+            <div className="space-y-3">
+              <p className="truncate text-xs text-muted">
+                {getConnectionLabel(resetCreditsState.connection) || (resetCreditsState.data?.kind === "claude" ? "Claude account" : "Codex account")}
+              </p>
+              {resetCreditsState.loading ? (
+                <div className="flex flex-col gap-px border border-w-10 bg-w-10" role="status" aria-busy="true" aria-label="Loading reset credits">
+                  {[0, 1, 2, 3].map((row) => (
+                    <div key={row} className="flex h-10 items-center gap-4 bg-surface px-4">
+                      <Skeleton className="h-3 w-32" />
+                      <Skeleton className="h-3 w-16" />
+                      <Skeleton className="h-3 w-24" />
+                      <Skeleton className="ml-auto h-3 w-20" />
+                    </div>
+                  ))}
+                </div>
+              ) : resetCreditsState.error ? (
+                <div className="border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+                  {resetCreditsState.error}
+                </div>
+              ) : resetCreditsState.data?.kind === "claude" && resetCreditsState.data.grants?.length ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border border-w-10 bg-w-2 px-3 py-2 text-xs text-muted">
+                    <span>{resetCreditsState.data.availableCount ?? 0} reset{resetCreditsState.data.availableCount === 1 ? "" : "s"} left</span>
+                    <span>Weekly reset day: {formatCreditDate(resetCreditsState.data.weeklyResetsAt)}</span>
+                  </div>
+                  <div className="overflow-x-auto border border-w-10">
+                    <table className="ui-table min-w-[640px]">
+                      <thead>
+                        <tr>
+                          <th>Reset</th>
+                          <th>Left</th>
+                          <th>Refills</th>
+                          <th>Use By</th>
+                          <th>Remaining</th>
+                          <th><span className="sr-only">Action</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(resetCreditsState.data.grants || []).map((grant) => (
+                          <tr key={grant.id}>
+                            <td>
+                              <div className="text-w-90">{grant.label || grant.id}</div>
+                              <span className="mt-1 inline-block bg-highlight-soft px-1.5 py-0.5 font-mono text-[11px] text-highlight">
+                                {claudeGrantStatus(grant)}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap font-medium tabular-nums text-w-90">{grant.resetsLeft} / {grant.resetsTotal}</td>
+                            <td className="text-muted">{clearsLabel(grant.clears) || "limits"}</td>
+                            <td className="text-w-90">{formatCreditDate(grant.endsAt)}</td>
+                            <td className="whitespace-nowrap font-medium text-w-90">{formatTimeRemaining(grant.endsAt)}</td>
+                            <td className="whitespace-nowrap text-right">
+                              {isGrantUsable(grant) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const connection = resetCreditsState.connection;
+                                    setResetCreditsState(null);
+                                    setResetConfirmState({ connection, grant, resetCreditCount: resetCreditsState.data.availableCount ?? 0 });
+                                  }}
+                                  disabled={Boolean(resettingLimitId)}
+                                  className="h-7 border border-w-10 bg-surface-2 px-2.5 text-[12px] font-medium text-foreground transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:bg-w-10 disabled:cursor-not-allowed disabled:opacity-50"
+                                  aria-label={`Use reset: ${grant.label || grant.id}`}
+                                >
+                                  Use
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : resetCreditsState.data?.credits?.length ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border border-w-10 bg-w-2 px-3 py-2 text-xs text-muted">
+                    <span>{resetCreditsState.data.credits.length} reset credit{resetCreditsState.data.credits.length === 1 ? "" : "s"}</span>
+                    <span>{resetCreditsState.data.availableCount ?? 0} available</span>
+                  </div>
+                  <div className="overflow-x-auto border border-w-10">
+                    <table className="ui-table min-w-[560px]">
+                      <thead>
+                        <tr>
+                          <th>Status</th>
+                          <th>Granted At</th>
+                          <th>Expires At</th>
+                          <th>Remaining</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {resetCreditsState.data.credits.map((credit, index) => (
+                          <tr key={`${credit.status}-${credit.expiresAt || index}`}>
+                            <td>
+                              <span className="inline-block bg-highlight-soft px-1.5 py-0.5 font-mono text-[11px] text-highlight">
+                                {credit.status || "unknown"}
+                              </span>
+                            </td>
+                            <td className="text-muted">{formatCreditDate(credit.grantedAt)}</td>
+                            <td className="text-w-90">{formatCreditDate(credit.expiresAt)}</td>
+                            <td className="font-medium text-w-90">{formatTimeRemaining(credit.expiresAt)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="ui-empty px-3 py-8 text-center text-sm text-muted">
+                  {resetCreditsState.data?.kind === "claude" ? "No limit resets available for this account." : "No reset credit details returned for this account."}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </Modal>
+
+        <EditConnectionModal
+          isOpen={showEditModal}
+          connection={selectedConnection}
+          proxyPools={proxyPools}
+          onSave={handleUpdateConnection}
+          onClose={() => {
+            setShowEditModal(false);
+            setSelectedConnection(null);
+          }}
+        />
+
+        {scheduleConnection && (
+          <AutoPingScheduleModal
+            isOpen={!!scheduleConnection}
+            onClose={() => setScheduleConnection(null)}
+            connection={scheduleConnection}
+            reactive={autoPingConfigs[scheduleConnection.provider]?.connections?.[scheduleConnection.id] === true}
+            schedule={autoPingConfigs[scheduleConnection.provider]?.schedules?.[scheduleConnection.id] || null}
+            onSave={(result) => handleSaveAutoPing(scheduleConnection.id, scheduleConnection.provider, result)}
+          />
+        )}
+      </div>
+    </PageHeader>
   );
 }

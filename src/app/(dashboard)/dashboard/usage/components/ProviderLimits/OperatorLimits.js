@@ -184,7 +184,6 @@ export default function OperatorLimits() {
                       <ClaudeLimitsPanel
                         limits={quota.raw.limits}
                         resetCredits={quota.raw.resetCredits}
-                        weeklyBreakdown={quota.raw.weeklyBreakdown}
                         usageCaps={quota.raw.usageCaps}
                         usageCapState={quota.raw.usageCapState}
                       />

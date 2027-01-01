@@ -4,14 +4,27 @@
 
 | Level | Protects | Where |
 | --- | --- | --- |
-| [Spend limits](#spend-limits) | your budget, per person or team | Access |
-| [Key rules](#key-rules) | a single API key | Endpoint |
+| [Spend limits](#spend-limits) | your budget, per person or team | API keys > People and spend |
+| [Key rules](#key-rules) | a single API key | API keys |
 | [Agent limits](#agent-limits) | a provider or model from too many parallel requests | Providers > a provider |
 | [Usage caps and usage hours](#usage-caps-and-usage-hours) | a subscription account | Providers > a provider > an account |
 
+## The Limits page
+
+**Limits** shows every provider with what is left of its plan. Providers that run out first are on top. Choose one to see its accounts, its limits, the models that use them and its speed.
+
+- **How long it lasts**: an estimate from your pace of the last 24 hours, for five-hour windows from the last hour. Accounts of one provider count together.
+- **What uses a limit**: the models of the last 24 hours with their share, effort and API keys.
+- **Limit or reroute a model**: cap the effort of a model or send it to another model or combo, until the limit resets or until you remove the rule. The rule also applies inside combos.
+- **Speed**: tokens per second and time to the first token over an hour, a day or a week.
+
+A provider counts as used up only when none of its accounts can answer. The line at the top names the next one that runs out and the next account that comes back.
+
+![Limits page](screenshots/limits.png)
+
 ## Spend limits
 
-An account under **Access** stands for a person, team or project and can own several keys. Its rules apply to all of its keys together.
+An account under **People and spend** stands for a person, team or project and can own several keys. Its rules apply to all of its keys together.
 
 A rule has three parts:
 

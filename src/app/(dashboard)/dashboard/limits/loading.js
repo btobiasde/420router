@@ -1,5 +1,1 @@
-import { PageLoading } from "@/shared/components/Loading";
-
-export default function Loading() {
-  return <PageLoading />;
-}
+export { default } from "../usage/components/ProviderLimits/LimitsSkeleton";

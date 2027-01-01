@@ -3,6 +3,7 @@
 import { formatInt } from "@/shared/utils/format";
 import { useEffect, useMemo, useState } from "react";
 import { formatResetTime, getRemainingPercentage } from "./utils";
+import { RunwayNote, formatCredit } from "./runwayParts";
 
 const PAGE_SIZE = 10;
 
@@ -105,16 +106,9 @@ export default function QuotaTable({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="font-mono text-[11px] text-muted">
-          {sortedQuotas.length} quota{sortedQuotas.length > 1 ? "s" : ""}
-        </div>
-        {showSortLabel && (
-          <div className="border border-w-10 bg-w-5 px-2 py-0.5 font-mono text-[11px] text-muted">
-            {sortLabel}
-          </div>
-        )}
-      </div>
+      {showSortLabel && (
+        <div className="self-end border border-w-10 bg-w-5 px-2 py-0.5 font-mono text-[11px] text-muted">{sortLabel}</div>
+      )}
 
       <div className="flex flex-col">
         {currentPageRows.map((quota) => {
@@ -156,9 +150,9 @@ export default function QuotaTable({
           return (
             <div
               key={`${quota.name}-${quota.index}`}
-              className={`flex items-center gap-2 border-b border-w-5 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal last:border-b-0 hover:bg-w-2 ${cellPad}`}
+              className={`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-w-5 transition-[background-color,border-color,color,opacity] duration-150 ease-terminal last:border-b-0 hover:bg-w-2 ${cellPad}`}
             >
-              <div className="flex w-36 min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 basis-full items-center gap-1.5 sm:w-36 sm:basis-auto">
                 {!isCreditBalance && (
                   <span className={`size-1.5 shrink-0 ${isUnlimited ? "bg-highlight" : tone.bg}`} aria-hidden="true" />
                 )}
@@ -184,14 +178,14 @@ export default function QuotaTable({
                       isUnlimited
                         ? `${formatInt(quota.used)} used, Unlimited`
                         : isCreditBalance
-                          ? `Credit balance: ${quota.total.toFixed(2)} ${quota.currency || ""}`
+                          ? `Credit balance: ${formatCredit({ amount: quota.total, currency: quota.currency || "USD" })}`
                           : `${formatInt(quota.used)} / ${quota.total > 0 ? formatInt(quota.total) : "∞"}`
                     }
                   >
                     {isUnlimited
                       ? `${formatInt(quota.used)} used · Unlimited`
                       : isCreditBalance
-                        ? `Credit: ${quota.total.toFixed(2)} ${quota.currency || ""}`
+                        ? `${formatCredit({ amount: quota.total, currency: quota.currency || "USD" })} left`
                         : quota.emptyMessage === "Live" ? `${quota.used} of ${quota.total} agents running` : `${formatInt(quota.used)} / ${quota.total > 0 ? formatInt(quota.total) : "∞"}${
                             quota.unit ? ` ${quota.unit}` : ""
                           }`}
@@ -200,6 +194,7 @@ export default function QuotaTable({
                     {isUnlimited ? "Unlimited" : isCreditBalance || quota.emptyMessage === "Live" ? "" : `${quota.remaining}%`}
                   </span>
                 </div>
+                <RunwayNote runway={quota.runway} className={`hidden sm:block ${compact ? "text-[11px] leading-4" : "text-[12px]"}`} />
               </div>
 
               <div className="min-w-0 shrink">
@@ -238,6 +233,7 @@ export default function QuotaTable({
                   <span className="material-symbols-outlined text-[14px]">visibility_off</span>
                 </button>
               )}
+              <RunwayNote runway={quota.runway} className="basis-full text-[11px] leading-4 sm:hidden" />
             </div>
           );
         })}
