@@ -1,0 +1,65 @@
+name: Bug report
+description: Something does not work as expected.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Do not paste API keys, tokens, passwords or account names. Remove them from logs before posting.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Settings > System and about, and in the menu at the top right.
+      placeholder: v1.25.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and system
+      description: For example Chrome 141 on Windows. Leave empty if the problem is not in the dashboard.
+      placeholder: Chrome 141 on Windows
+    validations:
+      required: false
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The page in the dashboard, without query string or IDs.
+      placeholder: /dashboard/limits
+    validations:
+      required: false
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: One step per line.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from the console or the router log. Remove API keys, tokens, account names and host names.
+      render: text
+    validations:
+      required: false

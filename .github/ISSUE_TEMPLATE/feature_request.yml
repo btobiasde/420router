@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest an idea for the router or the dashboard.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Do not paste API keys, tokens, passwords or account names.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve
+      description: What you are trying to do and where it gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How it could work. A sketch or an example is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: What you tried instead, if anything.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Settings > System and about.
+      placeholder: v1.25.0
+    validations:
+      required: false
