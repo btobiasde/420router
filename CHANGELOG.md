@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.19.1 (2026-12-30)
+
+Version numbers now follow the router this repository is built from, so 1.16 to 1.18 are left out here.
+
+### Added
+
+- Message threads to Anthropic. A Claude conversation over 500 KB continues as a thread, so a turn sends only its new messages. Measured with 40 MB of screenshots: first token after 2.0 s instead of 4.3 s, same tokens and cache hits. Switch off with `UPSTREAM_THREADS=off`
+- Message threads for clients. `/v1/messages` accepts the `thread` field for every provider and combo, Claude Code uses it with `CLAUDE_CODE_TETHER_LIVE=1`. Switch off with `MESSAGE_THREADS=off`
+- A new container can take over running conversations from the one it replaces, with `DRAIN_TOKEN`
+- Guide in `docs/threads.md`
+
+### Fixed
+
+- Screenshots that Claude Code replaces with a note in long conversations are put back, so the prompt cache is not rewritten
+- Tool outputs that Kilo Code and OpenCode clear are restored on Claude up to 750K tokens of context
+- GPT models no longer fill in every optional tool parameter. Tools go to the Responses API with `strict: false`
+- A second complete but empty answer in a row is passed on instead of being reported as an interrupted stream
+- A changed date in a long system prompt is reported as a changed system prompt, not as a cache problem of the provider
+
 ## 1.15.0 (2026-12-29)
 
 ### Added
