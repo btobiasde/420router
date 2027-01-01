@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.25.0 (2027-01-01)
+
+### Added
+
+- What's new: every version with its changes is in the settings under System and about
+- Report a bug: a link in the menu, the settings and the search opens a GitHub issue with the version filled in
+- The search finds every page, tab and setting, all providers, accounts, combos, API keys and tools, in English and German and with small typos. A setting opens right where it is
+
+### Changed
+
+- Settings are one page with sections that switch at once. Every change says whether it was saved, and a failed one goes back to the old value
+- The overview loads its chart library later, and pages that were open before show their last numbers at once
+- Testing the OIDC login no longer saves the form
+- The button to shut down the router is gone, the server had it disabled
+
+### Fixed
+
+- Providers, Combos and the overview no longer jump while loading, and the tabs on a phone have their place from the start
+- The Providers page no longer builds its content twice after a reload
+- Switches and input fields have a name for screen readers
+- The menu at the top right closes with Escape
+
 ## 1.24.0 (2027-01-01)
 
 ### Added
