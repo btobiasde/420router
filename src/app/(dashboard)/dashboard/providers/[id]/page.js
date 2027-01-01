@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, Button, Badge, Modal, CardSkeleton, Skeleton, PageHeader, Toggle, ConfirmModal, SegmentedControl, EmptyState, Select } from "@/shared/components/ui";
@@ -22,6 +22,7 @@ import CompatibleModelsSection from "./CompatibleModelsSection";
 import ConnectionRow from "./ConnectionRow";
 import CustomConfigCard from "./CustomConfigCard";
 import AgentLimitsCard from "./AgentLimitsCard";
+import useComboStatus from "@/shared/hooks/useComboStatus";
 import { buildModelOptions } from "./agentLimitsForm";
 import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButton.js";
 import MinimaxLeaseButton from "../components/MinimaxLeaseButton.js";
@@ -963,6 +964,18 @@ function AdminProviderDetail() {
     }
   };
 
+  const handleUpdateMaxAgents = async (id, maxAgents) => {
+    const res = await fetch(`/api/providers/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerSpecificData: { maxAgents } }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setConnections((prev) => prev.map((c) => (
+      c.id === id ? { ...c, providerSpecificData: { ...(c.providerSpecificData || {}), maxAgents } } : c
+    )));
+  };
+
   const handleUpdateConnectionStatus = async (id, isActive) => {
     try {
       const res = await fetch(`/api/providers/${id}`, {
@@ -1125,6 +1138,16 @@ function AdminProviderDetail() {
 
   const allFilteredSelected = filteredConnections.length > 0 && filteredConnections.every((conn) => selectedConnectionIds.includes(conn.id));
 
+  const comboStatus = useComboStatus(!loading);
+  const agentStatusByConnection = useMemo(() => new Map(
+    (comboStatus?.accounts || []).map((account) => [account.id, { running: account.running || 0, max: account.max ?? null }]),
+  ), [comboStatus]);
+
+  const showProxyColumn = connections.some((conn) => (
+    Boolean(conn.providerSpecificData?.proxyPoolId)
+    || (conn.providerSpecificData?.connectionProxyEnabled === true && Boolean(conn.providerSpecificData?.connectionProxyUrl))
+  ));
+
   const connectionsList = (
     <div className="max-h-[500px] overflow-auto">
       <table className="ui-table">
@@ -1144,7 +1167,8 @@ function AdminProviderDetail() {
             <th>Priority</th>
             <th>Connection</th>
             <th>Status</th>
-            <th>Proxy</th>
+            <th>Agents</th>
+            {showProxyColumn && <th>Proxy</th>}
             <th className="text-right">Actions</th>
           </tr>
         </thead>
@@ -1159,6 +1183,9 @@ function AdminProviderDetail() {
               isLast={index === filteredConnections.length - 1}
               selected={isSelected(conn.id)}
               onToggleSelect={toggleSelectConnection}
+              agentStatus={agentStatusByConnection.get(conn.id) || null}
+              onUpdateMaxAgents={(maxAgents) => handleUpdateMaxAgents(conn.id, maxAgents)}
+              showProxyColumn={showProxyColumn}
               onMoveUp={() => handleSwapPriority(index, index - 1)}
               onMoveDown={() => handleSwapPriority(index, index + 1)}
               onToggleActive={(isActive) => handleUpdateConnectionStatus(conn.id, isActive)}
@@ -1744,7 +1771,6 @@ function AdminProviderDetail() {
               ) : (
                 connectionsList
               )}
-              {!isCompatible && (
                 <div className="flex flex-wrap gap-2 border-t border-w-8 p-3">
                   {selectedConnectionIds.length > 0 && (
                     <Button
@@ -1823,7 +1849,6 @@ function AdminProviderDetail() {
                     </Button>
                   )}
                 </div>
-              )}
             </>
           )}
         </Card>
@@ -1925,7 +1950,7 @@ function AdminProviderDetail() {
       {isCompatible && providerNode && (
         <section className="flex flex-col gap-4">
           <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">// CONFIG</h2>
-          <Card title={isAnthropicCompatible ? "ANTHROPIC COMPATIBLE DETAILS" : "OPENAI COMPATIBLE DETAILS"}>
+          <Card title="Address and format">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <p className="break-all font-mono text-[12px] text-w-70">
@@ -1934,16 +1959,6 @@ function AdminProviderDetail() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  icon="add"
-                  onClick={() => {
-                    setAddConnectionError("");
-                    setShowAddApiKeyModal(true);
-                  }}
-                >
-                  Add API Key
-                </Button>
                 <Button
                   size="sm"
                   variant="secondary"

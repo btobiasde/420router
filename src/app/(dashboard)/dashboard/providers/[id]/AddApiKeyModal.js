@@ -5,6 +5,7 @@ import PropTypes from "prop-types";
 import { Button, Badge, Input, Modal, Select, SegmentedControl } from "@/shared/components/ui";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { planBulkAdd } from "@/shared/utils/bulkAdd";
+import { parseMaxAgents } from "../utils";
 
 const BULK_PLACEHOLDER = `name1|sk-key1\nname2|sk-key2\nsk-key-only-auto-named`;
 
@@ -37,6 +38,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     priority: 1,
     proxyPoolId: NONE_PROXY_POOL_VALUE,
     ollamaHostUrl: "",
+    maxAgents: "",
   });
   const [azureData, setAzureData] = useState({
     azureEndpoint: "",
@@ -89,22 +91,23 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const [bulkText, setBulkText] = useState("");
   const [bulkResult, setBulkResult] = useState(null); // { success, failed }
 
+  const agentsParsed = parseMaxAgents(formData.maxAgents);
+  const agentsError = agentsParsed.valid ? "" : "Enter a whole number above 0.";
+
   const buildProviderSpecificData = () => {
+    let base;
     if (isOllamaLocal && formData.ollamaHostUrl.trim()) {
-      return { baseUrl: formData.ollamaHostUrl.trim() };
-    }
-    if (isAzure) {
-      return {
+      base = { baseUrl: formData.ollamaHostUrl.trim() };
+    } else if (isAzure) {
+      base = {
         azureEndpoint: azureData.azureEndpoint,
         apiVersion: azureData.apiVersion,
         deployment: azureData.deployment,
         organization: azureData.organization,
       };
-    }
-    if (isCloudflareAi) {
-      return { accountId: cloudflareData.accountId };
-    }
-    if (usesAwsCredentialForm) {
+    } else if (isCloudflareAi) {
+      base = { accountId: cloudflareData.accountId };
+    } else if (usesAwsCredentialForm) {
       // Only send what the user filled in: an empty `profile` would otherwise select profile
       // mode and shadow static keys, since detectCredentialMode prefers a profile.
       const data = {};
@@ -112,12 +115,17 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
       if (bedrockData.region.trim()) data.region = bedrockData.region.trim();
       if (bedrockData.accessKeyId.trim()) data.accessKeyId = bedrockData.accessKeyId.trim();
       if (bedrockData.sessionToken.trim()) data.sessionToken = bedrockData.sessionToken.trim();
-      return Object.keys(data).length ? data : undefined;
+      base = data;
+    } else if (providerRegions && region) {
+      base = { region };
+    } else {
+      base = {};
     }
-    if (providerRegions && region) {
-      return { region };
-    }
-    return undefined;
+    const merged = {
+      ...base,
+      ...(agentsParsed.valid && agentsParsed.value !== null ? { maxAgents: agentsParsed.value } : {}),
+    };
+    return Object.keys(merged).length ? merged : undefined;
   };
 
   // One place decides whether the credential requirement is met. The button's disabled state and
@@ -151,6 +159,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const handleSubmit = async () => {
     if (!provider) return;
     if (!isOllamaLocal && !apiKeySatisfied()) return;
+    if (!agentsParsed.valid) return;
     if (!isOllamaLocal) {
       // Non-ollama providers require a name
       if (!formData.name) return;
@@ -223,6 +232,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         } catch {
           isValid = false;
         }
+        const bulkSpecificData = {
+          ...(entry.providerSpecificData || {}),
+          ...(agentsParsed.value !== null ? { maxAgents: agentsParsed.value } : {}),
+        };
         const res = await fetch("/api/providers", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -232,7 +245,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             name: entry.name,
             priority: 1,
             testStatus: isValid ? "active" : "unknown",
-            ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
+            ...(Object.keys(bulkSpecificData).length ? { providerSpecificData: bulkSpecificData } : {}),
           }),
         });
         if (res.ok) success++;
@@ -281,6 +294,19 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
             />
+            <Input
+              id="add-api-key-max-agents"
+              label="Agents at once"
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              placeholder="No limit"
+              value={formData.maxAgents}
+              onChange={(e) => setFormData({ ...formData, maxAgents: e.target.value })}
+              error={agentsError}
+              hint={agentsError ? undefined : "How many requests your plan runs at the same time. Auto Spread fills these places first."}
+            />
             {bulkResult && (
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="highlight" size="sm" dot>{bulkResult.success} added</Badge>
@@ -288,7 +314,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               </div>
             )}
             <div className="flex gap-2">
-              <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim()}>
+              <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim() || !agentsParsed.valid}>
                 {saving ? "Adding..." : "Add All Keys"}
               </Button>
               <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
@@ -371,6 +397,19 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             )}
           </p>
         )}
+            <Input
+              id="add-api-key-max-agents"
+              label="Agents at once"
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              placeholder="No limit"
+              value={formData.maxAgents}
+              onChange={(e) => setFormData({ ...formData, maxAgents: e.target.value })}
+              error={agentsError}
+              hint={agentsError ? undefined : "How many requests your plan runs at the same time. Auto Spread fills these places first."}
+            />
         {providerRegions && (
           <Select
             label="Region"
@@ -521,7 +560,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         </>}
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) || (isCloudflareAi && !cloudflareData.accountId)}>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || !agentsParsed.valid || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) || (isCloudflareAi && !cloudflareData.accountId)}>
             {saving ? "Saving..." : "Save"}
           </Button>
           <Button onClick={onClose} variant="ghost" fullWidth>

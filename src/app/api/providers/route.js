@@ -196,6 +196,11 @@ export async function POST(request) {
       mergedProviderSpecificData.proxyPoolId = proxyPoolId;
     }
 
+    if (body.providerSpecificData && typeof body.providerSpecificData === "object" && Object.prototype.hasOwnProperty.call(body.providerSpecificData, "maxAgents")) {
+      const parsedMaxAgents = Number(body.providerSpecificData.maxAgents);
+      mergedProviderSpecificData.maxAgents = Number.isFinite(parsedMaxAgents) && parsedMaxAgents > 0 ? Math.floor(parsedMaxAgents) : null;
+    }
+
     const newConnection = await createProviderConnection({
       provider,
       authType: isWebCookieProvider ? "cookie" : "apikey",

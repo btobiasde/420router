@@ -8,6 +8,7 @@ import Button from "@/shared/components/Button";
 import Badge from "@/shared/components/Badge";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import Select from "@/shared/components/Select";
+import { parseMaxAgents } from "@/app/(dashboard)/dashboard/providers/utils";
 
 export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose }) {
   const [formData, setFormData] = useState({
@@ -82,7 +83,6 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const isCompatible = connection
     ? (isOpenAICompatibleProvider(connection.provider) || isAnthropicCompatibleProvider(connection.provider))
     : false;
-  const isOpenAICompatible = connection ? isOpenAICompatibleProvider(connection.provider) : false;
   const providerRegions = connection ? (AI_PROVIDERS?.[connection.provider]?.regions || null) : null;
 
   // Build providerSpecificData for region-aware providers. The response only
@@ -214,11 +214,11 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         };
       }
       
-      if (isOpenAICompatible) {
-        const parsedMaxAgents = Number.parseInt(String(formData.maxAgents), 10);
+      const parsedMaxAgents = parseMaxAgents(formData.maxAgents);
+      if (parsedMaxAgents.valid) {
         updates.providerSpecificData = {
           ...(updates.providerSpecificData || {}),
-          maxAgents: Number.isFinite(parsedMaxAgents) && parsedMaxAgents > 0 ? parsedMaxAgents : null,
+          maxAgents: parsedMaxAgents.value,
         };
       }
 
@@ -229,6 +229,9 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   };
 
   if (!connection) return null;
+
+  const agentsParsed = parseMaxAgents(formData.maxAgents);
+  const agentsError = agentsParsed.valid ? "" : "Enter a whole number above 0.";
 
   return (
     <Modal isOpen={isOpen} title="Edit Connection" onClose={onClose}>
@@ -251,18 +254,19 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           value={formData.priority}
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value, 10) || 1 })}
         />
-        {isOpenAICompatible && (
-          <Input
-            label="Max concurrent agents"
-            type="number"
-            min="0"
-            step="1"
-            placeholder="e.g. 8"
-            value={formData.maxAgents}
-            onChange={(e) => setFormData({ ...formData, maxAgents: e.target.value })}
-            hint="Concurrent requests this account may run at once (plan agent limit). Leave empty for no limit."
-          />
-        )}
+        <Input
+          id="edit-connection-max-agents"
+          label="Agents at once"
+          type="number"
+          min="1"
+          step="1"
+          inputMode="numeric"
+          placeholder="No limit"
+          value={formData.maxAgents}
+          onChange={(e) => setFormData({ ...formData, maxAgents: e.target.value })}
+          error={agentsError}
+          hint={agentsError ? undefined : "How many requests your plan runs at the same time. Auto Spread fills these places first."}
+        />
 
         {!isOAuth && (
           <div className="flex flex-col gap-1">
@@ -413,7 +417,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || !agentsParsed.valid}>{saving ? "Saving..." : "Save"}</Button>
           <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
         </div>
       </div>

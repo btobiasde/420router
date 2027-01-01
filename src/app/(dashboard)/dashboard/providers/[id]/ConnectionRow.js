@@ -7,8 +7,11 @@ import PropTypes from "prop-types";
 import { Badge, Button, Toggle, Tooltip } from "@/shared/components/ui";
 import RowMenu from "@/shared/components/RowMenu";
 import { readableError } from "@/shared/utils/errorText";
+import { formatAgo } from "@/shared/utils/format";
+import { isOldError, parseMaxAgents } from "../utils";
 import ScheduleBadge from "@/shared/components/ScheduleBadge";
 import CooldownTimer from "./CooldownTimer";
+
 
 export default function ConnectionRow({
   connection,
@@ -28,6 +31,9 @@ export default function ConnectionRow({
   usageLimits = null,
   selected = false,
   onToggleSelect = null,
+  agentStatus = null,
+  onUpdateMaxAgents = null,
+  showProxyColumn = true,
 }) {
   const [showProxyDropdown, setShowProxyDropdown] = useState(false);
   const [updatingProxy, setUpdatingProxy] = useState(false);
@@ -137,6 +143,10 @@ export default function ConnectionRow({
       : null;
 
   const [isCooldown, setIsCooldown] = useState(false);
+  const [editingAgents, setEditingAgents] = useState(false);
+  const [agentsInput, setAgentsInput] = useState("");
+  const [agentsError, setAgentsError] = useState("");
+  const [savingAgents, setSavingAgents] = useState(false);
 
   const modelLockUntil = Object.entries(connection)
     .filter(([k]) => k.startsWith("modelLock_"))
@@ -166,6 +176,63 @@ export default function ConnectionRow({
     : connection.testStatus;
 
   const getStatusVariant = () => getConnectionStatusVariant(connection.isActive, effectiveStatus);
+
+  const errorAge = connection.lastErrorAt ? formatAgo(connection.lastErrorAt) : "";
+  const errorOld = effectiveStatus === "active" && isOldError(connection.lastErrorAt);
+
+  const agentRunning = agentStatus?.running ?? 0;
+  const agentMax = agentStatus?.max ?? connection.providerSpecificData?.maxAgents ?? null;
+  const agentsLabel = agentMax ? `${agentRunning} of ${agentMax}` : `${agentRunning}, no limit`;
+
+  const openAgentsEditor = () => {
+    setAgentsInput(agentMax ? String(agentMax) : "");
+    setAgentsError("");
+    setEditingAgents(true);
+  };
+
+  const closeAgentsEditor = () => {
+    if (savingAgents) return;
+    setEditingAgents(false);
+    setAgentsError("");
+  };
+
+  const saveAgents = async (nextValue) => {
+    if (savingAgents) return;
+    setSavingAgents(true);
+    try {
+      await onUpdateMaxAgents(nextValue);
+      setEditingAgents(false);
+      setAgentsError("");
+    } catch {
+      setAgentsError("Could not save. Try again.");
+    } finally {
+      setSavingAgents(false);
+    }
+  };
+
+  const submitAgents = () => {
+    if (savingAgents) return;
+    const parsed = parseMaxAgents(agentsInput);
+    if (!parsed.valid) {
+      setAgentsError("Enter a whole number above 0.");
+      return;
+    }
+    if (parsed.value === null) {
+      setAgentsError("Enter a number above 0, or use Clear.");
+      return;
+    }
+    saveAgents(parsed.value);
+  };
+
+  const handleAgentsKeyDown = (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitAgents();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeAgentsEditor();
+    }
+  };
 
   const getOneByOneVariant = () => {
     if (!oneByOneStatus) return "default";
@@ -252,7 +319,8 @@ export default function ConnectionRow({
               )}
             </div>
             {connection.lastError && connection.isActive !== false && (
-              <p className="mt-1 max-w-[360px] truncate text-[12px] text-danger" title={connection.lastError}>
+              <p className={`mt-1 max-w-[360px] truncate text-[12px] ${errorOld ? "text-muted" : "text-danger"}`} title={connection.lastError}>
+                {errorOld && errorAge ? `Last error ${errorAge}: ` : ""}
                 {readableError(connection.lastError)}
               </p>
             )}
@@ -268,6 +336,51 @@ export default function ConnectionRow({
           {connection.isActive !== false && <ScheduleBadge state={connection.scheduleState} />}
         </div>
       </td>
+      <td className="align-middle">
+        {editingAgents ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min="1"
+                step="1"
+                inputMode="numeric"
+                autoFocus
+                aria-label={`Agents at once for ${displayName}`}
+                aria-invalid={Boolean(agentsError)}
+                placeholder="No limit"
+                value={agentsInput}
+                onChange={(e) => {
+                  setAgentsInput(e.target.value);
+                  setAgentsError("");
+                }}
+                onKeyDown={handleAgentsKeyDown}
+                disabled={savingAgents}
+                className="h-7 w-20 border border-w-10 bg-well px-2 font-mono text-[12px] text-foreground placeholder:text-faint hover:border-w-16 focus:border-w-40 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 focus:outline-none disabled:opacity-50"
+              />
+              <Button size="xs" variant="secondary" onClick={submitAgents} disabled={savingAgents} loading={savingAgents}>
+                Save
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => saveAgents(null)} disabled={savingAgents}>
+                Clear
+              </Button>
+            </div>
+            {agentsError && <p role="alert" className="max-w-[200px] text-[11px] text-danger">{agentsError}</p>}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={openAgentsEditor}
+            disabled={!onUpdateMaxAgents}
+            title="Requests running at once. Click to change the limit."
+            aria-label={`Agents at once for ${displayName}: ${agentsLabel}. Change limit`}
+            className="border-b border-dashed border-w-16 font-mono text-[12px] text-foreground hover:border-w-70 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 disabled:border-transparent disabled:cursor-default"
+          >
+            {agentsLabel}
+          </button>
+        )}
+      </td>
+      {showProxyColumn && (
       <td>
         {hasAnyProxy ? (
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -290,6 +403,7 @@ export default function ConnectionRow({
           <span className="text-[12px] text-faint">-</span>
         )}
       </td>
+      )}
       <td>
         <div className="flex items-center justify-end gap-0.5">
           {(proxyPools || []).length > 0 && (
@@ -406,4 +520,10 @@ ConnectionRow.propTypes = {
   }),
   selected: PropTypes.bool,
   onToggleSelect: PropTypes.func,
+  agentStatus: PropTypes.shape({
+    running: PropTypes.number,
+    max: PropTypes.number,
+  }),
+  onUpdateMaxAgents: PropTypes.func,
+  showProxyColumn: PropTypes.bool,
 };

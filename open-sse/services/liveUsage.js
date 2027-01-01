@@ -204,6 +204,7 @@ function emptyAccountAcc() {
     errors: 0,
     providers: [],
     tpsValues: [],
+    ttftValues: [],
     costSum: 0,
     costPriced: 0,
     lastAtMs: null,
@@ -220,6 +221,7 @@ function addToAccountAcc(acc, row, cost = undefined, costReady = false) {
     acc.contextTokens += row.contextTokens || 0;
     acc.cacheReadTokens += row.cacheReadTokens || 0;
     if (Number.isFinite(row.tps) && row.tps !== null) acc.tpsValues.push(row.tps);
+    if (Number.isFinite(row.ttftMs)) acc.ttftValues.push(row.ttftMs);
     const c = costReady ? cost : rowCost(row);
     if (c !== null) {
       acc.costSum += c;
@@ -538,6 +540,7 @@ export function aggregateLiveUsage({
       errors: a.errors,
       outTokS: windowSeconds > 0 ? a.outTokens / windowSeconds : 0,
       medianTps: median(a.tpsValues),
+      ttftP50Ms: percentile(a.ttftValues, 0.5),
       inTokMin: a.contextTokens / minutes,
       reqMin: a.requests / minutes,
       sessions: listed.length,

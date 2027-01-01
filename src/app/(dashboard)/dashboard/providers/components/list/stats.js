@@ -59,6 +59,7 @@ export function summarizeConnections(connections) {
   const tag = latest ? getConnectionErrorTag(latest) : null;
   return {
     total: connections.length,
+    names: (enabled.length ? enabled : connections).map((c) => c.name || c.displayName || c.email || c.id?.slice(0, 8)).filter(Boolean),
     enabled: enabled.length,
     offHours: enabled.filter((c) => c.scheduleState && !c.scheduleState.open).length,
     failing: failing.length,

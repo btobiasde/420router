@@ -14,6 +14,8 @@ import ConnectedProviders from "./components/list/ConnectedProviders";
 import ProviderCatalog from "./components/list/ProviderCatalog";
 import TestResults from "./components/list/TestResults";
 import { summarizeConnections } from "./components/list/stats";
+import { agentsByProvider } from "@/shared/utils/agentCounts";
+import useComboStatus from "@/shared/hooks/useComboStatus";
 
 const FETCH_TIMEOUT_MS = 8000;
 const STATUS_OPTIONS = [
@@ -80,6 +82,7 @@ export default function ProvidersPage() {
   const [nodes, setNodes] = useState(() => peekJson("/api/provider-nodes")?.nodes || []);
   const [loadFailed, setLoadFailed] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [showOff, setShowOff] = useState(false);
   const [addVariant, setAddVariant] = useState(null);
   const [testing, setTesting] = useState(false);
   const [testResults, setTestResults] = useState(null);
@@ -121,12 +124,18 @@ export default function ProvidersPage() {
     return CATALOG.filter((p) => !used.has(p.id));
   }, [connected]);
 
-  const shown = connected.filter(({ stats }) => {
-    if (statusFilter === "on") return stats.enabled > 0;
-    if (statusFilter === "off") return stats.enabled === 0;
+  const comboStatus = useComboStatus();
+  const agentTotals = useMemo(() => agentsByProvider(comboStatus), [comboStatus]);
+
+  const activeConnected = connected.filter(({ stats }) => !stats.allDisabled);
+  const offConnected = connected.filter(({ stats }) => stats.allDisabled);
+  const activeShown = activeConnected.filter(({ stats }) => {
     if (statusFilter === "failing") return stats.failing > 0;
+    if (statusFilter === "off") return false;
     return true;
   });
+  const offShown = statusFilter === "all" || statusFilter === "off" ? offConnected : [];
+  const offExpanded = showOff || statusFilter === "off";
 
   const handleToggle = async (providerId, isActive) => {
     const targets = connections.filter((c) => c.provider === providerId);
@@ -169,7 +178,7 @@ export default function ProvidersPage() {
   return (
     <PageHeader
       title="Providers"
-      description="Upstream accounts and API keys the router can route to."
+      description="Your accounts at the AI providers. Open one to add keys, set agent limits or choose models."
       actions={(
         <>
           {isAdmin ? (
@@ -197,7 +206,7 @@ export default function ProvidersPage() {
         )}
         <Section
           title="Connected"
-          count={loading ? undefined : connected.length}
+          count={loading ? undefined : activeConnected.length}
           action={<SegmentedControl size="sm" options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />}
         >
           {loading ? (
@@ -206,15 +215,35 @@ export default function ProvidersPage() {
                 <div key={i} className="flex h-14 items-center gap-3 bg-background px-4"><Skeleton className="size-8" /><Skeleton className="h-3.5 w-40" /><Skeleton className="ml-auto h-5 w-16" /></div>
               ))}
             </div>
-          ) : shown.length > 0 ? (
-            <ConnectedProviders providers={shown} onToggle={isAdmin ? handleToggle : undefined} />
           ) : (
-            <EmptyState
-              icon="dns"
-              title={connected.length ? "Nothing here" : "No provider connected"}
-              description={connected.length ? "No connected provider matches this filter." : "Choose a provider below and add an account or API key."}
-              action={connected.length ? <Button size="sm" variant="secondary" onClick={() => setStatusFilter("all")}>Show all</Button> : null}
-            />
+            <div className="flex flex-col gap-3">
+              {activeShown.length > 0 ? (
+                <ConnectedProviders providers={activeShown} onToggle={isAdmin ? handleToggle : undefined} agentsByProvider={agentTotals} />
+              ) : statusFilter === "off" && offShown.length > 0 ? null : (
+                <EmptyState
+                  icon="dns"
+                  title={connected.length ? "Nothing here" : "No provider connected"}
+                  description={connected.length ? "No connected provider matches this filter." : "Choose a provider below and add an account or API key."}
+                  action={connected.length ? <Button size="sm" variant="secondary" onClick={() => setStatusFilter("all")}>Show all</Button> : null}
+                />
+              )}
+              {offShown.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowOff((value) => !value)}
+                    aria-expanded={offExpanded}
+                    className="flex w-fit items-center gap-1.5 text-[13px] font-medium text-w-70 hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70"
+                  >
+                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">{offExpanded ? "expand_less" : "expand_more"}</span>
+                    Switched off ({offShown.length})
+                  </button>
+                  {offExpanded && (
+                    <ConnectedProviders providers={offShown} onToggle={isAdmin ? handleToggle : undefined} agentsByProvider={agentTotals} />
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </Section>
         <Section title="Add a provider" count={available.length}>

@@ -3,14 +3,15 @@
 // one account and a 300K conversation that moves is read again from scratch.
 //
 // Roles follow from what the router already knows, nobody sets a number:
-//   pool     accounts with agent slots (maxAgents) share the agents
+//   pool     accounts with agent slots (maxAgents) share the agents; the limit of
+//            a provider counts as the slots of its only account
 //   next     steps without slots take over in chain order once the pool is full
 //   reserve  the last step, if it has no slots: used last, never kept
 // An account without slots next to a plan of the same provider is its pay-as-you-go
 // key: an agent there returns to a plan as soon as a place is free.
 // Without any slots in the chain all accounts form the pool and share evenly.
 
-import { getProviderConnections } from "@/lib/localDb";
+import { getProviderConnections, getSettings } from "@/lib/localDb";
 import { getInFlightCount } from "@/lib/db/repos/usageRepo.js";
 import { loadSpreadHomes, saveSpreadHomes } from "@/lib/db/repos/comboSpreadRepo.js";
 import { getScheduleState } from "@/lib/accountSchedule/state.js";
@@ -109,11 +110,20 @@ function assignRoles(seats) {
   return seats;
 }
 
+const slotsOf = (connection) => Math.floor(Number(connection.providerSpecificData?.maxAgents)) || 0;
+
+// A plan limit entered at the provider instead of at its only account means the same.
+function providerSlots(limits, accounts, provider) {
+  if (accounts.length !== 1 || slotsOf(accounts[0]) > 0) return 0;
+  return Math.floor(Number(limits[provider]?.max)) || 0;
+}
+
 // One seat per step and account. A step without a known account (nested combo,
 // provider without a key, model moved by a rewrite rule) stays one seat as it is.
 async function buildSeats(steps) {
   const seats = [];
   const byProvider = new Map();
+  const agentLimits = await getSettings().then((settings) => settings?.agentLimits || {}, () => ({}));
   const accountsOf = async (provider) => {
     if (!byProvider.has(provider)) byProvider.set(provider, await getProviderConnections({ provider, isActive: true }));
     return byProvider.get(provider);
@@ -124,15 +134,15 @@ async function buildSeats(steps) {
     const routed = chosen ? target : await getModelInfo(step.model);
     const direct = target.provider && target.provider === routed.provider && target.model === routed.model;
     const base = { stepIndex, model: step.model, provider: routed.provider || null, modelId: routed.model || step.model, maxEffort: step.maxEffort };
-    const connections = direct
-      ? (await accountsOf(resolveProviderId(target.provider))).filter((c) => !chosen || step.accounts.includes(c.id))
-      : [];
+    const accounts = direct ? await accountsOf(resolveProviderId(target.provider)) : [];
+    const connections = accounts.filter((c) => !chosen || step.accounts.includes(c.id));
+    const shared = providerSlots(agentLimits, accounts, resolveProviderId(target.provider));
     if (!connections.length) {
       if (!chosen) seats.push({ ...base, account: null, max: 0, connection: null });
       continue;
     }
     for (const connection of connections) {
-      seats.push({ ...base, account: connection.id, max: Math.floor(Number(connection.providerSpecificData?.maxAgents)) || 0, connection });
+      seats.push({ ...base, account: connection.id, max: slotsOf(connection) || shared, connection });
     }
   }
   seats.forEach((seat, order) => { seat.order = order; });

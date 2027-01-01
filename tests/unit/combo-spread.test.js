@@ -183,6 +183,27 @@ describe("spreading new agents", () => {
   });
 });
 
+describe("a limit set at the provider", () => {
+  const withoutSlots = () => { mocks.connections[0] = account("mal", MAL); };
+
+  it("counts as the slots of its only account, so paid agents move there", async () => {
+    withoutSlots();
+    mocks.settings = { ...mocks.settings, agentLimits: { [MAL]: { max: 5, models: {} } } };
+    for (const a of agents(8)) await ask(a);
+    expect(count()).toEqual({ mal: 4, plan: 4 });
+    expect((await describeSpread("chain", STEPS)).accounts[0]).toMatchObject({ id: "mal", role: "pool", max: 5 });
+  });
+
+  it("does not guess when several accounts share it or the account has its own number", async () => {
+    withoutSlots();
+    mocks.connections.push(account("mal2", MAL));
+    mocks.settings = { ...mocks.settings, agentLimits: { [MAL]: { max: 5, models: {} } } };
+    expect((await describeSpread("chain", STEPS)).accounts.find((a) => a.id === "mal").max).toBeNull();
+    mocks.connections = mocks.connections.filter((c) => c.id !== "mal2").map((c) => (c.id === "mal" ? account("mal", MAL, 3) : c));
+    expect((await describeSpread("chain", STEPS)).accounts.find((a) => a.id === "mal").max).toBe(3);
+  });
+});
+
 describe("staying in place", () => {
   it("keeps an agent on its account although others have more room", async () => {
     await ask("a"); await ask("b");

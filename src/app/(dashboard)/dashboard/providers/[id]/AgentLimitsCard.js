@@ -125,6 +125,7 @@ export default function AgentLimitsCard({ providerId, modelOptions, modelPrefixe
   const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const versionRef = useRef(0);
   const pendingRef = useRef(null);
 
@@ -293,12 +294,31 @@ export default function AgentLimitsCard({ providerId, modelOptions, modelPrefixe
     );
   };
 
+  const hasLimits = server !== null && (server.max != null || Object.keys(server.models || {}).length > 0);
+  const collapsible = server !== null && !hasLimits && !dirty;
+  const showBody = server === null || expanded || hasLimits || dirty;
+
   return (
-    <Card title="AGENT LIMITS" padding="md">
-      <p className="mb-3 text-[12px] text-muted">
-        How many requests may run at the same time. Combos move on to the next model when a limit is reached, direct requests wait up to 30 seconds.
+    <Card
+      title="Limits for the whole provider"
+      padding="md"
+      action={collapsible ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="secondary"
+          icon={expanded ? "expand_less" : "expand_more"}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Hide" : "Set a limit"}
+        </Button>
+      ) : null}
+    >
+      <p className={`text-[12px] text-muted ${showBody ? "mb-3" : ""}`}>
+        Optional. Caps all accounts of this provider together. The limit of a single account is set in the table above.
       </p>
-      {renderBody()}
+      {showBody && renderBody()}
       <AddModelModal
         isOpen={showAdd}
         onClose={() => setShowAdd(false)}

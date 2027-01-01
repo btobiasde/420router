@@ -8,10 +8,13 @@ import EditConnectionModal from "@/shared/components/EditConnectionModal";
 import Dropdown from "@/shared/components/Dropdown";
 import RowMenu from "@/shared/components/RowMenu";
 import { readableError } from "@/shared/utils/errorText";
+import { formatAgo } from "@/shared/utils/format";
 import ScheduleBadge from "@/shared/components/ScheduleBadge";
 import lazyDialog from "@/shared/components/lazyDialog";
 import { useNotificationStore } from "@/store/notificationStore";
 import WebLoginButton from "./WebLoginButton";
+import useComboStatus from "@/shared/hooks/useComboStatus";
+import { isOldError, parseMaxAgents } from "../utils";
 
 const AccountScheduleModal = lazyDialog(() => import("@/shared/components/AccountScheduleModal"));
 
@@ -38,10 +41,14 @@ function CooldownTimer({ until }) {
 
 CooldownTimer.propTypes = { until: PropTypes.string.isRequired };
 
-function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, onUsageHours }) {
+function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, onUsageHours, agentStatus = null, onUpdateMaxAgents = null }) {
   const [showProxyDropdown, setShowProxyDropdown] = useState(false);
   const [updatingProxy, setUpdatingProxy] = useState(false);
   const [isCooldown, setIsCooldown] = useState(false);
+  const [editingAgents, setEditingAgents] = useState(false);
+  const [agentsInput, setAgentsInput] = useState("");
+  const [agentsError, setAgentsError] = useState("");
+  const [savingAgents, setSavingAgents] = useState(false);
   const proxyDropdownRef = useRef(null);
 
   const proxyPoolMap = new Map((proxyPools || []).map((p) => [p.id, p]));
@@ -96,6 +103,63 @@ function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMov
   const effectiveStatus = connection.testStatus === "unavailable" && !isCooldown ? "active" : connection.testStatus;
   const getStatusVariant = () => getConnectionStatusVariant(connection.isActive, effectiveStatus);
 
+  const errorAge = connection.lastErrorAt ? formatAgo(connection.lastErrorAt) : "";
+  const errorOld = effectiveStatus === "active" && isOldError(connection.lastErrorAt);
+
+  const agentRunning = agentStatus?.running ?? 0;
+  const agentMax = agentStatus?.max ?? connection.providerSpecificData?.maxAgents ?? null;
+  const agentsLabel = agentMax ? `${agentRunning} of ${agentMax}` : `${agentRunning}, no limit`;
+
+  const openAgentsEditor = () => {
+    setAgentsInput(agentMax ? String(agentMax) : "");
+    setAgentsError("");
+    setEditingAgents(true);
+  };
+
+  const closeAgentsEditor = () => {
+    if (savingAgents) return;
+    setEditingAgents(false);
+    setAgentsError("");
+  };
+
+  const saveAgents = async (nextValue) => {
+    if (savingAgents) return;
+    setSavingAgents(true);
+    try {
+      await onUpdateMaxAgents(nextValue);
+      setEditingAgents(false);
+      setAgentsError("");
+    } catch {
+      setAgentsError("Could not save. Try again.");
+    } finally {
+      setSavingAgents(false);
+    }
+  };
+
+  const submitAgents = () => {
+    if (savingAgents) return;
+    const parsed = parseMaxAgents(agentsInput);
+    if (!parsed.valid) {
+      setAgentsError("Enter a whole number above 0.");
+      return;
+    }
+    if (parsed.value === null) {
+      setAgentsError("Enter a number above 0, or use Clear.");
+      return;
+    }
+    saveAgents(parsed.value);
+  };
+
+  const handleAgentsKeyDown = (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitAgents();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeAgentsEditor();
+    }
+  };
+
   const displayName = isOAuth
     ? connection.name || connection.email || connection.displayName || "OAuth Account"
     : connection.name;
@@ -139,7 +203,8 @@ function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMov
           <div className="min-w-0">
             <p className="truncate text-[13px] font-medium text-foreground">{displayName}</p>
             {connection.lastError && connection.isActive !== false && (
-              <p className="mt-0.5 max-w-[360px] truncate text-[12px] text-danger" title={connection.lastError}>
+              <p className={`mt-0.5 max-w-[360px] truncate text-[12px] ${errorOld ? "text-muted" : "text-danger"}`} title={connection.lastError}>
+                {errorOld && errorAge ? `Last error ${errorAge}: ` : ""}
                 {readableError(connection.lastError)}
               </p>
             )}
@@ -154,6 +219,50 @@ function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMov
           {isCooldown && connection.isActive !== false && <CooldownTimer until={modelLockUntil} />}
           {connection.isActive !== false && <ScheduleBadge state={connection.scheduleState} />}
         </div>
+      </td>
+      <td className="align-middle">
+        {editingAgents ? (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min="1"
+                step="1"
+                inputMode="numeric"
+                autoFocus
+                aria-label={`Agents at once for ${displayName}`}
+                aria-invalid={Boolean(agentsError)}
+                placeholder="No limit"
+                value={agentsInput}
+                onChange={(e) => {
+                  setAgentsInput(e.target.value);
+                  setAgentsError("");
+                }}
+                onKeyDown={handleAgentsKeyDown}
+                disabled={savingAgents}
+                className="h-7 w-20 border border-w-10 bg-well px-2 font-mono text-[12px] text-foreground placeholder:text-faint hover:border-w-16 focus:border-w-40 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 focus:outline-none disabled:opacity-50"
+              />
+              <Button size="xs" variant="secondary" onClick={submitAgents} disabled={savingAgents} loading={savingAgents}>
+                Save
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => saveAgents(null)} disabled={savingAgents}>
+                Clear
+              </Button>
+            </div>
+            {agentsError && <p role="alert" className="max-w-[200px] text-[11px] text-danger">{agentsError}</p>}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={openAgentsEditor}
+            disabled={!onUpdateMaxAgents}
+            title="Requests running at once. Click to change the limit."
+            aria-label={`Agents at once for ${displayName}: ${agentsLabel}. Change limit`}
+            className="border-b border-dashed border-w-16 font-mono text-[12px] text-foreground hover:border-w-70 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-w-70 disabled:border-transparent disabled:cursor-default"
+          >
+            {agentsLabel}
+          </button>
+        )}
       </td>
       <td>
         {hasAnyProxy ? (
@@ -249,11 +358,16 @@ ConnectionRow.propTypes = {
   onEdit: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
   onUsageHours: PropTypes.func.isRequired,
+  agentStatus: PropTypes.shape({
+    running: PropTypes.number,
+    max: PropTypes.number,
+  }),
+  onUpdateMaxAgents: PropTypes.func,
 };
 
 function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, onClose }) {
   const NONE = "__none__";
-  const [formData, setFormData] = useState({ name: "", apiKey: "", priority: 1, proxyPoolId: NONE });
+  const [formData, setFormData] = useState({ name: "", apiKey: "", priority: 1, proxyPoolId: NONE, maxAgents: "" });
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -272,8 +386,11 @@ function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, on
     finally { setValidating(false); }
   };
 
+  const agentsParsed = parseMaxAgents(formData.maxAgents);
+  const agentsError = agentsParsed.valid ? "" : "Enter a whole number above 0.";
+
   const handleSubmit = async () => {
-    if (!provider || !formData.apiKey) return;
+    if (!provider || !formData.apiKey || !agentsParsed.valid) return;
     setSaving(true);
     try {
       let isValid = false;
@@ -295,6 +412,7 @@ function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, on
         priority: formData.priority,
         proxyPoolId: formData.proxyPoolId === NONE ? null : formData.proxyPoolId,
         testStatus: isValid ? "active" : "unknown",
+        ...(agentsParsed.value !== null ? { providerSpecificData: { maxAgents: agentsParsed.value } } : {}),
       });
     } finally { setSaving(false); }
   };
@@ -309,7 +427,7 @@ function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, on
       footer={
         <>
           <Button onClick={onClose} variant="ghost" disabled={saving}>Cancel</Button>
-          <Button onClick={handleSubmit} disabled={!formData.name || !formData.apiKey || saving} loading={saving}>
+          <Button onClick={handleSubmit} disabled={!formData.name || !formData.apiKey || !agentsParsed.valid || saving} loading={saving}>
             {saving ? "Saving..." : "Save"}
           </Button>
         </>
@@ -339,6 +457,19 @@ function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, on
             {validationResult === "success" ? "Valid" : "Invalid"}
           </Badge>
         )}
+        <Input
+          id="connections-add-max-agents"
+          label="Agents at once"
+          type="number"
+          min="1"
+          step="1"
+          inputMode="numeric"
+          placeholder="No limit"
+          value={formData.maxAgents}
+          onChange={(e) => setFormData({ ...formData, maxAgents: e.target.value })}
+          error={agentsError}
+          hint={agentsError ? undefined : "How many requests your plan runs at the same time. Auto Spread fills these places first."}
+        />
         <Input
           label="Priority"
           type="number"
@@ -377,6 +508,10 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
   const [providerStickyLimit, setProviderStickyLimit] = useState("1");
   const [confirmState, setConfirmState] = useState(null);
   const notify = useNotificationStore();
+  const comboStatus = useComboStatus();
+  const agentStatusByConnection = new Map(
+    (comboStatus?.accounts || []).map((account) => [account.id, { running: account.running || 0, max: account.max ?? null }]),
+  );
 
   const fetch_ = useCallback(async () => {
     try {
@@ -455,6 +590,18 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
       if (res.ok) setConnections((prev) => prev.map((c) => c.id === connId ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: proxyPoolId || null } } : c));
       else notify.error("Failed to update proxy");
     } catch (e) { console.error("proxy error:", e); notify.error("Failed to update proxy"); }
+  };
+
+  const handleUpdateMaxAgents = async (connId, maxAgents) => {
+    const res = await fetch(`/api/providers/${connId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerSpecificData: { maxAgents } }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setConnections((prev) => prev.map((c) => (
+      c.id === connId ? { ...c, providerSpecificData: { ...(c.providerSpecificData || {}), maxAgents } } : c
+    )));
   };
 
   const handleSaveApiKey = async (formData) => {
@@ -546,6 +693,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
                     <th>Priority</th>
                     <th>Connection</th>
                     <th>Status</th>
+                    <th>Agents</th>
                     <th>Proxy</th>
                     <th className="text-right">Actions</th>
                   </tr>
@@ -566,6 +714,8 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
                       onEdit={() => { setSelectedConnection(conn); setShowEditModal(true); }}
                       onDelete={() => handleDelete(conn.id)}
                       onUsageHours={() => setScheduleHoursConnection(conn)}
+                      agentStatus={agentStatusByConnection.get(conn.id) || null}
+                      onUpdateMaxAgents={(maxAgents) => handleUpdateMaxAgents(conn.id, maxAgents)}
                     />
                   ))}
                 </tbody>
