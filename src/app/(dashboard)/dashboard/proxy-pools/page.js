@@ -644,7 +644,7 @@ export default function ProxyPoolsPage() {
   const header = (
     <PageHeader
       title="Proxies"
-      description="Outbound proxies and relays that provider accounts can use."
+      description="Proxies that provider accounts can route through."
       count={loading ? undefined : proxyPools.length}
       actions={
         <>

@@ -67,8 +67,8 @@ export default function CLIToolsPageClient({ machineId }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
-        title="CLI Tools"
-        description="Connect coding agents and CLIs to this router with ready-made configs."
+        title="Connect a tool"
+        description="Connect coding tools with a ready-made setup."
         count={loading ? undefined : visibleCount}
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -901,9 +901,8 @@ export default function TokenSaverClient() {
                 </a>
               </div>
               <p className="text-sm text-muted mt-1">
-                Transforms large textual context into optimized images before
-                sending to the LLM. Ideal for huge prompts, tool outputs and long
-                conversations.
+                Turns long prompts into images before sending them to the model.
+                Good for big prompts, tool output and long chats.
               </p>
             </div>
             <Toggle

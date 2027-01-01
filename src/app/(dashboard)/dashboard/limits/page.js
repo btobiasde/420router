@@ -4,7 +4,7 @@ import LimitsView from "./LimitsView";
 
 function LimitsLoading() {
   return (
-    <PageHeader title="Limits" description="Provider quota limits, remaining usage and reset windows">
+    <PageHeader title="Limits" description="How much each account has left and when it resets">
       <div className="flex flex-col gap-4" aria-hidden="true">
         <div className="grid grid-cols-1 gap-px border border-w-10 bg-w-10 sm:grid-cols-3">
           {[0, 1, 2].map((i) => (

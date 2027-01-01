@@ -1051,7 +1051,7 @@ function SettingsPage() {
       {loading ? <SettingsSkeleton /> : (
       <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10">
       <SettingsNav value={section} onChange={openSection} />
-      <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-4 xl:grid-cols-2">
+      <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-4">
         {section === "general" && (<>
         <Card className="flex h-full flex-col">
           <div className="flex items-center gap-3 mb-4">
@@ -1977,7 +1977,7 @@ function SettingsPage() {
             <div className="flex-1 min-w-0">
               <p className="font-medium text-sm sm:text-base">Notify on Claude resets</p>
               <p className="text-xs sm:text-sm text-w-70">
-                For every Claude account. Sends when the weekly limit resets early, or when Claude grants a reset token. All resets are also listed under Events.
+                For every Claude account. Sends when the weekly limit resets early, or when Claude grants a reset token. All resets are also listed under Limits, History.
               </p>
             </div>
             <Toggle

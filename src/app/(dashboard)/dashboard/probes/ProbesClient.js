@@ -140,8 +140,8 @@ export default function ProbesClient() {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
-        title="Probes"
-        description="Scheduled probe tasks send a short prompt to a provider and measure time to first token and output tokens per second."
+        title="Speed tests"
+        description="A short test prompt per account, to see which one is fast right now."
         actions={
           <>
             <SegmentedControl options={WINDOWS} value={windowKey} onChange={setWindowKey} size="sm" />
@@ -181,16 +181,6 @@ export default function ProbesClient() {
         />
       ) : (
         <>
-          <ProbeTaskTable
-            tasks={tasks}
-            accounts={data.accounts}
-            busy={busy}
-            onToggle={toggle}
-            onRun={(task) => run(task.id)}
-            onEdit={(task) => openForm("edit", task)}
-            onDuplicate={(task) => openForm("duplicate", task)}
-            onDelete={setRemoval}
-          />
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="w-full sm:w-[260px]">
               <Select aria-label="Filter by task" options={taskOptions} value={taskFilter} onChange={(e) => { setTaskFilter(e.target.value); setAccount(ALL); }} />
@@ -205,6 +195,16 @@ export default function ProbesClient() {
             recent={recent}
             windowKey={windowKey}
             showTask={tasks.length > 1}
+          />
+          <ProbeTaskTable
+            tasks={tasks}
+            accounts={data.accounts}
+            busy={busy}
+            onToggle={toggle}
+            onRun={(task) => run(task.id)}
+            onEdit={(task) => openForm("edit", task)}
+            onDuplicate={(task) => openForm("duplicate", task)}
+            onDelete={setRemoval}
           />
           {host ? (
             <p className="font-mono text-[11px] text-faint">

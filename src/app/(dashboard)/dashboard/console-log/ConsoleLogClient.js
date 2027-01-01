@@ -528,7 +528,7 @@ export default function ConsoleLogClient() {
     >
       <PageHeader
         title="Console"
-        description="Live server log stream with level and source filters"
+        description="Live server log with level and source filters"
         className="min-h-0 flex-1"
         actions={
           <>

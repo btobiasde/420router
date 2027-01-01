@@ -10,7 +10,7 @@ export default function LimitsView() {
   if (!role) return <CardSkeleton />;
   if (role === "operator") return <OperatorLimits />;
   return (
-    <PageHeader title="Limits" description="Provider quota limits, remaining usage and reset windows">
+    <PageHeader title="Limits" description="How much each account has left and when it resets">
       <ProviderLimits />
     </PageHeader>
   );

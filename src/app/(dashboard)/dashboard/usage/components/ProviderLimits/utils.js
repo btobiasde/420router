@@ -992,3 +992,91 @@ export function parseQuotaData(provider, data) {
 
   return normalizedQuotas;
 }
+
+const AGENT_PATTERN = /^agents$/i;
+const LONG_RESET_MS = 6 * 24 * 60 * 60 * 1000;
+const WEEK_PATTERN = /week|7d|7 day|7-day/i;
+const MONTH_PATTERN = /month|30d|30 day|30-day/i;
+const SESSION_PATTERN = /5h|session|hour/i;
+const DAY_PATTERN = /day|24h/i;
+
+function windowLabelForName(name) {
+  const value = String(name || "");
+  if (WEEK_PATTERN.test(value)) return "this week";
+  if (MONTH_PATTERN.test(value)) return "this month";
+  if (SESSION_PATTERN.test(value)) return "this session";
+  if (DAY_PATTERN.test(value)) return "today";
+  return null;
+}
+
+export function getQuotaPercentLeft(quota) {
+  if (!quota || quota.unlimited === true) return null;
+  const value = getRemainingPercentage(quota);
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+export function getAccountHeadline(provider, quotaEntry) {
+  if (!quotaEntry) return null;
+
+  const limits = provider === "claude" && Array.isArray(quotaEntry.raw?.limits) ? quotaEntry.raw.limits : null;
+  if (limits?.length) {
+    const weekly = limits.find((limit) => limit.kind === "weekly_all");
+    const session = limits.find((limit) => limit.kind === "session");
+    const usedOf = (limit) => Number(limit.percent) || 0;
+    const pick = [weekly, session].filter(Boolean).sort((a, b) => usedOf(b) - usedOf(a))[0] || limits[0];
+    const usedPercent = Number(pick.percent);
+    return {
+      percentLeft: Math.max(0, Math.min(100, Math.round(100 - (Number.isFinite(usedPercent) ? usedPercent : 0)))),
+      windowLabel: pick === weekly ? "this week" : pick === session ? "this session" : null,
+      resetAt: pick.resetsAt || null,
+      unlimited: false,
+    };
+  }
+
+  const quotas = (quotaEntry.quotas || []).filter((quota) => quota && quota.name !== "error");
+  if (!quotas.length) return null;
+
+  const agents = quotas.length === 1 && AGENT_PATTERN.test(quotas[0].name || "") ? quotas[0] : null;
+  if (agents) return { agents: { running: Number(agents.used) || 0, max: Number(agents.total) || 0 }, percentLeft: 100, windowLabel: null, resetAt: null, unlimited: false };
+
+  const candidates = quotas
+    .map((quota) => ({ quota, percentLeft: getQuotaPercentLeft(quota) }))
+    .filter((entry) => entry.percentLeft !== null);
+
+  if (!candidates.length) {
+    const unlimited = quotas.find((quota) => quota.unlimited === true);
+    if (!unlimited) return null;
+    return { percentLeft: null, windowLabel: null, resetAt: unlimited.resetAt || null, unlimited: true };
+  }
+
+  const pick = candidates.reduce((lowest, entry) => (entry.percentLeft < lowest.percentLeft ? entry : lowest), candidates[0]);
+  return {
+    percentLeft: pick.percentLeft,
+    windowLabel: windowLabelForName(pick.quota.name),
+    resetAt: pick.quota.resetAt || null,
+    unlimited: false,
+  };
+}
+
+export function formatResetWhen(resetAt, now = Date.now()) {
+  if (!resetAt) return null;
+  const date = new Date(resetAt);
+  if (!Number.isFinite(date.getTime()) || date.getTime() <= now) return null;
+  if (date.getTime() - now > LONG_RESET_MS) return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const weekday = date.toLocaleDateString("en-US", { weekday: "short" });
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${weekday} ${hours}:${minutes}`;
+}
+
+export function getEarliestResetTime(quotaEntry) {
+  const times = (quotaEntry?.quotas || [])
+    .map((quota) => (quota.resetAt ? new Date(quota.resetAt).getTime() : Number.POSITIVE_INFINITY))
+    .filter((time) => Number.isFinite(time));
+  const limitTimes = (quotaEntry?.raw?.limits || [])
+    .map((limit) => (limit.resetsAt ? new Date(limit.resetsAt).getTime() : Number.POSITIVE_INFINITY))
+    .filter((time) => Number.isFinite(time));
+  const all = [...times, ...limitTimes];
+  return all.length ? Math.min(...all) : Number.POSITIVE_INFINITY;
+}

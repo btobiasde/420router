@@ -962,9 +962,6 @@ export default function APIPageClient({ machineId }) {
   const canShare = shareLinks.status !== "hidden";
   const liveLinks = shareLinks.items.filter((item) => item.status === "active" || item.status === "paused");
   const sharedKeyIds = new Set(liveLinks.map((item) => item.apiKeyId));
-  const keyTabs = canShare
-    ? [...KEY_TABS, { value: "shared", label: liveLinks.length ? `Share links (${liveLinks.length})` : "Share links" }]
-    : KEY_TABS;
   const keyNeedle = keyQuery.trim().toLowerCase();
   const tabKeys = keyTab === "active" ? activeKeys : pausedKeys;
   const filteredKeys = keyNeedle
@@ -974,8 +971,8 @@ export default function APIPageClient({ machineId }) {
   return (
     <div className="flex min-w-0 flex-col gap-10">
       <PageHeader
-        title="Endpoint"
-        description="Your router base URL and the API keys that can call it."
+        title="API keys"
+        description="Base URLs and the API keys that can call this router."
         count={loading ? undefined : keys.length}
         actions={
           <Button size="sm" icon="add" onClick={() => setShowAddModal(true)}>
@@ -1002,7 +999,7 @@ export default function APIPageClient({ machineId }) {
               onClick={() => copy(openaiBaseUrl, "openai_base")}
             />
           </div>
-          <p className="text-[12px] text-muted">Chat, responses and embeddings clients append their path, for example /chat/completions.</p>
+          <p className="text-[12px] text-muted">Add the path for your client, for example /chat/completions.</p>
         </div>
         <div className="flex min-w-0 flex-col gap-1.5 bg-surface px-4 py-4">
           <span className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">Anthropic-compatible base URL</span>
@@ -1017,110 +1014,62 @@ export default function APIPageClient({ machineId }) {
               onClick={() => copy(anthropicBaseUrl, "anthropic_base")}
             />
           </div>
-          <p className="text-[12px] text-muted">Claude clients append /v1/messages to this URL. Do not add /v1 here.</p>
+          <p className="text-[12px] text-muted">Claude clients add /v1/messages to this URL. Do not add /v1 here.</p>
         </div>
       </section>
 
-      <RemoteAccessCard
-        copied={copied}
-        copy={copy}
-        tunnelEnabled={tunnelEnabled}
-        tunnelLoading={tunnelLoading}
-        tunnelReachable={tunnelReachable}
-        tunnelEverReachable={tunnelEverReachable}
-        tunnelChecking={tunnelChecking}
-        tunnelUrl={tunnelUrl}
-        tunnelPublicUrl={tunnelPublicUrl}
-        tunnelProgress={tunnelProgress}
-        tunnelStatus={tunnelStatus}
-        setShowEnableTunnelModal={setShowEnableTunnelModal}
-        setShowDisableTunnelModal={setShowDisableTunnelModal}
-        setTunnelLoading={setTunnelLoading}
-        setTunnelProgress={setTunnelProgress}
-        setTunnelChecking={setTunnelChecking}
-        setTunnelStatus={setTunnelStatus}
-        tsEnabled={tsEnabled}
-        tsLoading={tsLoading}
-        tsReachable={tsReachable}
-        tsEverReachable={tsEverReachable}
-        tsConnecting={tsConnecting}
-        tsUrl={tsUrl}
-        tsProgress={tsProgress}
-        tsStatus={tsStatus}
-        tsAuthUrl={tsAuthUrl}
-        tsAuthLabel={tsAuthLabel}
-        handleOpenTsModal={handleOpenTsModal}
-        setShowDisableTsModal={setShowDisableTsModal}
-        setTsLoading={setTsLoading}
-        setTsConnecting={setTsConnecting}
-        setTsProgress={setTsProgress}
-        clearUserAuth={clearUserAuth}
-        nbStatus={nbStatus}
-        nbInstalling={nbInstalling}
-        nbLoading={nbLoading}
-        nbConnecting={nbConnecting}
-        handleInstallNetbird={handleInstallNetbird}
-        setNbShowModal={setNbShowModal}
-        setNbShowDisableModal={setNbShowDisableModal}
-        isLoginUnsafe={isLoginUnsafe}
-        unsafeReason={unsafeReason}
-        requireApiKey={requireApiKey}
-        requireLogin={requireLogin}
-        hasPassword={hasPassword}
-        tunnelDashboardAccess={tunnelDashboardAccess}
-        handleTunnelDashboardAccess={handleTunnelDashboardAccess}
-      />
-
-      <section id="require-api-key" className="flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-4 border border-w-10 bg-surface px-4 py-3">
-          <div>
-            <p className="text-[13px] font-medium text-foreground">Require API key</p>
-            <p className="text-[12px] text-muted">
-              Requests without a valid key will be rejected
-            </p>
-          </div>
-          <Toggle
-            checked={requireApiKey}
-            onChange={() => handleRequireApiKey(!requireApiKey)}
-          />
-        </div>
-
-        {isRemoteHost && !requireApiKey && (
-          <SecurityWarning message="Endpoint is exposed without an API key." />
-        )}
-
-        {keys.length === 0 && shareLinks.items.length === 0 ? (
-          <EmptyState
-            icon="vpn_key"
-            title="No API keys yet"
-            description="Create your first API key to get started."
-            action={<Button icon="add" onClick={() => setShowAddModal(true)}>Create key</Button>}
-          />
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <SegmentedControl options={keyTabs} value={keyTab} onChange={setKeyTab} className="self-start" />
-              {keyTab !== "shared" && keys.length > 8 && (
-                <Input
-                  icon="search"
-                  value={keyQuery}
-                  onChange={(e) => setKeyQuery(e.target.value)}
-                  placeholder="Search keys..."
-                  aria-label="Search keys"
-                  className="w-full sm:w-56"
-                />
-              )}
+      <section id="require-api-key" className="flex flex-col gap-3">
+        <Card
+          padding="none"
+          title="API keys"
+          icon="vpn_key"
+          subtitle="Requests without a valid key are rejected"
+          action={
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-medium text-foreground">Require API key</span>
+              <Toggle
+                checked={requireApiKey}
+                onChange={() => handleRequireApiKey(!requireApiKey)}
+                aria-label="Require API key"
+              />
             </div>
-            {keyTab === "shared" ? (
-              <ShareLinksPanel items={shareLinks.items} status={shareLinks.status} onReload={loadShareLinks} onManage={setShareKey} />
-            ) : filteredKeys.length === 0 ? (
+          }
+        >
+          <div className="flex flex-col gap-3 p-4">
+            {isRemoteHost && !requireApiKey && (
+              <SecurityWarning message="Endpoint is exposed without an API key." />
+            )}
+
+            {keys.length === 0 ? (
               <EmptyState
                 icon="vpn_key"
-                title={keyNeedle ? "No matching keys" : keyTab === "active" ? "No active keys" : "No paused keys"}
-                description={keyNeedle ? `No keys match "${keyQuery.trim()}".` : keyTab === "active" ? "Create a new key or resume a paused one." : "Paused keys are kept here until you resume or delete them."}
-                action={keyNeedle ? <Button variant="secondary" size="sm" onClick={() => setKeyQuery("")}>Clear search</Button> : undefined}
+                title="No API keys yet"
+                description="Create your first API key to get started."
+                action={<Button icon="add" onClick={() => setShowAddModal(true)}>Create key</Button>}
               />
             ) : (
+              <>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <SegmentedControl options={KEY_TABS} value={keyTab} onChange={setKeyTab} className="self-start" />
+                  {keys.length > 8 && (
+                    <Input
+                      icon="search"
+                      value={keyQuery}
+                      onChange={(e) => setKeyQuery(e.target.value)}
+                      placeholder="Search keys..."
+                      aria-label="Search keys"
+                      className="w-full sm:w-56"
+                    />
+                  )}
+                </div>
+                {filteredKeys.length === 0 ? (
+                  <EmptyState
+                    icon="vpn_key"
+                    title={keyNeedle ? "No matching keys" : keyTab === "active" ? "No active keys" : "No paused keys"}
+                    description={keyNeedle ? `No keys match "${keyQuery.trim()}".` : keyTab === "active" ? "Create a new key or resume a paused one." : "Paused keys are kept here until you resume or delete them."}
+                    action={keyNeedle ? <Button variant="secondary" size="sm" onClick={() => setKeyQuery("")}>Clear search</Button> : undefined}
+                  />
+                ) : (
           <div className="overflow-x-auto border border-w-10 bg-surface">
             <table className="ui-table">
               <thead>
@@ -1265,10 +1214,77 @@ export default function APIPageClient({ machineId }) {
               </tbody>
             </table>
           </div>
+                )}
+              </>
             )}
           </div>
-        )}
+        </Card>
       </section>
+
+      {canShare && (
+        <section aria-label="Share links" className="flex flex-col gap-3">
+          <Card
+            padding="none"
+            title="Share links"
+            icon="link"
+            subtitle={liveLinks.length ? `${liveLinks.length} active share link${liveLinks.length === 1 ? "" : "s"}` : "Share a key with a read-only view"}
+          >
+            <div className="p-4">
+              <ShareLinksPanel items={shareLinks.items} status={shareLinks.status} onReload={loadShareLinks} onManage={setShareKey} />
+            </div>
+          </Card>
+        </section>
+      )}
+
+      <RemoteAccessCard
+        copied={copied}
+        copy={copy}
+        tunnelEnabled={tunnelEnabled}
+        tunnelLoading={tunnelLoading}
+        tunnelReachable={tunnelReachable}
+        tunnelEverReachable={tunnelEverReachable}
+        tunnelChecking={tunnelChecking}
+        tunnelUrl={tunnelUrl}
+        tunnelPublicUrl={tunnelPublicUrl}
+        tunnelProgress={tunnelProgress}
+        tunnelStatus={tunnelStatus}
+        setShowEnableTunnelModal={setShowEnableTunnelModal}
+        setShowDisableTunnelModal={setShowDisableTunnelModal}
+        setTunnelLoading={setTunnelLoading}
+        setTunnelProgress={setTunnelProgress}
+        setTunnelChecking={setTunnelChecking}
+        setTunnelStatus={setTunnelStatus}
+        tsEnabled={tsEnabled}
+        tsLoading={tsLoading}
+        tsReachable={tsReachable}
+        tsEverReachable={tsEverReachable}
+        tsConnecting={tsConnecting}
+        tsUrl={tsUrl}
+        tsProgress={tsProgress}
+        tsStatus={tsStatus}
+        tsAuthUrl={tsAuthUrl}
+        tsAuthLabel={tsAuthLabel}
+        handleOpenTsModal={handleOpenTsModal}
+        setShowDisableTsModal={setShowDisableTsModal}
+        setTsLoading={setTsLoading}
+        setTsConnecting={setTsConnecting}
+        setTsProgress={setTsProgress}
+        clearUserAuth={clearUserAuth}
+        nbStatus={nbStatus}
+        nbInstalling={nbInstalling}
+        nbLoading={nbLoading}
+        nbConnecting={nbConnecting}
+        handleInstallNetbird={handleInstallNetbird}
+        setNbShowModal={setNbShowModal}
+        setNbShowDisableModal={setNbShowDisableModal}
+        isLoginUnsafe={isLoginUnsafe}
+        unsafeReason={unsafeReason}
+        requireApiKey={requireApiKey}
+        requireLogin={requireLogin}
+        hasPassword={hasPassword}
+        tunnelDashboardAccess={tunnelDashboardAccess}
+        handleTunnelDashboardAccess={handleTunnelDashboardAccess}
+      />
       </div>
       )}
 

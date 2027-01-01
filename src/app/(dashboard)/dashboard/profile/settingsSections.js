@@ -12,7 +12,7 @@ export function SettingsSkeleton() {
   return (
     <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10" role="status" aria-busy="true" aria-label="Loading settings">
       <Skeleton className="h-8 w-full shrink-0 lg:h-56 lg:w-48" />
-      <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-4 xl:grid-cols-2">
+      <div className="grid min-w-0 flex-1 grid-cols-1 items-start gap-4">
         {[0, 1].map((card) => (
           <div key={card} className="flex flex-col gap-3 border border-w-10 bg-surface p-4">
             <Skeleton className="h-4 w-32" />

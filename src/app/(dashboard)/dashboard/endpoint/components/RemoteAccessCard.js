@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, Card, Input, Toggle } from "@/shared/components/ui";
+import { useState } from "react";
+import { Button, Input, Toggle } from "@/shared/components/ui";
 import SecurityWarning from "./SecurityWarning";
 import Tooltip from "./Tooltip";
 
@@ -73,9 +74,43 @@ export default function RemoteAccessCard({
     : (tsLoading || tsConnecting) ? "warn" : tsStatus?.type === "error" ? "error" : "off";
   const nbState = nbStatus === null ? "warn" : !nbStatus.installed ? "off" : nbStatus.connected ? "ok" : "off";
   const tunnelBase = tunnelPublicUrl || tunnelUrl;
+  const [open, setOpen] = useState(false);
+  const tunnelLabel = tunnelEnabled && !tunnelLoading
+    ? (tunnelReachable ? "Tunnel on" : "Tunnel reconnecting")
+    : tunnelLoading || tunnelChecking
+      ? "Tunnel checking"
+      : "Tunnel off";
+  const tsLabel = tsEnabled && !tsLoading && !tsConnecting
+    ? (tsReachable ? "Tailscale on" : "Tailscale reconnecting")
+    : tsLoading || tsConnecting
+      ? "Tailscale connecting"
+      : "Tailscale off";
+  const nbLabel = nbStatus === null
+    ? "NetBird checking"
+    : !nbStatus.installed
+      ? "NetBird not installed"
+      : nbStatus.connected
+        ? "NetBird on"
+        : "NetBird off";
+  const summary = `${tunnelLabel}, ${tsLabel}, ${nbLabel}`;
 
   return (
-    <Card padding="none" title="Remote access" subtitle="Reach this router from outside your machine." icon="public">
+    <section className="border border-w-10 bg-background">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex min-h-11 w-full items-center gap-3 px-4 py-1.5 text-left transition-[background-color,color] duration-150 ease-terminal hover:bg-w-2 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-w-70"
+      >
+        <span className="material-symbols-outlined text-[16px] text-icon" aria-hidden="true">public</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-mono text-[11px] font-medium uppercase leading-4 tracking-[0.02em] text-w-90">/ Remote access</span>
+          <span className="block truncate text-[12px] text-muted">{summary}</span>
+        </span>
+        <span className="material-symbols-outlined text-[18px] text-muted" aria-hidden="true">{open ? "expand_more" : "chevron_right"}</span>
+      </button>
+      {open && (
+      <div className="border-t border-w-10">
       <div className="flex flex-col">
         <div className={ROW}>
           <Dot tone={tunnelState} />
@@ -368,6 +403,8 @@ export default function RemoteAccessCard({
           )}
         </div>
       ) : null}
-    </Card>
+      </div>
+      )}
+    </section>
   );
 }

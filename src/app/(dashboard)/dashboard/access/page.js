@@ -31,17 +31,18 @@ async function readJson(res) {
 
 function LimitStatus({ account }) {
   const rule = pickMostUsedRule(account.snapshot?.rules);
-  if (!rule) return <span className="text-[12px] text-muted">No limits</span>;
+  if (!rule) return <span className="text-[12px] text-muted">No limit</span>;
+  if (!(Number(rule.used) > 0)) return <span className="text-[12px] text-muted">{formatUsd(rule.amount)} per {rule.period}, nothing used</span>;
   const pct = Math.max(0, Math.min(100, Number(rule.pct) || 0));
   const label = rule.scope === "all" ? "Everything" : rule.target;
   return (
-    <div className="flex flex-col gap-1 min-w-0" title={label}>
-      <div className="h-1.5 w-28 bg-surface-2 overflow-hidden">
-        <div className={`h-full ${barColor(pct)}`} style={{ width: `${pct}%` }} />
-      </div>
+    <div className="flex flex-col gap-1 min-w-0" title={`${label}: ${formatUsd(rule.amount)} ${rule.period}`}>
       <span className="text-[11px] font-mono text-muted whitespace-nowrap">
         {formatUsd(rule.used)} / {formatUsd(rule.amount)} {rule.period}
       </span>
+      <div className="h-1.5 w-28 bg-surface-2 overflow-hidden">
+        <div className={`h-full ${barColor(pct)}`} style={{ width: `${pct}%` }} />
+      </div>
     </div>
   );
 }
@@ -295,11 +296,11 @@ function AccountsView({ createSignal = 0 }) {
             <Crosshairs corners={["tl", "br"]} />
             <StatTile label="Accounts" value={accounts.length} subtitle={`${kpis.activeAccounts} active`} className="min-w-0" />
             <StatTile label="Active keys" value={kpis.activeKeys} subtitle="Across accounts and unassigned" className="min-w-0" />
-            <StatTile label="Spend this month" value={formatUsd(kpis.spend)} subtitle="List-price USD cost" className="min-w-0" />
+            <StatTile label="Spend this month" value={formatUsd(kpis.spend)} subtitle="At list price" className="min-w-0" />
             <StatTile
               label="Accounts at limit"
               value={<span className={kpis.atLimit > 0 ? "text-danger" : undefined}>{kpis.atLimit}</span>}
-              subtitle="A spend rule is reached"
+              subtitle="Spend limit reached"
               className="min-w-0"
             />
           </div>
@@ -446,7 +447,7 @@ function AccountsView({ createSignal = 0 }) {
             )}
           </Card>
 
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6 items-start">
+          <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
             <Card
               title="Unassigned keys"
               subtitle="Keys without an account have no spend limits."
@@ -559,8 +560,8 @@ export default function AccessPage() {
   return (
     <div className="flex min-w-0 flex-col gap-10">
       <PageHeader
-        title="Access"
-        description="Manage accounts, users and the spend limits that apply to their API keys."
+        title="People and spend"
+        description="Accounts, users and spend limits for API keys."
         actions={
           <Button type="button" size="sm" icon="add" onClick={() => setCreateSignal((value) => value + 1)}>
             {tab === "accounts" ? "New account" : "New user"}

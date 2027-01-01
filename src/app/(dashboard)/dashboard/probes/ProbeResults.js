@@ -92,14 +92,14 @@ function AccountTable({ accounts, showTask }) {
         <thead>
           <tr className="border-b border-w-10 font-mono text-[11px] uppercase tracking-[0.02em] text-label">
             <th className="px-4 py-2 font-medium">{showTask ? "Task / account" : "Account"}</th>
-            <th className="px-4 py-2 font-medium">Last probe</th>
-            <th className="px-4 py-2 text-right font-medium">Last tok/s</th>
-            <th className="px-4 py-2 text-right font-medium">24H median</th>
-            <th className="px-4 py-2 text-right font-medium">24H p10</th>
-            <th className="px-4 py-2 text-right font-medium">24H TTFT p50</th>
-            <th className="px-4 py-2 text-right font-medium">7D median</th>
-            <th className="px-4 py-2 text-right font-medium">7D p10</th>
-            <th className="px-4 py-2 text-right font-medium">Probes 24H</th>
+            <th className="px-4 py-2 font-medium">Last test</th>
+            <th className="px-4 py-2 text-right font-medium">Speed now</th>
+            <th className="px-4 py-2 text-right font-medium">Usual, 24 h</th>
+            <th className="px-4 py-2 text-right font-medium">Slow phases, 24 h</th>
+            <th className="px-4 py-2 text-right font-medium">Start, 24 h</th>
+            <th className="px-4 py-2 text-right font-medium">Usual, 7 d</th>
+            <th className="px-4 py-2 text-right font-medium">Slow phases, 7 d</th>
+            <th className="px-4 py-2 text-right font-medium">Tests, 24 h</th>
           </tr>
         </thead>
         <tbody>
@@ -149,8 +149,8 @@ function RecentTable({ recent, showTask }) {
             <th className="px-4 py-2 font-medium">Account</th>
             <th className="px-4 py-2 font-medium">Status</th>
             <th className="px-4 py-2 text-right font-medium">tok/s</th>
-            <th className="px-4 py-2 text-right font-medium">TTFT</th>
-            <th className="px-4 py-2 text-right font-medium">Generation</th>
+            <th className="px-4 py-2 text-right font-medium">Start</th>
+            <th className="px-4 py-2 text-right font-medium">Writing</th>
             <th className="px-4 py-2 text-right font-medium">Total</th>
             <th className="px-4 py-2 text-right font-medium">Output tokens</th>
           </tr>
@@ -183,11 +183,11 @@ export default function ProbeResults({ accounts, recent, windowKey, showTask }) 
   return (
     <>
       {accounts.length <= MAX_TILE_SERIES ? <SummaryTiles accounts={accounts} windowKey={windowKey} showTask={showTask} /> : null}
+      <Card padding="none" title="Results per account" subtitle="Last probe, 24H and 7D values per account">
+        <AccountTable accounts={accounts} showTask={showTask} />
+      </Card>
       <Card padding="md">
         <ProbeChart accounts={accounts} windowKey={windowKey} showTask={showTask} />
-      </Card>
-      <Card padding="none" title="Accounts" subtitle="Last probe, 24H and 7D values per account">
-        <AccountTable accounts={accounts} showTask={showTask} />
       </Card>
       <Card padding="none" title="Recent probes" subtitle="Newest first">
         <RecentTable recent={rows} showTask={showTask} />
