@@ -1,13 +1,20 @@
 // Single source for sidebar entries, header titles and the command palette.
 
+// The sidebar lists the entries without `parent`. Entries with a `parent` are
+// tabs of that entry in the header, `tab` names the first tab of a section.
 export const NAV_GROUPS = [
   {
     id: "main",
     label: null,
     adminOnly: true,
     items: [
-      { href: "/dashboard", label: "Overview", icon: "dashboard", exact: true, keywords: ["home", "start", "status", "attention", "overview"] },
-      { href: "/dashboard/endpoint", label: "Endpoint", icon: "api", keywords: ["api", "base url", "keys", "tunnel"] },
+      { href: "/dashboard", label: "Overview", icon: "dashboard", exact: true, keywords: ["home", "start", "status", "attention", "agents"] },
+      { href: "/dashboard/live", label: "Live", icon: "monitoring", tab: "Activity", keywords: ["throughput", "requests", "realtime", "latency"] },
+      { href: "/dashboard/sessions", parent: "/dashboard/live", label: "Sessions", icon: "forum", keywords: ["conversations", "chats", "messages", "agents"] },
+      { href: "/dashboard/probes", parent: "/dashboard/live", label: "Speed tests", icon: "speed", keywords: ["probes", "speed", "latency", "benchmark", "tok/s"] },
+      { href: "/dashboard/usage", label: "Usage", icon: "bar_chart", keywords: ["tokens", "cost", "spend", "requests", "errors", "savings"] },
+      { href: "/dashboard/limits", label: "Limits", icon: "data_usage", tab: "Remaining", keywords: ["quota", "plan", "agent slots", "weekly"] },
+      { href: "/dashboard/events", parent: "/dashboard/limits", label: "History", icon: "history", keywords: ["events", "resets", "free models", "reset", "weekly", "tokens", "claude", "codex"] },
     ],
   },
   {
@@ -15,32 +22,24 @@ export const NAV_GROUPS = [
     label: "Routing",
     adminOnly: true,
     items: [
-      { href: "/dashboard/providers", label: "Providers", icon: "dns", keywords: ["connections", "accounts", "models"] },
-      { href: "/dashboard/media-providers", label: "Media", icon: "perm_media", keywords: ["embedding", "image", "video", "tts", "stt", "web search", "web fetch", "music"] },
-      { href: "/dashboard/combos", label: "Combos", icon: "layers", keywords: ["fallback", "models", "routing"] },
-      { href: "/dashboard/models", label: "Models", icon: "deployed_code", keywords: ["model id", "copy", "new releases", "pinned", "catalog", "context", "price"] },
+      { href: "/dashboard/combos", label: "Combos", icon: "layers", keywords: ["fallback", "models", "routing", "auto spread", "rules"] },
+      { href: "/dashboard/providers", label: "Providers", icon: "dns", tab: "Accounts", keywords: ["connections", "accounts", "models", "agent limit", "api key"] },
+      { href: "/dashboard/media-providers", parent: "/dashboard/providers", label: "Media", icon: "perm_media", keywords: ["embedding", "image", "video", "tts", "stt", "web search", "web fetch", "music"] },
+      { href: "/dashboard/proxy-pools", parent: "/dashboard/providers", label: "Proxies", icon: "lan", keywords: ["proxy", "proxy pools", "egress"] },
+      { href: "/dashboard/models", label: "Models", icon: "deployed_code", tab: "Catalog", keywords: ["model id", "copy", "new releases", "pinned", "catalog", "context", "price"] },
+      { href: "/dashboard/models/free", parent: "/dashboard/models", label: "Free models", icon: "redeem", keywords: ["free", "openrouter", "opencode", "zero cost", "gratis"] },
+      { href: "/dashboard/settings/pricing", parent: "/dashboard/models", label: "Pricing", icon: "sell", keywords: ["cost", "model prices", "pricing"] },
     ],
   },
   {
-    id: "observe",
-    label: "Observe",
+    id: "clients",
+    label: "Clients",
     adminOnly: true,
     items: [
-      { href: "/dashboard/live", label: "Live", icon: "monitoring", keywords: ["sessions", "throughput", "requests", "realtime"] },
-      { href: "/dashboard/usage", label: "Usage", icon: "bar_chart", keywords: ["tokens", "cost", "spend", "requests", "insights", "hybrid cls", "inference memory"] },
-      { href: "/dashboard/sessions", label: "Sessions", icon: "forum", keywords: ["conversations", "chats", "messages"] },
-      { href: "/dashboard/probes", label: "Probes", icon: "speed", keywords: ["speed", "latency", "benchmark", "tok/s"] },
-      { href: "/dashboard/events", label: "Events", icon: "history", keywords: ["reset", "weekly", "tokens", "claude", "codex"] },
-      { href: "/dashboard/limits", label: "Limits", icon: "data_usage", keywords: ["quota", "plan", "agent slots"] },
-    ],
-  },
-  {
-    id: "optimize",
-    label: "Optimize",
-    adminOnly: true,
-    items: [
+      { href: "/dashboard/endpoint", label: "API keys", icon: "vpn_key", tab: "Keys and URL", keywords: ["endpoint", "api", "base url", "keys", "tunnel", "share"] },
+      { href: "/dashboard/access", parent: "/dashboard/endpoint", label: "People and spend", icon: "group", keywords: ["access", "users", "accounts", "keys", "spend limits"] },
+      { href: "/dashboard/cli-tools", label: "Connect a tool", icon: "extension", keywords: ["cli tools", "claude code", "codex", "cursor", "opencode", "setup"] },
       { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings", keywords: ["compress", "compression", "tokens", "savings", "hybrid cls", "inference memory"] },
-      { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal", keywords: ["claude code", "codex", "cursor", "opencode", "setup"] },
     ],
   },
   {
@@ -48,12 +47,9 @@ export const NAV_GROUPS = [
     label: "System",
     adminOnly: true,
     items: [
-      { href: "/dashboard/access", label: "Access", icon: "group", keywords: ["users", "accounts", "keys", "spend limits"] },
-      { href: "/dashboard/proxy-pools", label: "Proxies", icon: "lan", keywords: ["proxy", "proxy pools", "egress"] },
-      { href: "/dashboard/console-log", label: "Console", icon: "terminal", keywords: ["logs", "console log", "server output"] },
-      { href: "/dashboard/translator", label: "Translator", icon: "translate", adminOnly: false, feature: "translator", keywords: ["translate", "formats", "debug"] },
-      { href: "/dashboard/profile", label: "Settings", icon: "settings", keywords: ["preferences", "profile", "security", "backup", "shutdown"] },
-      { href: "/dashboard/settings/pricing", label: "Pricing", icon: "sell", keywords: ["cost", "model prices", "pricing"] },
+      { href: "/dashboard/console-log", label: "Console", icon: "terminal", tab: "Log", keywords: ["logs", "console log", "server output"] },
+      { href: "/dashboard/translator", parent: "/dashboard/console-log", label: "Translator", icon: "translate", adminOnly: false, feature: "translator", keywords: ["translate", "formats", "debug"] },
+      { href: "/dashboard/profile", label: "Settings", icon: "settings", keywords: ["preferences", "profile", "security", "backup", "shutdown", "notifications", "discord"] },
     ],
   },
   {
@@ -62,7 +58,7 @@ export const NAV_GROUPS = [
     adminOnly: false,
     hidden: true,
     items: [
-      { href: "/dashboard/account", label: "Account", icon: "person", keywords: ["profile", "api keys", "password", "spend"] },
+      { href: "/dashboard/account", label: "My account", icon: "person", keywords: ["profile", "api keys", "password", "spend"] },
     ],
   },
 ];
@@ -111,6 +107,37 @@ export function getNavItems(role, features = {}) {
 
 export function findNavItem(href, role, features = {}) {
   return getNavItems(role, features).find((item) => item.href === href) || null;
+}
+
+const matchesPath = (pathname, href) => pathname === href || pathname.startsWith(`${href}/`);
+
+/** Header tabs of the section a page belongs to. Empty when the section is a single page. */
+export function getSectionTabs(pathname, role, features = {}) {
+  const items = getNavItems(role, features);
+  const current = items
+    .filter((item) => (item.exact ? pathname === item.href : matchesPath(pathname || "", item.href)))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+  if (!current) return [];
+  const rootHref = current.parent || current.href;
+  const tabs = items.filter((item) => item.href === rootHref || item.parent === rootHref);
+  if (tabs.length < 2) return [];
+  return tabs.map((item) => ({
+    href: item.href,
+    icon: item.icon,
+    label: item.href === rootHref ? item.tab || item.label : item.label,
+    active: item.href === current.href,
+  }));
+}
+
+/** Sidebar entry that is open: the page itself or the section it is a tab of. */
+export function isSectionActive(pathname, item) {
+  if (!pathname || !item?.href) return false;
+  if (item.exact) return isNavActive(pathname, item);
+  const all = NAV_GROUPS.flatMap((group) => group.items);
+  const current = all
+    .filter((other) => !other.exact && matchesPath(pathname, other.href))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+  return Boolean(current) && (current.href === item.href || current.parent === item.href);
 }
 
 export function isNavActive(pathname, item) {

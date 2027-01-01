@@ -9,33 +9,26 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG, GITHUB_CONFIG } from "@/shared/constants/config";
-import { MEDIA_KINDS } from "@/shared/constants/providerIds";
-import { NAV_GROUPS, ACCOUNT_HREF, isNavActive, isNavItemVisible } from "@/shared/constants/navigation";
+import { NAV_GROUPS, ACCOUNT_HREF, isNavItemVisible, isSectionActive } from "@/shared/constants/navigation";
 import useSettingsStore from "@/store/settingsStore";
 import { fetchJson } from "@/shared/services/clientFetchCache";
 
-const VISIBLE_MEDIA_KINDS = ["embedding", "image", "video", "tts", "stt", "systemone"];
-const COMBINED_WEB_ITEM = { id: "web", label: "Web", icon: "travel_explore", href: "/dashboard/media-providers/web" };
-
-const MEDIA_HREF = "/dashboard/media-providers";
-
-const itemClass = (active, indent = false) =>
+const itemClass = (active) =>
   cn(
-    "relative flex h-8 w-full items-center gap-2.5 text-[13px]",
+    "relative flex h-8 w-full items-center gap-2.5 px-4 text-[13px]",
     "transition-[background-color,color] duration-150 ease-terminal",
-    indent ? "pl-9 pr-4" : "px-4",
     active
       ? "isolate bg-w-10 text-foreground before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-0.5 before:bg-foreground"
       : "text-w-90 hover:bg-w-5 hover:text-foreground"
   );
 
-function NavLink({ href, icon, label, active, onClick, indent = false }) {
+function NavLink({ href, icon, label, active, onClick }) {
   return (
     <Link
       href={href}
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={itemClass(active, indent)}
+      className={itemClass(active)}
     >
       <span className={cn("material-symbols-outlined shrink-0 text-[16px] leading-none", active ? "text-foreground" : "text-icon")}>
         {icon}
@@ -55,8 +48,6 @@ function GroupLabel({ children }) {
 
 export default function Sidebar({ onClose }) {
   const pathname = usePathname();
-  const [mediaOpen, setMediaOpen] = useState(false);
-  const mediaExpanded = mediaOpen || pathname.startsWith(MEDIA_HREF);
   const [enableTranslator, setEnableTranslator] = useState(false);
   const [role, setRole] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -80,77 +71,32 @@ export default function Sidebar({ onClose }) {
     });
   }, [role]);
 
-  const isActive = (item) => isNavActive(pathname, item);
   const features = { translator: enableTranslator };
   const visibleGroups = NAV_GROUPS
+    .filter((group) => !group.hidden)
     .filter((group) => !group.adminOnly || role === "admin" || role === "operator")
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => isNavItemVisible(item, role, features)),
+      items: group.items.filter((item) => !item.parent && isNavItemVisible(item, role, features)),
     }))
     .filter((group) => group.items.length > 0);
 
-  const mediaActive = pathname.startsWith(MEDIA_HREF);
-  const mediaItem = { href: MEDIA_HREF, label: "Media", icon: "perm_media", exact: false };
   const avatarLetter = (displayName || "A").trim().charAt(0).toUpperCase();
-
-  const renderMedia = () => (
-    <div key={MEDIA_HREF} className="flex flex-col gap-px">
-      <button
-        type="button"
-        onClick={() => setMediaOpen((v) => !v)}
-        aria-expanded={mediaExpanded}
-        className={itemClass(mediaActive)}
-      >
-        <span className={cn("material-symbols-outlined shrink-0 text-[16px] leading-none", mediaActive ? "text-foreground" : "text-icon")}>perm_media</span>
-        <span className="flex-1 text-left">Media</span>
-        <span className={cn("material-symbols-outlined text-[14px] text-faint transition-transform duration-150 ease-terminal", mediaExpanded && "rotate-180")}>
-          expand_more
-        </span>
-      </button>
-      {mediaExpanded ? (
-        <>
-          {MEDIA_KINDS.filter((k) => VISIBLE_MEDIA_KINDS.includes(k.id)).map((kind) => (
-            <NavLink
-              key={kind.id}
-              href={`/dashboard/media-providers/${kind.id}`}
-              icon={kind.icon}
-              label={kind.label}
-              active={pathname.startsWith(`/dashboard/media-providers/${kind.id}`)}
-              onClick={onClose}
-              indent
-            />
-          ))}
-          <NavLink
-            href={COMBINED_WEB_ITEM.href}
-            icon={COMBINED_WEB_ITEM.icon}
-            label={COMBINED_WEB_ITEM.label}
-            active={pathname.startsWith(COMBINED_WEB_ITEM.href)}
-            onClick={onClose}
-            indent
-          />
-        </>
-      ) : null}
-    </div>
-  );
 
   const renderGroup = (group) => (
     <div key={group.id} className="flex flex-col gap-px">
       {group.label ? <GroupLabel>{group.label}</GroupLabel> : null}
       <div className="flex flex-col gap-px">
-        {group.items.map((item) => {
-          if (item.href === MEDIA_HREF) return renderMedia();
-          return (
-            <NavLink
-              key={item.href}
-              href={item.href}
-              icon={item.icon}
-              label={item.label}
-              active={isActive(item)}
-              onClick={onClose}
-            />
-          );
-        })}
+        {group.items.map((item) => (
+          <NavLink
+            key={item.href}
+            href={item.href}
+            icon={item.icon}
+            label={item.label}
+            active={isSectionActive(pathname, item)}
+            onClick={onClose}
+          />
+        ))}
       </div>
     </div>
   );

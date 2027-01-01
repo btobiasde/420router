@@ -9,9 +9,11 @@ import HeaderMenu from "@/shared/components/HeaderMenu";
 import ThemeToggle from "@/shared/components/ThemeToggle";
 import CommandPalette from "@/shared/components/CommandPalette";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
-import { getPageInfo } from "@/shared/constants/navigation";
+import { getPageInfo, getSectionTabs } from "@/shared/constants/navigation";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { fetchJson, invalidateClientFetch } from "@/shared/services/clientFetchCache";
+import useSettingsStore from "@/store/settingsStore";
+import { cn } from "@/shared/utils/cn";
 
 function useProviderName(ready) {
   const [names, setNames] = useState({});
@@ -31,6 +33,32 @@ function useProviderName(ready) {
   return useCallback((providerId) => names[providerId] || AI_PROVIDERS[providerId]?.name || providerId, [names]);
 }
 
+function SectionTabs({ tabs, className }) {
+  return (
+    <nav aria-label="Section" className={cn("no-scrollbar flex min-w-0 items-stretch overflow-x-auto", className)}>
+      {tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          href={tab.href}
+          aria-current={tab.active ? "page" : undefined}
+          className={cn(
+            "relative flex shrink-0 items-center px-3 text-[13px] font-medium transition-[background-color,color] duration-150 ease-terminal",
+            "after:absolute after:inset-x-3 after:bottom-0 after:h-0.5",
+            tab.active ? "text-foreground after:bg-foreground" : "text-w-70 hover:text-foreground"
+          )}
+        >
+          {tab.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+SectionTabs.propTypes = {
+  tabs: PropTypes.array.isRequired,
+  className: PropTypes.string,
+};
+
 export default function Header({ onMenuClick, showMenuButton = true }) {
   const pathname = usePathname();
   const [displayName, setDisplayName] = useState("");
@@ -45,6 +73,11 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
     return getPageInfo(pathname, { role: role || "admin", features, providerName });
   }, [pathname, role, providerName]);
   const { title, icon, description, breadcrumbs } = pageInfo;
+  const translator = useSettingsStore((state) => state.settings?.enableTranslator === true) || pathname === "/dashboard/translator";
+  const tabs = useMemo(
+    () => (breadcrumbs.length ? [] : getSectionTabs(pathname, role, { translator })),
+    [breadcrumbs.length, pathname, role, translator]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -99,8 +132,13 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
           )}
         </div>
 
-        <div className="flex flex-col min-w-0 flex-1">
-          {breadcrumbs.length > 0 ? (
+        <div className="flex min-w-0 flex-1 flex-col self-stretch justify-center">
+          {tabs.length > 0 ? (
+            <>
+              <SectionTabs tabs={tabs} className="-ml-3 hidden flex-1 lg:flex" />
+              <span className="truncate text-sm font-medium leading-5 tracking-tight text-foreground lg:hidden">{title}</span>
+            </>
+          ) : breadcrumbs.length > 0 ? (
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               {breadcrumbs.map((crumb, index) => (
                 <div
@@ -192,6 +230,7 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
           <HeaderMenu onLogout={handleLogout} />
         </div>
       </header>
+      {tabs.length > 0 ? <SectionTabs tabs={tabs} className="h-10 shrink-0 border-b border-w-10 px-1 lg:hidden" /> : null}
       <CommandPalette role={role || "user"} open={paletteOpen} onOpenChange={setPaletteOpen} />
     </>
   );

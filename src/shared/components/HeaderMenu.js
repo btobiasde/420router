@@ -7,6 +7,8 @@ import { APP_CONFIG } from "@/shared/constants/config";
 function MenuItem({ icon, label, onClick, trailing, danger }) {
   return (
     <button
+      type="button"
+      role="menuitem"
       onClick={onClick}
       className={`flex h-8 w-full items-center gap-2.5 px-2.5 text-[13px] transition-[background-color,color] duration-150 ease-terminal ${
         danger
@@ -64,7 +66,7 @@ export default function HeaderMenu({ onLogout }) {
         </button>
 
         {isOpen && (
-          <div className="popup-enter absolute right-0 top-full z-50 mt-1 w-56 origin-top-right overflow-hidden border border-w-16 bg-surface-2 py-1 shadow-[var(--shadow-popup)]">
+          <div role="menu" aria-label="Menu" className="popup-enter absolute right-0 top-full z-50 mt-1 w-56 origin-top-right overflow-hidden border border-w-16 bg-surface-2 py-1 shadow-[var(--shadow-popup)]">
             <div className="flex items-center justify-between px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.02em] text-faint">
               <span>Version</span>
               <span className="text-w-70">v{APP_CONFIG.version}</span>

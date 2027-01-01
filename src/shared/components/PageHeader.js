@@ -10,7 +10,7 @@ export default function PageHeader({
   children,
 }) {
   return (
-    <div className={cn("flex flex-col gap-6 lg:gap-10", className)}>
+    <div className={cn("flex flex-col gap-5 lg:gap-6", className)}>
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between md:gap-x-6">
         <div className="flex min-w-0 flex-col gap-1.5">
           <h1 className="ui-display flex items-center gap-2.5 text-[24px] leading-8 tracking-[-0.025em] text-foreground">

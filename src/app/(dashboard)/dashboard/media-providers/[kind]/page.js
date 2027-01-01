@@ -14,16 +14,16 @@ const COMBO_KINDS = new Set([]);
 const COMBO_BASE_NAMES = { image: "image-combo", tts: "tts-combo" };
 
 const KIND_HEADERS = {
-  embedding: { title: "Embeddings", description: "Embedding providers and custom embedding nodes the router can route to." },
-  image: { title: "Text to image", description: "Text-to-image providers the router can route to." },
+  embedding: { title: "Embedding", description: "Embedding providers and custom embedding nodes." },
+  image: { title: "Text to image", description: "Text-to-image providers." },
   imageToText: { title: "Image to text", description: "Providers that turn images into text." },
-  tts: { title: "Text to speech", description: "Text-to-speech providers the router can route to." },
-  stt: { title: "Speech to text", description: "Speech-to-text providers the router can route to." },
-  webSearch: { title: "Web", description: "Web search providers the router can route to." },
-  webFetch: { title: "Web", description: "Web fetch providers the router can route to." },
-  video: { title: "Video", description: "Text-to-video providers the router can route to." },
-  music: { title: "Music", description: "Music generation providers the router can route to." },
-  systemone: { title: "System One", description: "System One providers the router can route to." },
+  tts: { title: "Text to speech", description: "Text-to-speech providers." },
+  stt: { title: "Speech to text", description: "Speech-to-text providers." },
+  webSearch: { title: "Web", description: "Web search and fetch providers." },
+  webFetch: { title: "Web", description: "Web search and fetch providers." },
+  video: { title: "Video", description: "Text-to-video providers." },
+  music: { title: "Music", description: "Music generation providers." },
+  systemone: { title: "System One", description: "System One providers." },
 };
 
 function getEffectiveStatus(conn) {

@@ -151,7 +151,7 @@ export default function WebProvidersPage() {
   if (loading) {
     return (
       <div className="flex min-w-0 flex-col gap-10">
-        <PageHeader title="Web" description="Web search and web fetch providers the router can route to." />
+        <PageHeader title="Web" description="Web search and fetch providers." />
         <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 8 }).map((_, i) => (
             <Skeleton key={i} className="h-[92px] w-full" />
@@ -165,7 +165,7 @@ export default function WebProvidersPage() {
     <div className="flex min-w-0 flex-col gap-10">
       <PageHeader
         title="Web"
-        description="Web search and web fetch providers the router can route to."
+        description="Web search and fetch providers."
         count={connectedCount}
       />
       <div className="flex flex-col gap-10">

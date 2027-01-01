@@ -104,7 +104,7 @@ export default function DashboardLayout({ children }) {
         <Header key={pathname} onMenuClick={() => setSidebarOpen(true)} />
         <div
           data-app-scroll
-          className="app-scroll-region flex-1 min-h-0 overflow-y-auto custom-scrollbar overscroll-contain p-4 lg:p-12"
+          className="app-scroll-region flex-1 min-h-0 overflow-y-auto custom-scrollbar overscroll-contain p-4 lg:px-8 lg:pb-12 lg:pt-7"
         >
           <div key={pathname} className="page-enter flex w-full min-w-0 flex-col gap-4">
             {children}
