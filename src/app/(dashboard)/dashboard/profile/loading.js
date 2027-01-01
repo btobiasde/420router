@@ -1,5 +1,12 @@
-import { PageLoading } from "@/shared/components/Loading";
+"use client";
+
+import { SettingsFrame } from "./SettingsNav";
+import { SectionSkeleton } from "./settingsSections";
 
 export default function Loading() {
-  return <PageLoading />;
+  return (
+    <SettingsFrame>
+      <SectionSkeleton />
+    </SettingsFrame>
+  );
 }
