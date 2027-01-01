@@ -469,7 +469,10 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
           name: name.slice(0, MAX_TOOL_NAME_LEN),
           description: String(tool.function.description || ""),
           parameters: normalizeToolParameters(tool.function.parameters),
-          strict: tool.function.strict
+          // Chat and Messages tools are not strict unless they say so. The Responses API
+          // assumes the opposite, makes every optional parameter required and the model
+          // fills them all in (limit: 1, model: "sonnet", 15 parameters for a Grep).
+          strict: tool.function.strict ?? false
         };
       }
       return tool;
