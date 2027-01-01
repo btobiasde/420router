@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.24.0 (2027-01-01)
+
+### Added
+
+- New Limits page. All providers with their limits on the left, the chosen one with accounts, models and speed on the right, and an overall status on top
+- An estimate of how long each limit or balance lasts at the current pace
+- What uses a limit: the models of the last 24 hours with their share, effort and API keys
+- Rules for a model on the Limits page: cap its effort or send it somewhere else, until the limit resets or until the rule is removed. They reach the model inside combos as well
+- Tokens per second and time to the first token per provider, model and account, for an hour, a day or a week
+- Plan and balance of OpenScale, DeepRelay and API Volta accounts
+- Custom providers show their own logo
+
+### Changed
+
+- Auto Spread follows the order of the steps. A plan behind a step without a limit waits until the steps before it are full or limited
+- The filters and sort options on the Limits page are gone. The list shows everything, what runs out first is on top
+
+### Fixed
+
+- An exhausted DeepRelay plan pauses until the time the provider reports and returns on its own
+- A plan with all agent slots busy no longer counts as depleted
+- The Claude logo has no white corners in dark mode
+
 ## 1.21.0 (2026-12-31)
 
 ### Added
