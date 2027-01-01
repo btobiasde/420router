@@ -1,9 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
+import { getProviderIconSrc, markProviderIconMissing, rememberNodeIcons } from "@/shared/utils/providerIcon";
 import { providerIconToneClass } from "@/shared/constants/providerIconTone";
+
+let nodeIconsPromise = null;
+let nodeIconsLoaded = false;
+
+function loadNodeIcons() {
+  if (nodeIconsPromise) return nodeIconsPromise;
+  nodeIconsPromise = fetch("/api/provider-nodes")
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (data && Array.isArray(data.nodes)) rememberNodeIcons(data.nodes);
+    })
+    .catch(() => {})
+    .then(() => {
+      nodeIconsLoaded = true;
+    });
+  return nodeIconsPromise;
+}
+
+function compatibleNodeId(providerId, src) {
+  const id = typeof providerId === "string" ? providerId.trim().toLowerCase() : "";
+  if (id.startsWith("openai-compatible-") || id.startsWith("anthropic-compatible-")) return id;
+  const m = typeof src === "string" ? src.match(/^\/providers\/((?:openai|anthropic)-compatible-[^/]+)\.(?:png|svg)$/i) : null;
+  return m ? m[1].toLowerCase() : "";
+}
 
 function resolveSrc(src, providerId) {
   if (providerId) return getProviderIconSrc(providerId);
@@ -25,6 +49,21 @@ export default function ProviderIcon({
   const resolvedSrc = resolveSrc(src, providerId);
   const [failedSrc, setFailedSrc] = useState(null);
   const [svgFallbackFor, setSvgFallbackFor] = useState(null);
+  const [, setNodeIconsVersion] = useState(0);
+  const nodeId = compatibleNodeId(providerId, src);
+
+  useEffect(() => {
+    if (!nodeId || nodeIconsLoaded) return;
+    const current = getProviderIconSrc(nodeId);
+    if (current && current !== "/providers/oai-cc.png" && current !== "/providers/oai-r.png" && current !== "/providers/anthropic-m.png") return;
+    let alive = true;
+    loadNodeIcons().then(() => {
+      if (alive) setNodeIconsVersion((v) => v + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [nodeId]);
 
   const errored = failedSrc === resolvedSrc;
   const svgFallback = svgFallbackFor === resolvedSrc;

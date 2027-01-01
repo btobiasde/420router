@@ -45,6 +45,41 @@ const NO_ICON_IDS = new Set(["aider", "runcrate", "rc", "synthetic", "syn"]);
 // Runtime only - first 404 remembers id for the whole session
 const failedIds = new Set();
 
+const NODE_ICON_DOMAINS = [
+  ["openscale.so", "openscale.png"],
+  ["deeprelay.ai", "deeprelay.png"],
+  ["inferdex.dev", "inferdex.png"],
+  ["subq.ai", "subq.png"],
+  ["malibu.tech", "malibu.png"],
+  ["hetzner.com", "hetzner.png"],
+  ["codefast.app", "codefast.png"],
+  ["apivolta.com", "apivolta.png"],
+];
+
+const nodeIconFiles = new Map();
+
+export function nodeIconFile(baseUrl) {
+  if (!baseUrl || typeof baseUrl !== "string") return null;
+  let host;
+  try {
+    host = new URL(baseUrl.trim()).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (!host) return null;
+  const match = NODE_ICON_DOMAINS.find(([domain]) => host === domain || host.endsWith(`.${domain}`));
+  return match ? match[1] : null;
+}
+
+export function rememberNodeIcons(nodes) {
+  if (!Array.isArray(nodes)) return;
+  for (const node of nodes) {
+    if (!node || typeof node.id !== "string" || !node.id.trim()) continue;
+    const file = nodeIconFile(node.baseUrl);
+    if (file) nodeIconFiles.set(node.id.trim().toLowerCase(), file);
+  }
+}
+
 function normalizeId(providerId) {
   if (!providerId || typeof providerId !== "string") return "";
   return providerId.trim().toLowerCase();
@@ -64,6 +99,9 @@ export function resolveProviderIconId(providerId) {
 export function getProviderIconSrc(providerId) {
   const id = normalizeId(providerId);
   if (!id) return null;
+
+  const nodeFile = nodeIconFiles.get(id);
+  if (nodeFile && !failedIds.has(id)) return `/providers/${nodeFile}`;
 
   if (id.startsWith("openai-compatible-")) {
     const rest = id.slice("openai-compatible-".length);
