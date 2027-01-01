@@ -311,7 +311,7 @@ export default function ComboDetailPage() {
               <p className="text-[13px] font-medium text-foreground">Round Robin</p>
               <p className="text-[12px] text-muted">Rotate providers across requests instead of strict fallback order.</p>
             </div>
-            <Toggle checked={roundRobin} onChange={handleToggleRoundRobin} />
+            <Toggle aria-label="Round Robin" checked={roundRobin} onChange={handleToggleRoundRobin} />
           </div>
         </div>
       </Card>

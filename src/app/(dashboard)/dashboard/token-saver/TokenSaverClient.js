@@ -569,6 +569,7 @@ export default function TokenSaverClient() {
             </p>
           )}
           <Toggle
+            aria-label="Compress tool output"
             checked={rtkEnabled}
             onChange={() => handleRtkEnabled(!rtkEnabled)}
           />
@@ -610,6 +611,7 @@ export default function TokenSaverClient() {
             )}
           </div>
           <Toggle
+            aria-label="Compress context"
             checked={headroomEnabled}
             onChange={() => handleHeadroomEnabled(!headroomEnabled)}
           />
@@ -638,6 +640,7 @@ export default function TokenSaverClient() {
                       title={extraTitle}
                     >
                       <Toggle
+                        aria-label={extra}
                         size="sm"
                         checked={active}
                         disabled={restartingProxy}
@@ -762,6 +765,7 @@ export default function TokenSaverClient() {
               </div>
             )}
             <Toggle
+              aria-label="Compress LLM output"
               checked={cavemanEnabled}
               onChange={() => handleCavemanEnabled(!cavemanEnabled)}
             />
@@ -818,6 +822,7 @@ export default function TokenSaverClient() {
               </div>
             )}
             <Toggle
+              aria-label="Lazy senior dev"
               checked={ponytailEnabled}
               onChange={() => handlePonytailEnabled(!ponytailEnabled)}
             />
@@ -832,6 +837,7 @@ export default function TokenSaverClient() {
             </p>
           </div>
           <Toggle
+            aria-label="Custom system prompt"
             checked={customPromptEnabled}
             onChange={() => handleCustomPromptEnabled(!customPromptEnabled)}
           />
@@ -906,6 +912,7 @@ export default function TokenSaverClient() {
               </p>
             </div>
             <Toggle
+              aria-label="Compress prompts as images"
               checked={pxpipeEnabled}
               disabled={!pxpipeStatus.installed}
               onChange={() => handlePxpipeEnabled(!pxpipeEnabled)}
@@ -988,6 +995,7 @@ export default function TokenSaverClient() {
               </p>
             </div>
             <Toggle
+              aria-label="Keep prompt cache intact"
               checked={headroomCacheSafe}
               onChange={() => {
                 const next = !headroomCacheSafe;

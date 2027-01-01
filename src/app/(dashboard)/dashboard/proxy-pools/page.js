@@ -1182,6 +1182,7 @@ export default function ProxyPoolsPage() {
               <p className="text-xs text-muted">Inactive pools are ignored by runtime resolution.</p>
             </div>
             <Toggle
+              aria-label="Active"
               checked={formData.isActive === true}
               onChange={() => setFormData((prev) => ({ ...prev, isActive: !prev.isActive }))}
               disabled={saving}
@@ -1194,6 +1195,7 @@ export default function ProxyPoolsPage() {
               <p className="text-xs text-muted">Fail request if proxy is unreachable instead of falling back to direct.</p>
             </div>
             <Toggle
+              aria-label="Strict Proxy"
               checked={formData.strictProxy === true}
               onChange={() => setFormData((prev) => ({ ...prev, strictProxy: !prev.strictProxy }))}
               disabled={saving}

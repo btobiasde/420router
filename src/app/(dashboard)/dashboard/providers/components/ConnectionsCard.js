@@ -645,6 +645,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Round Robin</span>
             <Toggle
+              aria-label="Round Robin"
               size="sm"
               checked={providerStrategy === "round-robin"}
               onChange={(enabled) => {

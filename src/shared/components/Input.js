@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { cn } from "@/shared/utils/cn";
 
 export default function Input({
@@ -17,10 +18,14 @@ export default function Input({
   inputClassName,
   ...props
 }) {
+  const autoId = useId();
+  const inputId = props.id || autoId;
+  const noteId = error || hint ? `${inputId}-note` : undefined;
+
   return (
     <div className={cn("flex flex-col gap-1", className)}>
       {label && (
-        <label htmlFor={props.id} className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">
+        <label htmlFor={inputId} className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">
           {label}
           {required && <span className="text-danger ml-0.5">*</span>}
         </label>
@@ -48,17 +53,20 @@ export default function Input({
             error && "border-danger hover:border-danger focus:border-danger",
             inputClassName
           )}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={noteId}
           {...props}
+          id={inputId}
         />
       </div>
       {error && (
-        <p className="text-[11px] text-danger flex items-center gap-1">
+        <p id={noteId} role="alert" className="text-[11px] text-danger flex items-center gap-1">
           <span className="material-symbols-outlined text-[13px]">error</span>
           {error}
         </p>
       )}
       {hint && !error && (
-        <p className="text-[11px] text-faint">{hint}</p>
+        <p id={noteId} className="text-[11px] text-muted">{hint}</p>
       )}
     </div>
   );
