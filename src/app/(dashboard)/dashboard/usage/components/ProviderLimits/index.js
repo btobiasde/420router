@@ -49,7 +49,8 @@ import { useNotificationStore } from "@/store/notificationStore";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import lazyDialog from "@/shared/components/lazyDialog";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import { rememberNodeIcons } from "@/shared/utils/providerIcon";
 import RowMenu from "@/shared/components/RowMenu";
 import ScheduleBadge from "@/shared/components/ScheduleBadge";
@@ -190,7 +191,8 @@ export default function ProviderLimits() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [known] = useState(() => peekJson(VIEW_KEY) || null);
+  const peek = usePeekJson();
+  const [known] = useState(() => peek(VIEW_KEY) || null);
   const [connections, setConnections] = useState(known?.connections || []);
   const [quotaData, setQuotaData] = useState(known?.quotaData || {});
   const [loading, setLoading] = useState({});
@@ -213,7 +215,7 @@ export default function ProviderLimits() {
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
-  const [nodeNames, setNodeNames] = useState(() => { const nodes = peekJson(NODES_URL); return nodes ? nodeNamesOf(nodes) : null; });
+  const [nodeNames, setNodeNames] = useState(() => { const nodes = peek(NODES_URL); return nodes ? nodeNamesOf(nodes) : null; });
   const [proxyPools, setProxyPools] = useState([]);
   const [picked, setPicked] = useState(() => searchParams?.get("provider") || null);
   const [pinned, setPinned] = useState(null);

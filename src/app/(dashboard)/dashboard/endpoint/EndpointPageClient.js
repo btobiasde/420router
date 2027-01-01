@@ -17,7 +17,8 @@ import {
 } from "./endpointConstants";
 import { clientPingUrl, clientPingAny } from "./endpointPing";
 import useSettingsStore from "@/store/settingsStore";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import ApiKeyForceControls from "./components/ApiKeyForceControls";
 import ApiKeyPromptControls from "./components/ApiKeyPromptControls";
 import ApiKeyRateLimit from "./components/ApiKeyRateLimit";
@@ -95,7 +96,8 @@ function EndpointSkeleton() {
 }
 
 export default function APIPageClient({ machineId }) {
-  const [cachedKeys] = useState(() => peekJson("/api/keys")?.keys);
+  const peek = usePeekJson();
+  const [cachedKeys] = useState(() => peek("/api/keys")?.keys);
   const [keys, setKeys] = useState(cachedKeys || []);
   const [loading, setLoading] = useState(!cachedKeys);
   const [keyTab, setKeyTab] = useState("active");

@@ -7,7 +7,8 @@ import RowMenu from "@/shared/components/RowMenu";
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/config";
 import { AI_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS } from "@/shared/constants/providers";
 import { useNotificationStore } from "@/store/notificationStore";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import useDashboardRole from "@/shared/hooks/useDashboardRole";
 import AddCompatibleModal from "./components/AddCompatibleModal";
 import ConnectedProviders from "./components/list/ConnectedProviders";
@@ -24,6 +25,7 @@ const STATUS_OPTIONS = [
   { value: "failing", label: "Failing" },
   { value: "off", label: "Off" },
 ];
+const SKELETON_ROWS = Array.from({ length: 12 }, (_, i) => i);
 const SOURCES = [
   ["oauth", OAUTH_PROVIDERS],
   ["free", FREE_PROVIDERS],
@@ -78,8 +80,9 @@ function Section({ title, count, children, action }) {
 Section.propTypes = { title: PropTypes.string.isRequired, count: PropTypes.number, children: PropTypes.node, action: PropTypes.node };
 
 export default function ProvidersPage() {
-  const [connections, setConnections] = useState(() => peekJson("/api/providers")?.connections || null);
-  const [nodes, setNodes] = useState(() => peekJson("/api/provider-nodes")?.nodes || []);
+  const peek = usePeekJson();
+  const [connections, setConnections] = useState(() => peek("/api/providers")?.connections || null);
+  const [nodes, setNodes] = useState(() => peek("/api/provider-nodes")?.nodes || []);
   const [loadFailed, setLoadFailed] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [showOff, setShowOff] = useState(false);
@@ -211,8 +214,9 @@ export default function ProvidersPage() {
         >
           {loading ? (
             <div className="flex flex-col gap-px border border-w-10 bg-w-10" role="status" aria-busy="true" aria-label="Loading providers">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <div key={i} className="flex h-14 items-center gap-3 bg-background px-4"><Skeleton className="size-8" /><Skeleton className="h-3.5 w-40" /><Skeleton className="ml-auto h-5 w-16" /></div>
+              <div className="hidden h-8 bg-background md:block" />
+              {SKELETON_ROWS.map((i) => (
+                <div key={i} className="flex h-[62px] items-center gap-3 bg-background px-4"><Skeleton className="size-8" /><Skeleton className="h-3.5 w-40" /><Skeleton className="ml-auto h-5 w-16" /></div>
               ))}
             </div>
           ) : (
@@ -246,9 +250,11 @@ export default function ProvidersPage() {
             </div>
           )}
         </Section>
-        <Section title="Add a provider" count={available.length}>
-          <ProviderCatalog providers={available} />
-        </Section>
+        {loading ? null : (
+          <Section title="Add a provider" count={available.length}>
+            <ProviderCatalog providers={available} />
+          </Section>
+        )}
       </div>
 
       {["openai", "anthropic"].map((variant) => (

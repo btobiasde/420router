@@ -11,7 +11,8 @@ import {
   pickMostUsedRule,
 } from "./components/format.js";
 import dynamic from "next/dynamic";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import lazyDialog from "@/shared/components/lazyDialog";
 
 const ACCOUNTS_URL = "/api/access/accounts";
@@ -50,11 +51,12 @@ function LimitStatus({ account }) {
 function AccountsView({ createSignal = 0 }) {
   const router = useRouter();
   const createSignalRef = useRef(createSignal);
-  const [cached] = useState(() => peekJson(ACCOUNTS_URL)?.data);
+  const peek = usePeekJson();
+  const [cached] = useState(() => peek(ACCOUNTS_URL)?.data);
   const [accounts, setAccounts] = useState(cached?.accounts || []);
   const [unassignedKeys, setUnassignedKeys] = useState(cached?.unassignedKeys || []);
   const [templates, setTemplates] = useState(cached?.templates || []);
-  const [catalog, setCatalog] = useState(() => peekJson(CATALOG_URL)?.data || { providers: [], models: [] });
+  const [catalog, setCatalog] = useState(() => peek(CATALOG_URL)?.data || { providers: [], models: [] });
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");

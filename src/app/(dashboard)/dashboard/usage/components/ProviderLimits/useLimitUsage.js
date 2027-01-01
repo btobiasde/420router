@@ -1,15 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 
 const REFRESH_MS = 60 * 1000;
 const USAGE_URL = "/api/limits/usage";
 const EMPTY = { providers: {}, rules: [], speed: {} };
 
 export default function useLimitUsage() {
-  const [data, setData] = useState(() => peekJson(USAGE_URL) || EMPTY);
-  const [status, setStatus] = useState(() => (peekJson(USAGE_URL) ? "ready" : "loading"));
+  const peek = usePeekJson();
+  const [data, setData] = useState(() => peek(USAGE_URL) || EMPTY);
+  const [status, setStatus] = useState(() => (peek(USAGE_URL) ? "ready" : "loading"));
 
   const reload = useCallback(async () => {
     try {

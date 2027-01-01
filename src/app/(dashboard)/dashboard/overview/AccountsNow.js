@@ -71,6 +71,8 @@ function AgentsCell({ agents }) {
   );
 }
 
+const SKELETON_ROWS = [0, 1, 2, 3, 4, 5, 6, 7];
+
 function PlanCell({ plan }) {
   if (!plan) return <span className="text-faint">-</span>;
   const low = plan.left <= LOW_PLAN;
@@ -140,9 +142,17 @@ export default function AccountsNow({ accounts, plans, probes, live, loading }) 
       ) : null}
     >
       {loading ? (
-        <div className="flex flex-col gap-3 p-4" role="status" aria-busy="true">
+        <div className="flex flex-col divide-y divide-w-5" role="status" aria-busy="true">
           <span className="sr-only">Loading accounts</span>
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
+          {SKELETON_ROWS.map((i) => (
+            <div key={i} className="flex h-[88px] flex-col justify-center gap-3 px-4 md:h-[52px] md:flex-row md:items-center md:justify-start">
+              <div className="flex items-center gap-2.5">
+                <Skeleton className="size-5 shrink-0" />
+                <div className="flex flex-col gap-1.5"><Skeleton className="h-3 w-40" /><Skeleton className="h-2.5 w-24" /></div>
+              </div>
+              <Skeleton className="h-3 w-28 md:ml-auto" />
+            </div>
+          ))}
         </div>
       ) : !shown.length ? (
         <EmptyState icon="dns" title="No accounts yet" description="Connect a provider and its accounts show up here." />

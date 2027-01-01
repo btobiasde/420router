@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchJson, peekJson } from "@/shared/services/clientFetchCache";
+import { fetchJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 
 const STATUS_URL = "/api/auth/status";
 
@@ -11,7 +12,8 @@ function readRole(data) {
 }
 
 export default function useDashboardRole() {
-  const [role, setRole] = useState(() => { const known = peekJson(STATUS_URL); return known ? readRole(known) : ""; });
+  const peek = usePeekJson();
+  const [role, setRole] = useState(() => { const known = peek(STATUS_URL); return known ? readRole(known) : ""; });
 
   useEffect(() => {
     let cancelled = false;

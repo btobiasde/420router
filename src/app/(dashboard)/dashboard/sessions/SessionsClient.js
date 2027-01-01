@@ -4,7 +4,8 @@ import RowMenu from "@/shared/components/RowMenu";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Input, Modal, PageHeader, Pagination, SegmentedControl, Select, Skeleton, StatTile, Tooltip } from "@/shared/components/ui";
 import { fmtPct, fmtRelative, fmtTokens, fmtUsd } from "../insights/format";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 import SessionDetailDrawer from "./components/SessionDetailDrawer";
 import KeepAlivePanel from "./components/KeepAlivePanel";
@@ -44,7 +45,8 @@ const STATUS_BADGE = {
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 export default function SessionsClient() {
-  const [data, setData] = useState(() => peekJson(DEFAULT_VIEW_URL)?.data ?? null);
+  const peek = usePeekJson();
+  const [data, setData] = useState(() => peek(DEFAULT_VIEW_URL)?.data ?? null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!data);
   const [statusFilter, setStatusFilter] = useState("active");

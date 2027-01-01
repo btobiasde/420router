@@ -9,6 +9,7 @@ import {
   Skeleton,
   StatTile,
 } from "@/shared/components/ui";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 import { fetchJson } from "@/shared/services/clientFetchCache";
 import { cn } from "@/shared/utils/cn";
@@ -348,13 +349,14 @@ function readData(response) {
 }
 
 export default function OverviewClient() {
-  const [overview, setOverview] = useState(null);
-  const [live, setLive] = useState(null);
+  const peek = usePeekJson();
+  const [overview, setOverview] = useState(() => readData(peek(OVERVIEW_URL)));
+  const [live, setLive] = useState(() => readData(peek(LIVE_URL)));
   const [loading, setLoading] = useState(true);
   const [liveLoading, setLiveLoading] = useState(true);
   const [error, setError] = useState("");
-  const overviewRef = useRef(null);
-  const liveRef = useRef(null);
+  const overviewRef = useRef(overview);
+  const liveRef = useRef(live);
 
   const loadOverview = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);

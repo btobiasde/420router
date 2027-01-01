@@ -2,16 +2,17 @@
 
 import { Suspense, useState, useEffect, useCallback, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Card, Button, Input, ConfirmModal, Select, Pagination, EmptyState, PageHeader, CardSkeleton, Skeleton, Toggle, Badge, SegmentedControl } from "@/shared/components/ui";
+import { Card, Button, Input, ConfirmModal, Select, Pagination, EmptyState, PageHeader, Skeleton, Toggle, Badge, SegmentedControl } from "@/shared/components/ui";
 import CapacityBadges from "@/shared/components/CapacityBadges";
 import ComboFormModal from "@/shared/components/ComboFormModal";
 import { useNotificationStore } from "@/store/notificationStore";
 import useSettingsStore from "@/store/settingsStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
-import useComboStatus from "@/shared/hooks/useComboStatus";
+import useComboStatus, { COMBO_STATUS_URL } from "@/shared/hooks/useComboStatus";
 import dynamic from "next/dynamic";
-import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
+import { fetchJson, primeJson } from "@/shared/services/clientFetchCache";
+import usePeekJson from "@/shared/hooks/usePeekJson";
 import lazyDialog from "@/shared/components/lazyDialog";
 import OperatorCombos from "./OperatorCombos";
 import useDashboardRole from "@/shared/hooks/useDashboardRole";
@@ -73,17 +74,51 @@ function normalizeCapEntry(entry) {
   return { ...EMPTY_CAP_ENTRY };
 }
 
+const UPGRADES_URL = "/api/combos/upgrades";
+const COMBOS_TEXT = "One name for your tools, several accounts behind it. When one is full or fails, the next one takes over.";
+const SKELETON_ROWS = [0, 1, 2, 3, 4, 5, 6];
+const EXTRAS_WAIT_MS = 600;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isLlmCombo = (combo) => !combo.kind || combo.kind === "llm";
 
 async function loadUpgradeItems() {
   try {
-    const res = await fetch("/api/combos/upgrades");
+    const res = await fetch(UPGRADES_URL);
     if (!res.ok) return [];
     const json = await res.json().catch(() => null);
+    primeJson(UPGRADES_URL, json);
     return Array.isArray(json?.data?.items) ? json.data.items : [];
   } catch {
     return [];
   }
+}
+
+function CombosSkeleton({ header }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-6" role="status" aria-busy="true" aria-label="Loading combos">
+      {header || (
+        <PageHeader title="Combos" description={COMBOS_TEXT}>
+          <Skeleton className="h-8 w-72 max-w-full" />
+        </PageHeader>
+      )}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Skeleton className="h-8 w-full sm:w-56" />
+          <Skeleton className="h-7 w-56 max-w-full" />
+        </div>
+        <div className="flex flex-col divide-y divide-w-5 border border-w-10 bg-background">
+          <div className="h-9 bg-w-5" />
+          {SKELETON_ROWS.map((i) => (
+            <div key={i} className="flex items-center gap-6 px-4 py-4">
+              <div className="flex flex-col gap-2"><Skeleton className="h-3.5 w-28" /><Skeleton className="h-3 w-20" /></div>
+              <div className="hidden flex-1 flex-col gap-2 md:flex"><Skeleton className="h-3 w-2/3" /><Skeleton className="h-3 w-1/2" /><Skeleton className="h-3 w-3/5" /></div>
+              <Skeleton className="ml-auto h-7 w-28" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function AdminCombos() {
@@ -92,12 +127,13 @@ function AdminCombos() {
   const rawTab = searchParams.get("tab");
   const activeTab = TAB_VALUES.includes(rawTab) ? rawTab : "combos";
   const [usageFilter, setUsageFilter] = useState("all");
-  const [cachedCombos] = useState(() => peekJson("/api/combos")?.combos);
+  const peek = usePeekJson();
+  const [cachedCombos] = useState(() => peek("/api/combos")?.combos);
   const [combos, setCombos] = useState(() => (cachedCombos || []).filter(isLlmCombo));
   const [loading, setLoading] = useState(!cachedCombos);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCombo, setEditingCombo] = useState(null);
-  const [activeProviders, setActiveProviders] = useState(() => (peekJson("/api/providers")?.connections || []).filter((c) => c.isActive !== false));
+  const [activeProviders, setActiveProviders] = useState(() => (peek("/api/providers")?.connections || []).filter((c) => c.isActive !== false));
   const [comboStrategies, setComboStrategies] = useState(() => useSettingsStore.getState().settings?.comboStrategies || {});
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
@@ -105,13 +141,14 @@ function AdminCombos() {
   const [confirmState, setConfirmState] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const wantedCombo = searchParams.get("q") || "";
+  const [searchQuery, setSearchQuery] = useState(wantedCombo);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [routingData, setRoutingData] = useState(() => peekJson(ROUTING_URL)?.data ?? null);
+  const [routingData, setRoutingData] = useState(() => peek(ROUTING_URL)?.data ?? null);
   const [routingLoading, setRoutingLoading] = useState(true);
   const [routingError, setRoutingError] = useState("");
-  const [upgrades, setUpgrades] = useState([]);
+  const [upgrades, setUpgrades] = useState(() => peek(UPGRADES_URL)?.data?.items || []);
   const [busyKey, setBusyKey] = useState("");
   const { copied, copy } = useCopyToClipboard();
   const notify = useNotificationStore();
@@ -119,6 +156,10 @@ function AdminCombos() {
   useEffect(() => {
     fetchData();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (wantedCombo) setSearchQuery(wantedCombo);
+  }, [wantedCombo]);
 
   const loadRouting = useCallback(async () => {
     setRoutingLoading(true);
@@ -135,10 +176,6 @@ function AdminCombos() {
       setRoutingLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadRouting();
-  }, [loadRouting]);
 
   useEffect(() => {
     const alive = new Set(combos.map((c) => c.id));
@@ -226,11 +263,12 @@ function AdminCombos() {
 
   const fetchData = async () => {
     try {
-      loadUpgradeItems().then(setUpgrades);
+      const upgradesLoaded = loadUpgradeItems().then(setUpgrades);
       const [combosRes, providersRes, settingsRes] = await Promise.all([
         fetch("/api/combos"),
         fetch("/api/providers"),
         fetch("/api/settings"),
+        Promise.race([Promise.all([upgradesLoaded, fetchJson(COMBO_STATUS_URL), loadRouting()]), wait(EXTRAS_WAIT_MS)]),
       ]);
       const combosData = await combosRes.json();
       const providersData = await providersRes.json();
@@ -488,7 +526,7 @@ function AdminCombos() {
   const header = (
     <PageHeader
       title="Combos"
-      description="One name for your tools, several accounts behind it. When one is full or fails, the next one takes over."
+      description={COMBOS_TEXT}
       count={loading ? undefined : combos.length}
       actions={
         <Button icon="add" onClick={() => setShowCreateModal(true)} className="whitespace-nowrap">
@@ -507,28 +545,7 @@ function AdminCombos() {
     </PageHeader>
   );
 
-  if (loading) {
-    return (
-      <div className="flex min-w-0 flex-col gap-6">
-        {header}
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="border border-w-10 bg-surface p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex flex-col gap-2">
-                <Skeleton className="h-4 w-40" />
-                <Skeleton className="h-3 w-64" />
-              </div>
-              <Skeleton className="h-5 w-20" />
-            </div>
-            <div className="mt-4 flex flex-col gap-2">
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-8 w-full" />
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  if (loading) return <CombosSkeleton header={header} />;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -994,10 +1011,10 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
 
 export default function CombosPage() {
   const role = useDashboardRole();
-  if (!role) return <CardSkeleton />;
+  if (!role) return <CombosSkeleton />;
   if (role !== "admin") return <OperatorCombos />;
   return (
-    <Suspense fallback={<CardSkeleton />}>
+    <Suspense fallback={<CombosSkeleton />}>
       <AdminCombos />
     </Suspense>
   );

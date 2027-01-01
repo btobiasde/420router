@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { getProviderIconSrc, markProviderIconMissing, rememberNodeIcons } from "@/shared/utils/providerIcon";
+import { fetchJson } from "@/shared/services/clientFetchCache";
 import { providerIconToneClass } from "@/shared/constants/providerIconTone";
 
 let nodeIconsPromise = null;
@@ -10,8 +11,7 @@ let nodeIconsLoaded = false;
 
 function loadNodeIcons() {
   if (nodeIconsPromise) return nodeIconsPromise;
-  nodeIconsPromise = fetch("/api/provider-nodes")
-    .then((res) => (res.ok ? res.json() : null))
+  nodeIconsPromise = fetchJson("/api/provider-nodes")
     .then((data) => {
       if (data && Array.isArray(data.nodes)) rememberNodeIcons(data.nodes);
     })
