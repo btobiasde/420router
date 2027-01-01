@@ -1,22 +1,28 @@
 "use client";
 
+import { useState } from "react";
 import { Skeleton } from "@/shared/components/ui";
 import { cn } from "@/shared/utils/cn";
 import { formatUntil } from "@/shared/utils/comboStatus";
-import { formatCompact, formatInt } from "@/shared/utils/format.js";
+import { formatAgo, formatCompact } from "@/shared/utils/format.js";
 import { clientToolLabel } from "open-sse/utils/clientDetector.js";
 
 const AGENTS_SHOWN = 4;
 const SLOTS_SHOWN = 16;
+
 const STATES = {
-  ready: { dot: "bg-success", label: "" },
-  full: { dot: "bg-warning", label: "full" },
-  slow: { dot: "bg-warning", label: "slow" },
-  failing: { dot: "bg-danger", label: "errors" },
-  limited: { dot: "bg-danger", label: "limited" },
+  ready: { dot: "bg-success", label: "Ready" },
+  full: { dot: "bg-warning", label: "Full" },
+  slow: { dot: "bg-warning", label: "Slow" },
+  failing: { dot: "bg-danger", label: "Failing" },
+  limited: { dot: "bg-danger", label: "Limited" },
 };
 
-const ROLES = { next: "overflow", reserve: "reserve" };
+const ROLES = {
+  pool: "Shares agents",
+  next: "Overflow",
+  reserve: "Last resort",
+};
 
 const clientName = (agent) => (agent.client ? clientToolLabel(agent.client) : "API");
 
@@ -25,49 +31,73 @@ function agentTitle(agent) {
     clientName(agent),
     agent.model,
     agent.key ? `key ${agent.key}` : "",
-    `${formatInt(agent.contextTokens)} tokens`,
+    `${formatCompact(agent.contextTokens)} tokens`,
     agent.running > 0 ? "running" : "idle",
     agent.moves > 0 ? `moved ${agent.moves}x` : "",
   ].filter(Boolean).join(", ");
 }
 
-function stateLabel(account) {
-  if (account.state === "limited" && account.until) return `limit until ${formatUntil(account.until)}`;
-  if (account.state !== "ready") return STATES[account.state]?.label || "";
-  return ROLES[account.role] || "";
+function stateText(account) {
+  if (account.state === "limited" && account.until) return `Limited until ${formatUntil(account.until)}`;
+  return STATES[account.state]?.label || STATES.ready.label;
 }
 
-function AccountSeats({ account, agents }) {
-  const label = stateLabel(account);
-  const shown = agents.slice(0, AGENTS_SHOWN);
-  const more = agents.length - shown.length;
+function seatsText(account) {
+  if (account.max > 0) return `${account.agents} of ${account.max} agents`;
+  return `${account.agents} agent${account.agents === 1 ? "" : "s"}, no limit`;
+}
+
+function AccountRow({ account, agents }) {
+  const [showAll, setShowAll] = useState(false);
+  const state = STATES[account.state] || STATES.ready;
+  const shown = showAll ? agents : agents.slice(0, AGENTS_SHOWN);
+  const more = agents.length - AGENTS_SHOWN;
+  const role = ROLES[account.role] || ROLES.pool;
+
   return (
-    <li className="flex min-w-0 flex-col gap-1.5 border border-w-8 bg-w-2 px-2.5 py-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className={cn("size-1.5 shrink-0", STATES[account.state]?.dot || "bg-w-24")} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-foreground" title={account.name}>{account.name}</span>
-        {label && <span className="shrink-0 text-[11px] text-muted">{label}</span>}
-        <span className="shrink-0 font-mono text-[11px] text-w-80" aria-label={account.max ? `${account.agents} of ${account.max} places used` : `${account.agents} agents`}>
-          {account.max ? `${account.agents}/${account.max}` : account.agents}
+    <li className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn("size-1.5 shrink-0", state.dot)} aria-hidden="true" />
+          <span className="truncate text-[12px] font-medium text-foreground" title={account.name}>{account.name}</span>
         </span>
+        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-w-80">
+          {account.max > 0 && account.max <= SLOTS_SHOWN && (
+            <span className="flex w-16 gap-0.5" aria-hidden="true">
+              {Array.from({ length: account.max }, (_, index) => (
+                <span key={index} className={cn("h-1 min-w-0 flex-1", index < account.agents ? "bg-highlight" : "bg-w-10")} />
+              ))}
+            </span>
+          )}
+          <span>{seatsText(account)}</span>
+        </span>
+        <span className="shrink-0 text-[11px] text-muted">{stateText(account)}</span>
+        <span className="ml-auto shrink-0 text-[11px] text-muted">{role}</span>
       </div>
-      {account.max > 0 && account.max <= SLOTS_SHOWN && (
-        <div className="flex gap-0.5" aria-hidden="true">
-          {Array.from({ length: account.max }, (_, index) => (
-            <span key={index} className={cn("h-1 min-w-0 flex-1 transition-colors duration-150 ease-terminal", index < account.agents ? "bg-highlight" : "bg-w-10")} />
-          ))}
-        </div>
-      )}
-      {shown.length > 0 && (
-        <ul className="flex min-w-0 flex-col gap-0.5">
+
+      {agents.length > 0 && (
+        <ul className="grid min-w-0 gap-x-8 gap-y-0.5 pl-3 lg:grid-cols-2">
           {shown.map((agent) => (
-            <li key={agent.id} title={agentTitle(agent)} className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted">
+            <li key={agent.id} title={agentTitle(agent)} className="flex min-w-0 items-center gap-x-2 text-[11px] leading-4 text-muted">
               <span className={cn("size-1 shrink-0", agent.running > 0 ? "bg-success" : "bg-w-24")} role="img" aria-label={agent.running > 0 ? "running" : "idle"} />
               <span className="min-w-0 flex-1 truncate">{clientName(agent)}</span>
-              <span className="shrink-0 font-mono text-[10px]">{formatCompact(agent.contextTokens)}</span>
+              <span className="hidden w-28 shrink-0 truncate font-mono text-[10px] text-w-70 sm:inline">{agent.key ? `key ${agent.key}` : ""}</span>
+              <span className="w-28 shrink-0 whitespace-nowrap text-right font-mono text-[10px]">{formatCompact(agent.contextTokens)} tokens</span>
+              <span className="w-16 shrink-0 text-right font-mono text-[10px]">{agent.lastSeenAt ? formatAgo(agent.lastSeenAt) : "-"}</span>
             </li>
           ))}
-          {more > 0 && <li className="pl-2.5 text-[11px] leading-4 text-faint">+{more} more</li>}
+          {more > 0 && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setShowAll((open) => !open)}
+                aria-expanded={showAll}
+                className="text-[11px] leading-4 text-w-70 hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-w-70"
+              >
+                {showAll ? "Show fewer" : `+${more} more`}
+              </button>
+            </li>
+          )}
         </ul>
       )}
     </li>
@@ -79,9 +109,9 @@ export default function SpreadPanel({ comboName, spread, loading }) {
     return loading ? <Skeleton className="h-14 w-full" /> : null;
   }
   return (
-    <ul className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(168px,1fr))] items-start gap-1.5" aria-label={`Agents of ${comboName} per account`}>
+    <ul className="flex min-w-0 flex-col divide-y divide-w-5 border border-w-8 bg-w-2" aria-label={`Agents of ${comboName} per account`}>
       {spread.accounts.map((account) => (
-        <AccountSeats key={account.id} account={account} agents={spread.agents.filter((agent) => agent.account === account.id)} />
+        <AccountRow key={account.id} account={account} agents={spread.agents.filter((agent) => agent.account === account.id)} />
       ))}
     </ul>
   );

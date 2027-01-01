@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { Card, Button, Input, ConfirmModal, Select, Pagination, EmptyState, PageHeader, CardSkeleton, Skeleton, Toggle, Badge } from "@/shared/components/ui";
+import { Suspense, useState, useEffect, useCallback, useMemo } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import { Card, Button, Input, ConfirmModal, Select, Pagination, EmptyState, PageHeader, CardSkeleton, Skeleton, Toggle, Badge, SegmentedControl } from "@/shared/components/ui";
 import CapacityBadges from "@/shared/components/CapacityBadges";
 import ComboFormModal from "@/shared/components/ComboFormModal";
 import { useNotificationStore } from "@/store/notificationStore";
@@ -23,6 +24,26 @@ const ROUTING_URL = "/api/insights?period=7d";
 const RoutingPanel = dynamic(() => import("@/app/(dashboard)/dashboard/insights/components/RoutingPanel"), { loading: () => <Skeleton className="h-36 w-full" /> });
 
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
+
+const TABS = [
+  { value: "combos", label: "Combos" },
+  { value: "rules", label: "Model rules" },
+  { value: "adapters", label: "Images and audio" },
+];
+const TAB_VALUES = TABS.map((tab) => tab.value);
+
+const SelectAllBox = ({ checked, indeterminate, onChange, label }) => (
+  <input
+    type="checkbox"
+    checked={checked}
+    ref={(el) => { if (el) el.indeterminate = indeterminate; }}
+    onChange={onChange}
+    aria-label={label}
+    className="size-3.5 accent-foreground"
+  />
+);
+
+const HEAD_GRID = "md:grid-cols-[16px_minmax(110px,0.55fr)_minmax(0,1.6fr)_176px_196px_104px]";
 
 const CAPACITY_ADAPTER_CAPS = [
   { key: "vision", label: "Vision", icon: "visibility", desc: "images (png, jpg, webp)" },
@@ -66,6 +87,11 @@ async function loadUpgradeItems() {
 }
 
 function AdminCombos() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const rawTab = searchParams.get("tab");
+  const activeTab = TAB_VALUES.includes(rawTab) ? rawTab : "combos";
+  const [usageFilter, setUsageFilter] = useState("all");
   const [cachedCombos] = useState(() => peekJson("/api/combos")?.combos);
   const [combos, setCombos] = useState(() => (cachedCombos || []).filter(isLlmCombo));
   const [loading, setLoading] = useState(!cachedCombos);
@@ -123,12 +149,6 @@ function AdminCombos() {
   const someSelected = selectedIds.length > 0;
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredCombos = normalizedQuery
-    ? combos.filter((c) => {
-        if (String(c.name || "").toLowerCase().includes(normalizedQuery)) return true;
-        return (c.models || []).some((m) => String(m).toLowerCase().includes(normalizedQuery));
-      })
-    : combos;
 
   const comboTraffic = useMemo(() => {
     const out = {};
@@ -139,6 +159,42 @@ function AdminCombos() {
     return out;
   }, [routingData]);
 
+  const runningByCombo = useMemo(() => {
+    const out = {};
+    for (const [name, data] of Object.entries(status?.spread || {})) {
+      out[name] = (data?.agents || []).filter((agent) => agent.running > 0).length;
+    }
+    return out;
+  }, [status]);
+
+  const inUse = useCallback(
+    (combo) => (runningByCombo[combo.name] || 0) > 0 || (comboTraffic[combo.name] || 0) > 0,
+    [runningByCombo, comboTraffic]
+  );
+
+  const filterCounts = useMemo(() => {
+    let used = 0;
+    for (const combo of combos) if (inUse(combo)) used += 1;
+    return { all: combos.length, used, unused: combos.length - used };
+  }, [combos, inUse]);
+
+  const filteredCombos = useMemo(() => {
+    const list = combos.filter((c) => {
+      if (usageFilter === "used" && !inUse(c)) return false;
+      if (usageFilter === "unused" && inUse(c)) return false;
+      if (!normalizedQuery) return true;
+      if (String(c.name || "").toLowerCase().includes(normalizedQuery)) return true;
+      return (c.models || []).some((m) => String(m).toLowerCase().includes(normalizedQuery));
+    });
+    return list.sort((a, b) => {
+      const runDiff = (runningByCombo[b.name] || 0) - (runningByCombo[a.name] || 0);
+      if (runDiff !== 0) return runDiff;
+      const trafficDiff = (comboTraffic[b.name] || 0) - (comboTraffic[a.name] || 0);
+      if (trafficDiff !== 0) return trafficDiff;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }, [combos, normalizedQuery, usageFilter, inUse, runningByCombo, comboTraffic]);
+
   const totalPages = Math.max(1, Math.ceil(filteredCombos.length / pageSize));
   const activePage = Math.min(page, totalPages);
   const paginatedCombos = useMemo(
@@ -148,7 +204,7 @@ function AdminCombos() {
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery]);
+  }, [searchQuery, usageFilter]);
 
   useEffect(() => {
     setPage((current) => Math.min(current, Math.max(1, Math.ceil(filteredCombos.length / pageSize))));
@@ -170,11 +226,11 @@ function AdminCombos() {
 
   const fetchData = async () => {
     try {
-      const [combosRes, providersRes, settingsRes, upgradeItems] = await Promise.all([
+      loadUpgradeItems().then(setUpgrades);
+      const [combosRes, providersRes, settingsRes] = await Promise.all([
         fetch("/api/combos"),
         fetch("/api/providers"),
         fetch("/api/settings"),
-        loadUpgradeItems(),
       ]);
       const combosData = await combosRes.json();
       const providersData = await providersRes.json();
@@ -189,7 +245,6 @@ function AdminCombos() {
         setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
       }
       setComboStrategies(settingsData.comboStrategies || {});
-      setUpgrades(upgradeItems);
       const rawAdapter = settingsData.capacityAdapter || {};
       const normalized = {};
       for (const cap of CAPACITY_ADAPTER_CAPS) {
@@ -433,14 +488,23 @@ function AdminCombos() {
   const header = (
     <PageHeader
       title="Combos"
-      description="Named chains with fallback, auto spread, round-robin, smart routing, or fusion"
+      description="One name for your tools, several accounts behind it. When one is full or fails, the next one takes over."
       count={loading ? undefined : combos.length}
       actions={
         <Button icon="add" onClick={() => setShowCreateModal(true)} className="whitespace-nowrap">
           New combo
         </Button>
       }
-    />
+    >
+      <SegmentedControl options={TABS} value={activeTab} onChange={(value) => {
+        if (value === activeTab) return;
+        const params = new URLSearchParams(searchParams);
+        if (value === "combos") params.delete("tab");
+        else params.set("tab", value);
+        const query = params.toString();
+        router.replace(query ? `/dashboard/combos?${query}` : "/dashboard/combos", { scroll: false });
+      }} className="self-start" />
+    </PageHeader>
   );
 
   if (loading) {
@@ -467,167 +531,192 @@ function AdminCombos() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 lg:gap-10">
-      <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
-        {header}
-        {combos.length > 0 && (
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <Input
-              icon="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search combos..."
-              aria-label="Search combos"
-              className="w-full sm:w-56"
-            />
-            {normalizedQuery && (
-              <span className="text-xs text-muted">
-                {filteredCombos.length} of {combos.length} shown
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+    <div className="flex min-w-0 flex-col gap-6">
+      {header}
 
-      <ModelUpdates items={upgrades} busyKey={busyKey} onApply={applyUpgrade} onIgnore={ignoreUpgrade} />
-
-      {combos.length === 0 ? (
-        <EmptyState
-          icon="layers"
-          title="No combos"
-          description="Chain models with fallback, auto spread, round-robin, or fusion."
-          action={<Button icon="add" onClick={() => setShowCreateModal(true)}>Create Combo</Button>}
-        />
-      ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border border-w-10 bg-w-5 px-4 py-2">
-            <label className="flex cursor-pointer select-none items-center gap-2 text-xs text-muted hover:text-foreground">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                ref={(el) => {
-                  if (el) el.indeterminate = someSelected && !allSelected;
-                }}
-                onChange={toggleSelectAll}
-                className="size-3.5 accent-foreground"
-              />
-              <span>
-                {someSelected
-                  ? `${selectedIds.length} selected`
-                  : `Select all (${filteredCombos.length})`}
-              </span>
-            </label>
-            {someSelected && (
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="w-full min-w-[160px] sm:w-[180px]">
-                  <Select
-                    options={STRATEGY_OPTIONS}
-                    value=""
-                    placeholder="Set strategy"
-                    aria-label="Set strategy for selected combos"
-                    disabled={bulkBusy}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      if (v) handleBulkSetStrategy(v);
-                    }}
-                    selectClassName="px-2 text-xs"
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon="delete"
-                  disabled={bulkBusy}
-                  loading={bulkBusy}
-                  onClick={handleBulkDelete}
-                  className="whitespace-nowrap"
-                >
-                  Delete ({selectedIds.length})
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={clearSelection}
-                  disabled={bulkBusy}
-                >
-                  Clear
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {(() => {
-            const comboByName = Object.fromEntries(combos.map((c) => [c.name, c.models]));
-            if (filteredCombos.length === 0) {
-              return (
-                <EmptyState
+      {activeTab === "combos" && (
+        <div className="flex min-w-0 flex-col gap-4">
+          {combos.length > 0 && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Input
                   icon="search"
-                  title="No matching combos"
-                  description={`No combos match "${searchQuery.trim()}". Try a shorter query, or clear the search to see all ${combos.length} combos.`}
-                  action={<Button variant="secondary" onClick={() => setSearchQuery("")}>Clear search</Button>}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search combos..."
+                  aria-label="Search combos"
+                  className="w-full sm:w-56"
                 />
-              );
-            }
-            return (
-              <Card padding="none">
-                <div className="hidden border-b border-w-10 bg-w-5 px-4 py-2 md:grid md:grid-cols-[16px_minmax(110px,0.7fr)_minmax(0,1.5fr)_156px_136px_24px] md:items-center md:gap-3">
-                  <span aria-hidden="true" />
-                  <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Name</span>
-                  <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Route</span>
-                  <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Strategy</span>
-                  <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Limits</span>
-                  <span className="sr-only">Actions</span>
-                </div>
-                <div className="flex flex-col">
-                  {paginatedCombos.map((combo) => (
-                    <ComboRow
-                      key={combo.id}
-                      combo={combo}
-                      getCaps={getCaps}
-                      comboByName={comboByName}
-                      activeProviders={activeProviders}
-                      copied={copied}
-                      onCopy={copy}
-                      onEdit={() => setEditingCombo(combo)}
-                      onDelete={() => handleDelete(combo.id)}
-                      strategy={comboStrategies[combo.name] || {}}
-                      onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
-                      selected={selectedIds.includes(combo.id)}
-                      onToggleSelect={() => toggleSelect(combo.id)}
-                      requests={routingData ? (comboTraffic[combo.name] || 0) : null}
-                      status={status}
-                      upgrades={upgrades.filter((u) => u.scope === "combo" && u.comboId === combo.id && !u.ignored)}
-                    />
-                  ))}
-                </div>
-              </Card>
-            );
-          })()}
+                <SegmentedControl
+                  options={[
+                    { value: "all", label: `All ${filterCounts.all}` },
+                    { value: "used", label: `In use ${filterCounts.used}` },
+                    { value: "unused", label: `Unused ${filterCounts.unused}` },
+                  ]}
+                  value={usageFilter}
+                  onChange={setUsageFilter}
+                  size="sm"
+                  className="self-start"
+                />
+              </div>
+              {normalizedQuery && (
+                <span className="text-xs text-muted">
+                  {filteredCombos.length} of {combos.length} shown
+                </span>
+              )}
+            </div>
+          )}
 
-          {filteredCombos.length > 0 && (
-            <Pagination
-              currentPage={activePage}
-              pageSize={pageSize}
-              totalItems={filteredCombos.length}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(1);
-              }}
+          <ModelUpdates items={upgrades} busyKey={busyKey} onApply={applyUpgrade} onIgnore={ignoreUpgrade} />
+
+          {combos.length === 0 ? (
+            <EmptyState
+              icon="layers"
+              title="No combos"
+              description="Chain models with fallback, auto spread, round-robin, or fusion."
+              action={<Button icon="add" onClick={() => setShowCreateModal(true)}>Create Combo</Button>}
             />
+          ) : (
+            <div className="flex flex-col gap-4">
+              {someSelected && (
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border border-w-10 bg-w-5 px-4 py-2">
+                  <span className="text-xs text-muted">{selectedIds.length} selected</span>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <div className="w-full min-w-[160px] sm:w-[180px]">
+                      <Select
+                        options={STRATEGY_OPTIONS}
+                        value=""
+                        placeholder="Set strategy"
+                        aria-label="Set strategy for selected combos"
+                        disabled={bulkBusy}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v) handleBulkSetStrategy(v);
+                        }}
+                        selectClassName="px-2 text-xs"
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon="delete"
+                      disabled={bulkBusy}
+                      loading={bulkBusy}
+                      onClick={handleBulkDelete}
+                      className="whitespace-nowrap"
+                    >
+                      Delete ({selectedIds.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={clearSelection}
+                      disabled={bulkBusy}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {(() => {
+                const comboByName = Object.fromEntries(combos.map((c) => [c.name, c.models]));
+                if (filteredCombos.length === 0) {
+                  const description = normalizedQuery
+                    ? `No combos match "${searchQuery.trim()}". Try a shorter query, or clear the search to see all ${combos.length} combos.`
+                    : usageFilter === "used"
+                      ? "No combo has running agents or requests in the last 7 days."
+                      : "Every combo has running agents or requests in the last 7 days.";
+                  return (
+                    <EmptyState
+                      icon="search"
+                      title="No matching combos"
+                      description={description}
+                      action={
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setUsageFilter("all");
+                          }}
+                        >
+                          Show all combos
+                        </Button>
+                      }
+                    />
+                  );
+                }
+                return (
+                  <Card padding="none">
+                    <div className={`hidden border-b border-w-10 bg-w-5 px-4 py-2 md:grid ${HEAD_GRID} md:items-center md:gap-3`}>
+                      <SelectAllBox
+                        checked={allSelected}
+                        indeterminate={someSelected && !allSelected}
+                        onChange={toggleSelectAll}
+                        label={`Select all ${filteredCombos.length} combos`}
+                      />
+                      <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Name</span>
+                      <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Route</span>
+                      <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Strategy</span>
+                      <span className="font-mono text-[11px] uppercase tracking-[0.02em] text-label">Limits</span>
+                      <span className="sr-only">Actions</span>
+                    </div>
+                    <div className="flex items-center gap-2 border-b border-w-10 bg-w-5 px-4 py-2 md:hidden">
+                      <SelectAllBox
+                        checked={allSelected}
+                        indeterminate={someSelected && !allSelected}
+                        onChange={toggleSelectAll}
+                        label={`Select all ${filteredCombos.length} combos`}
+                      />
+                      <span className="text-xs text-muted">
+                        {someSelected ? `${selectedIds.length} selected` : `Select all (${filteredCombos.length})`}
+                      </span>
+                    </div>
+                    <div className="flex flex-col">
+                      {paginatedCombos.map((combo) => (
+                        <ComboRow
+                          key={combo.id}
+                          combo={combo}
+                          getCaps={getCaps}
+                          comboByName={comboByName}
+                          activeProviders={activeProviders}
+                          copied={copied}
+                          onCopy={copy}
+                          onEdit={() => setEditingCombo(combo)}
+                          onDelete={() => handleDelete(combo.id)}
+                          strategy={comboStrategies[combo.name] || {}}
+                          onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
+                          selected={selectedIds.includes(combo.id)}
+                          onToggleSelect={() => toggleSelect(combo.id)}
+                          requests={routingData ? (comboTraffic[combo.name] || 0) : null}
+                          status={status}
+                          upgrades={upgrades.filter((u) => u.scope === "combo" && u.comboId === combo.id && !u.ignored)}
+                        />
+                      ))}
+                    </div>
+                  </Card>
+                );
+              })()}
+
+              {filteredCombos.length > 0 && (
+                <Pagination
+                  currentPage={activePage}
+                  pageSize={pageSize}
+                  totalItems={filteredCombos.length}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setPage(1);
+                  }}
+                />
+              )}
+            </div>
           )}
         </div>
       )}
 
-      <div className="flex flex-col gap-6 lg:gap-10">
-      <CapacityAdapterSection
-        capacityAdapter={capacityAdapter}
-        onChange={handleSetCapacityAdapter}
-        activeProviders={activeProviders}
-        getCaps={getCaps}
-      />
-
-      <div className="flex flex-col gap-3">
+      {activeTab === "rules" && (
+        <div className="flex flex-col gap-3">
         <div className="min-w-0">
           <p className="font-mono text-[11px] font-medium uppercase tracking-[0.02em] text-label">// Routing rules</p>
           <p className="text-[12px] text-muted mt-0.5">
@@ -653,8 +742,17 @@ function AdminCombos() {
         ) : routingData ? (
           <RoutingPanel rewrites={routingData.rewrites || []} ruleStats={routingData.rules || []} onChanged={loadRouting} />
         ) : null}
-      </div>
-      </div>
+        </div>
+      )}
+
+      {activeTab === "adapters" && (
+        <CapacityAdapterSection
+          capacityAdapter={capacityAdapter}
+          onChange={handleSetCapacityAdapter}
+          activeProviders={activeProviders}
+          getCaps={getCaps}
+        />
+      )}
 
       {showCreateModal && (
         <ComboFormModal
@@ -897,5 +995,10 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
 export default function CombosPage() {
   const role = useDashboardRole();
   if (!role) return <CardSkeleton />;
-  return role === "admin" ? <AdminCombos /> : <OperatorCombos />;
+  if (role !== "admin") return <OperatorCombos />;
+  return (
+    <Suspense fallback={<CardSkeleton />}>
+      <AdminCombos />
+    </Suspense>
+  );
 }

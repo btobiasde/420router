@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { Badge, Button, Dropdown, Select, Tooltip } from "@/shared/components/ui";
+import { Badge, Button, Select, Tooltip } from "@/shared/components/ui";
 import CapacityBadges from "@/shared/components/CapacityBadges";
+import RowMenu from "@/shared/components/RowMenu";
 import lazyDialog from "@/shared/components/lazyDialog";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { supportsFastMode } from "open-sse/services/fastMode.js";
 import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { formatCompact, formatInt } from "@/shared/utils/format.js";
-import { STATE_DOT, stepAccountLabel, stepRule, stepState } from "@/shared/utils/comboStatus";
+import { STATE_DOT, stepRule, stepState } from "@/shared/utils/comboStatus";
 import SpreadPanel from "./SpreadPanel";
 
 const ModelSelectModal = lazyDialog(() => import("@/shared/components/ModelSelectModal"));
@@ -66,6 +67,7 @@ function getRouterModelStatus(routerModel, activeProviders) {
 }
 
 const FAST_MAX_DEPTH = 5;
+const ACCOUNT_NAMES_SHOWN = 3;
 
 function fastProviders(models, comboByName, depth = 0) {
   return (models || []).flatMap((model) => {
@@ -84,16 +86,62 @@ function fastLabel(providers, enabled) {
   return `Fast mode ${enabled ? "on" : "off"}. Same model, faster output. ${cost}`;
 }
 
+function accountNames(step, status) {
+  if (!step.accounts?.length) return [];
+  const chosen = (status?.accounts || []).filter((account) => step.accounts.includes(account.id));
+  const usable = chosen.filter((account) => account.active !== false);
+  return usable.length ? usable.map((account) => account.name) : chosen.map((account) => `${account.name} (off)`);
+}
+
+const shortTokens = (value) => (value >= 1e6 ? `${Math.round(value / 1e5) / 10}M` : `${Math.round(value / 1000)}K`);
+
+function accountText(step, status) {
+  const names = accountNames(step, status);
+  if (!names.length) return status && step.accounts?.length ? "Account missing" : "";
+  if (names.length <= ACCOUNT_NAMES_SHOWN) return names.join(", ");
+  return `${names.slice(0, ACCOUNT_NAMES_SHOWN).join(", ")} +${names.length - ACCOUNT_NAMES_SHOWN}`;
+}
+
+function upgradeTooltip(upgrade) {
+  if (upgrade.kind === "gone") {
+    const reason = typeof upgrade.gone?.status === "number" ? "No longer served by the provider" : upgrade.gone?.message || "Not available";
+    return `${reason}${upgrade.suggested ? `. Suggested: ${upgrade.suggested}` : ""}`;
+  }
+  return `Newer model available: ${upgrade.suggested}`;
+}
+
+function StepMarks({ rule, upgrade }) {
+  return (
+    <>
+      {rule && (
+        <Tooltip text={`A routing rule sends this to ${rule}`}>
+          <span tabIndex={0} aria-label={`A routing rule sends this to ${rule}`} className="material-symbols-outlined shrink-0 text-[13px] leading-none text-warning">warning</span>
+        </Tooltip>
+      )}
+      {upgrade && (upgrade.kind === "upgrade" || upgrade.kind === "gone") && (
+        <Tooltip text={upgradeTooltip(upgrade)}>
+          <span
+            tabIndex={0}
+            aria-label={upgradeTooltip(upgrade)}
+            className={`material-symbols-outlined shrink-0 text-[13px] leading-none ${upgrade.kind === "gone" ? "text-warning" : "text-highlight"}`}
+          >
+            {upgrade.kind === "gone" ? "warning" : "arrow_upward"}
+          </span>
+        </Tooltip>
+      )}
+    </>
+  );
+}
+
 const CELL = "transition-[background-color,border-color,color,opacity] duration-150 ease-terminal";
 
 export default function ComboRow({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect, requests = null, upgrades = [], status = null }) {
   const [expanded, setExpanded] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(true);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [agentsToggle, setAgentsToggle] = useState(null);
+  const [offOpen, setOffOpen] = useState(false);
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
-  const menuRef = useRef(null);
   const current = strategy.fallbackStrategy || "fallback";
   const judge = strategy.judgeModel || "";
   const routerModel = strategy.routerModel || "";
@@ -104,21 +152,9 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
   const fast = strategy.fast === true;
   const fastCapable = fastProviders(combo.models, comboByName);
   const fastText = fastCapable.length ? fastLabel(fastCapable, fast) : "Fast mode is on, but no model in this combo supports it.";
-
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const close = (event) => {
-      if (menuRef.current?.contains(event.target)) return;
-      setMenuOpen(false);
-    };
-    const onKey = (event) => { if (event.key === "Escape") setMenuOpen(false); };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
+  const spread = status?.spread?.[combo.name];
+  const runningAgents = (spread?.agents || []).filter((agent) => agent.running > 0).length;
+  const agentsOpen = agentsToggle ?? runningAgents > 0;
 
   const comboCaps = aggregateComboCapabilities(combo.models, comboByName, getCaps);
   const steps = combo.steps?.length ? combo.steps : combo.models.map((model) => ({ model }));
@@ -134,11 +170,81 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
       : getCaps?.(model)
   );
   const copiedName = copied === `combo-${combo.id}`;
+  const numbered = steps.map((step, index) => ({ step, index }));
+  const activeSteps = numbered.filter((item) => !item.step.off);
+  const offSteps = numbered.filter((item) => item.step.off);
+  const isLongChain = steps.length > 2;
+
+  const stepInfo = ({ step, index }) => {
+    const upgrade = upgradeByStep.get(step);
+    return {
+      step,
+      index,
+      model: step.model,
+      upgrade,
+      state: stepState(step, status),
+      rule: step.off ? "" : stepRule(step, status),
+      accountLabel: accountText(step, status),
+      accountTitle: accountNames(step, status).join(", ") || undefined,
+    };
+  };
+
+  const offToggle = offSteps.length > 0 ? (
+    <button
+      type="button"
+      onClick={() => setOffOpen((open) => !open)}
+      aria-expanded={offOpen}
+      className={`inline-flex w-fit items-center gap-0.5 text-[11px] leading-4 text-muted hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-w-70 ${CELL}`}
+    >
+      {offSteps.length} step{offSteps.length === 1 ? "" : "s"} off
+      <span className="material-symbols-outlined text-[14px] leading-none" aria-hidden="true">{offOpen ? "expand_less" : "expand_more"}</span>
+    </button>
+  ) : null;
+
+  const renderVertical = (item) => {
+    const { step, index, model, upgrade, state, rule, accountLabel, accountTitle } = stepInfo(item);
+    return (
+      <li
+        key={`${model}-${index}`}
+        className={`grid grid-cols-[14px_6px_minmax(0,1.5fr)_minmax(0,1fr)] items-center gap-x-2 sm:grid-cols-[14px_6px_minmax(0,1.5fr)_minmax(0,1fr)] ${step.off ? "opacity-50" : ""}`}
+      >
+        <span className="text-right font-mono text-[10px] leading-none text-faint">{index + 1}</span>
+        {state
+          ? <span className={`size-1.5 shrink-0 ${STATE_DOT[state.kind]}`} role="img" aria-label={state.label} title={state.label} />
+          : <span />}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <code className={`truncate font-mono text-[12px] text-w-90 ${step.off ? "line-through" : ""}`} title={model}>{model}</code>
+          <StepMarks rule={rule} upgrade={upgrade} />
+          <CapacityBadges caps={capsFor(model)} size={12} />
+        </span>
+        <span className="truncate text-[11px] text-muted" title={accountTitle}>{accountLabel}</span>
+      </li>
+    );
+  };
+
+  const renderChip = (item, position) => {
+    const { step, index, model, upgrade, state, rule, accountLabel } = stepInfo(item);
+    return (
+      <span key={`${model}-${index}`} className="inline-flex max-w-full min-w-0 items-center gap-1">
+        {position > 0 && (
+          <span className="material-symbols-outlined shrink-0 text-[14px] text-faint" aria-hidden="true">chevron_right</span>
+        )}
+        <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 border border-w-10 bg-w-2 px-1.5 py-0.5 ${step.off ? "opacity-50" : ""}`}>
+          <span className="font-mono text-[10px] leading-none text-faint">{index + 1}</span>
+          {state && <span className={`size-1.5 shrink-0 ${STATE_DOT[state.kind]}`} role="img" aria-label={state.label} title={state.label} />}
+          <code className={`truncate font-mono text-[12px] text-w-90 ${step.off ? "line-through" : ""}`} title={model}>{model}</code>
+          {accountLabel && <span className="shrink-0 text-[11px] text-muted" title={state?.label}>{accountLabel}</span>}
+          <StepMarks rule={rule} upgrade={upgrade} />
+          <CapacityBadges caps={capsFor(model)} size={12} />
+        </span>
+      </span>
+    );
+  };
 
   return (
     <div className={`border-b border-w-5 last:border-b-0 ${CELL} hover:bg-w-2 ${selected ? "bg-w-5" : ""}`}>
-      <div className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 md:min-h-14 md:grid-cols-[16px_minmax(110px,0.7fr)_minmax(0,1.5fr)_156px_136px_24px] md:gap-3 md:py-1.5">
-        <label className="col-start-1 row-start-1 flex cursor-pointer items-center md:col-start-1">
+      <div className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 md:min-h-14 md:grid-cols-[16px_minmax(110px,0.55fr)_minmax(0,1.6fr)_176px_196px_104px] md:items-start md:gap-3 md:py-2">
+        <label className="col-start-1 row-start-1 flex cursor-pointer items-center md:col-start-1 md:pt-1.5">
           <input
             type="checkbox"
             checked={selected}
@@ -151,7 +257,7 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
         <button
           type="button"
           onClick={() => onCopy(combo.name, `combo-${combo.id}`)}
-          className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 text-left md:col-start-2"
+          className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 text-left md:col-start-2 md:pt-1"
           title="Copy combo name"
           aria-label={`Copy ${combo.name}`}
         >
@@ -161,80 +267,52 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
           </span>
         </button>
 
-        <div className="col-start-3 row-start-1 relative justify-self-end md:col-start-6 md:row-start-1" ref={menuRef}>
+        <div className="col-start-3 row-start-1 flex items-center justify-end gap-0.5 justify-self-end md:col-start-6 md:row-start-1">
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            icon="more_horiz"
-            aria-label={`Actions for ${combo.name}`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((open) => !open)}
+            size="sm"
+            icon="edit"
+            onClick={onEdit}
+            aria-label={`Edit ${combo.name}`}
+            className="px-2"
+          >
+            Edit
+          </Button>
+          <RowMenu
+            label={`More actions for ${combo.name}`}
+            items={[
+              { label: "Copy name", icon: "content_copy", onClick: () => onCopy(combo.name, `combo-${combo.id}`) },
+              { label: "Delete", icon: "delete", onClick: onDelete, danger: true },
+            ]}
           />
-          <Dropdown open={menuOpen} align="right">
-            <Dropdown.Item onClick={() => { setMenuOpen(false); onCopy(combo.name, `combo-${combo.id}`); }}>
-              Copy name
-            </Dropdown.Item>
-            <Dropdown.Item onClick={() => { setMenuOpen(false); onEdit(); }}>
-              Edit
-            </Dropdown.Item>
-            <Dropdown.Item danger onClick={() => { setMenuOpen(false); onDelete(); }}>
-              Delete
-            </Dropdown.Item>
-          </Dropdown>
         </div>
 
-        <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 md:col-span-1 md:col-start-3 md:row-start-1">
+        <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:pt-1">
           {steps.length === 0 ? (
             <span className="text-[12px] italic text-muted">No models</span>
+          ) : isLongChain ? (
+            <div className="flex w-full min-w-0 flex-col gap-1">
+              <ol className="flex min-w-0 flex-col gap-0.5">
+                {activeSteps.map(renderVertical)}
+              </ol>
+              {offToggle}
+              {offOpen && offSteps.length > 0 && (
+                <ol className="flex min-w-0 flex-col gap-0.5">
+                  {offSteps.map(renderVertical)}
+                </ol>
+              )}
+            </div>
           ) : (
-            steps.map((step, index) => {
-              const { model } = step;
-              const upgrade = upgradeByStep.get(step);
-              const state = stepState(step, status);
-              const accountLabel = stepAccountLabel(step, status);
-              const rule = step.off ? "" : stepRule(step, status);
-              const tooltipText = upgrade?.kind === "gone"
-                ? `${typeof upgrade.gone?.status === "number" ? "No longer served by the provider" : upgrade.gone?.message || "Not available"}${upgrade.suggested ? `. Suggested: ${upgrade.suggested}` : ""}`
-                : upgrade?.kind === "upgrade"
-                  ? `Newer model available: ${upgrade.suggested}`
-                  : "";
-              return (
-              <span key={`${model}-${index}`} className="inline-flex max-w-full min-w-0 items-center gap-1">
-                {index > 0 && (
-                  <span className="material-symbols-outlined shrink-0 text-[14px] text-faint" aria-hidden="true">chevron_right</span>
-                )}
-                <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 border border-w-10 bg-w-2 px-1.5 py-0.5 ${step.off ? "opacity-50" : ""}`}>
-                  <span className="font-mono text-[10px] leading-none text-faint">{index + 1}</span>
-                  {state && <span className={`size-1.5 shrink-0 ${STATE_DOT[state.kind]}`} role="img" aria-label={state.label} title={state.label} />}
-                  <code className={`truncate font-mono text-[12px] text-w-90 ${step.off ? "line-through" : ""}`} title={model}>{model}</code>
-                  {accountLabel && <span className="shrink-0 text-[11px] text-muted" title={state?.label}>{accountLabel}</span>}
-                  {rule && (
-                    <Tooltip text={`A routing rule sends this to ${rule}`}>
-                      <span tabIndex={0} aria-label={`A routing rule sends this to ${rule}`} className="material-symbols-outlined shrink-0 text-[13px] leading-none text-warning">warning</span>
-                    </Tooltip>
-                  )}
-                  {upgrade && (upgrade.kind === "upgrade" || upgrade.kind === "gone") && (
-                    <Tooltip text={tooltipText}>
-                      <span
-                        tabIndex={0}
-                        aria-label={tooltipText}
-                        className={`material-symbols-outlined shrink-0 text-[13px] leading-none ${upgrade.kind === "gone" ? "text-warning" : "text-highlight"}`}
-                      >
-                        {upgrade.kind === "gone" ? "warning" : "arrow_upward"}
-                      </span>
-                    </Tooltip>
-                  )}
-                  <CapacityBadges caps={capsFor(model)} size={12} />
-                </span>
-              </span>
-              );
-            })
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+              {activeSteps.map((item, position) => renderChip(item, position))}
+              {offToggle}
+              {offOpen && offSteps.map((item) => renderChip(item, 0))}
+            </div>
           )}
         </div>
 
-        <div className="col-span-2 col-start-2 row-start-3 flex min-w-0 flex-col gap-1 md:col-span-1 md:col-start-4 md:row-start-1">
+        <div className="col-span-2 col-start-2 row-start-3 flex min-w-0 flex-col gap-1 md:col-span-1 md:col-start-4 md:row-start-1 md:pt-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <Select
               options={STRATEGY_OPTIONS}
@@ -277,34 +355,32 @@ export default function ComboRow({ combo, getCaps, comboByName = {}, activeProvi
                 icon={agentsOpen ? "expand_less" : "expand_more"}
                 aria-label={agentsOpen ? `Hide agents of ${combo.name}` : `Show agents of ${combo.name}`}
                 aria-expanded={agentsOpen}
-                onClick={() => setAgentsOpen((open) => !open)}
+                onClick={() => setAgentsToggle(!agentsOpen)}
               />
             )}
           </div>
           <span className="truncate text-[11px] leading-4 text-muted">{STRATEGY_DESCRIPTIONS[current] || STRATEGY_DESCRIPTIONS.fallback}</span>
         </div>
 
-        <div className="col-span-2 col-start-2 row-start-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 whitespace-nowrap md:col-span-1 md:flex-col md:flex-nowrap font-mono text-[11px] text-muted md:col-start-5 md:row-start-1 md:items-start md:justify-self-start">
+        <div className="col-span-2 col-start-2 row-start-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 md:col-span-1 md:col-start-5 md:row-start-1 md:flex-col md:flex-nowrap md:items-start md:gap-0.5 md:pt-1.5 font-mono text-[11px] leading-4 text-muted">
           {comboCaps ? (
-            <span className="inline-flex items-center gap-1">
-              <span title={`${formatInt(comboCaps.contextWindow)} tokens`}>ctx {formatCompact(comboCaps.contextWindow)}</span>
-              <span className="text-faint" aria-hidden="true">·</span>
-              <span title={`${formatInt(comboCaps.maxOutput)} tokens`}>max {formatCompact(comboCaps.maxOutput)}</span>
+            <span title={`${formatInt(comboCaps.contextWindow)} tokens in, ${formatInt(comboCaps.maxOutput)} tokens out`}>
+              {shortTokens(comboCaps.contextWindow)} context, {shortTokens(comboCaps.maxOutput)} output
             </span>
           ) : (
             <span className="text-faint">-</span>
           )}
           {maxEffort && <span title={`Requests above ${maxEffort} are lowered to ${maxEffort}`}>effort up to {maxEffort}</span>}
           {requests !== null && (
-            <span className="text-faint" title={`${formatInt(requests)} requests in the last 7 days`}>
-              {formatInt(requests)} req / 7d
+            <span title={`${formatInt(requests)} requests in the last 7 days`}>
+              {requests > 0 ? `${formatInt(requests)} requests, 7 days` : "Not used in 7 days"}
             </span>
           )}
         </div>
 
         {isSpread && agentsOpen && (
           <div className="col-span-full min-w-0 border-t border-w-5 pt-2.5 md:col-start-1 md:pb-1.5 md:pl-7">
-            <SpreadPanel comboName={combo.name} spread={status?.spread?.[combo.name]} loading={!status} />
+            <SpreadPanel comboName={combo.name} spread={spread} loading={!status} />
           </div>
         )}
 
