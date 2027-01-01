@@ -18,7 +18,7 @@ const CONVERSATIONS_KEPT = 2000;
 // On globalThis because Next bundles this module more than once.
 const ends = (globalThis.__clearedHistoryEnds ??= new Map());
 
-function isCleared(block) {
+export function isCleared(block) {
   if (block?.type !== CLAUDE_BLOCK.TOOL_RESULT) return false;
   const { content } = block;
   const text = Array.isArray(content) && content.length === 1 ? content[0]?.text : content;
