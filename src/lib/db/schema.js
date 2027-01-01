@@ -384,6 +384,22 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_probes_conn_ts ON probes(connectionId, timestamp DESC)",
     ],
   },
+  // Speed of every streamed answer, for the Limits page. Created by the additive
+  // sync, no SCHEMA_VERSION bump: nothing existing changes.
+  requestSpeed: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      timestamp: "TEXT NOT NULL",
+      provider: "TEXT NOT NULL",
+      connectionId: "TEXT NOT NULL DEFAULT ''",
+      model: "TEXT NOT NULL",
+      ttftMs: "INTEGER NOT NULL",
+      genMs: "INTEGER NOT NULL",
+      outputTokens: "INTEGER NOT NULL",
+      contextTokens: "INTEGER NOT NULL DEFAULT 0",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_request_speed_ts ON requestSpeed(timestamp)"],
+  },
 };
 
 

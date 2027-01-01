@@ -6,7 +6,7 @@ import { PROVIDERS } from "../../config/providers.js";
 import { HTTP_STATUS, MESSAGE_RECOVERY, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 import { buildAbortedResponsesTerminalBytes } from "../../utils/responsesStreamHelpers.js";
 import { buildStreamErrorBytes } from "../../utils/streamHelpers.js";
-import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine, extractClientIp } from "./requestDetail.js";
+import { buildRequestDetail, extractRequestConfig, saveUsageStats, saveStreamSpeed, formatDoneLine, extractClientIp } from "./requestDetail.js";
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
 import {
@@ -188,6 +188,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, c
 
     // Persist stream usage to DB (no console line; the "📊 done" line below is authoritative)
     saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, clientIp, endpoint: clientRawRequest?.endpoint, requestedModel, clientTool, savings, speed, label: "STREAM USAGE", silent: true });
+    if (ttftAt && !interrupted) saveStreamSpeed({ provider, model, connectionId, usage, latency });
     sessionHandle?.usage(usage, { ttftAt });
     sessionHandle?.end({ ok: !interrupted });
     if (log?.line) log.line(reqTag, "📊", `${interrupted ? "INTERRUPTED · " : ""}${formatDoneLine({ usage, latency, speed })}`);

@@ -1,4 +1,5 @@
 import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
+import { recordRequestSpeed } from "@/lib/db/repos/requestSpeedRepo.js";
 import { COLORS } from "../../utils/stream.js";
 import { inferRequestedProvider } from "../../utils/clientDetector.js";
 import { canonicalizeUsage } from "../../utils/usageTracking.js";
@@ -178,4 +179,17 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
       ...(savings && typeof savings === "object" ? { savings } : {}),
     },
   }).catch(() => {});
+}
+
+/** Speed of a finished stream, never in the way of the answer. */
+export function saveStreamSpeed({ provider, model, connectionId, usage, latency }) {
+  const tokens = canonicalizeUsage(usage);
+  if (!tokens) return;
+  recordRequestSpeed({
+    provider, model, connectionId,
+    ttftMs: latency.ttft,
+    genMs: latency.total - latency.ttft,
+    outputTokens: tokens.completion_tokens,
+    contextTokens: tokens.prompt_tokens,
+  }).catch((error) => console.warn(`[Speed] not saved: ${error.message}`));
 }
