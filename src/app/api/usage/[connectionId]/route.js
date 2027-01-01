@@ -11,6 +11,8 @@ import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { evaluateUsageCapState, getLiveClaudeUtilization, mergeClaudeUsage, normalizeUsageCaps } from "open-sse/services/usageCaps.js";
 import "@/shared/services/claudeDiscordAlerts.js";
 import { codexUsageForDisplay } from "@/shared/services/codexDiscordAlerts.js";
+import { reportsUsage } from "open-sse/services/usage/compatible.js";
+import { withRunways } from "@/lib/runway.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -181,7 +183,7 @@ export async function GET(request, { params }) {
     const hasAgentsCap = isOpenAICompatibleProvider(connection.provider)
       && Number(connection.providerSpecificData?.maxAgents) > 0;
 
-    if (!isOAuth && !isApikeyEligible && !isLease && !hasAgentsCap) {
+    if (!isOAuth && !isApikeyEligible && !isLease && !hasAgentsCap && !reportsUsage(connection)) {
       return Response.json({ message: "Usage not available for this connection" });
     }
 
@@ -227,11 +229,11 @@ export async function GET(request, { params }) {
       const usageCaps = normalizeUsageCaps(connection.providerSpecificData?.usageCaps);
       const capUsage = mergeClaudeUsage(getLiveClaudeUtilization(connection.id), usage?.quotas);
       const usageCapState = evaluateUsageCapState(usageCaps, capUsage, Date.now());
-      return Response.json({ ...usage, usageCaps, usageCapState });
+      return Response.json(await withRunways(connection, { ...usage, usageCaps, usageCapState }));
     }
 
-    if (connection.provider === "codex") return Response.json(codexUsageForDisplay(connection.id, usage));
-    return Response.json(usage);
+    if (connection.provider === "codex") return Response.json(await withRunways(connection, codexUsageForDisplay(connection.id, usage)));
+    return Response.json(await withRunways(connection, usage));
   } catch (error) {
     const provider = connection?.provider ?? "unknown";
     console.warn(`[Usage] ${provider}: ${error.message}`);

@@ -5,6 +5,7 @@ import { getProviderConnections } from "@/lib/localDb";
 import { backfillCodexEmails } from "@/lib/oauth/providers";
 import { USAGE_APIKEY_PROVIDERS, USAGE_SUPPORTED_PROVIDERS, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
+import { reportsUsage } from "open-sse/services/usage/compatible.js";
 
 const SAFE_FIELDS = [
   "id", "provider", "authType", "name", "email", "displayName",
@@ -56,7 +57,7 @@ function isUsageEligible(connection) {
     USAGE_SUPPORTED_PROVIDERS.includes(connection.provider)
   )) return true;
   if (isOpenAICompatibleProvider(connection.provider) && Number(connection.providerSpecificData?.maxAgents) > 0) return true;
-  return false;
+  return reportsUsage(connection);
 }
 
 function parsePositiveInt(value, fallback) {
