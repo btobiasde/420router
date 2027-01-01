@@ -19,6 +19,7 @@ import { getKilocodeUsage } from "./usage/kilocode.js";
 import { getGrokCliUsage } from "./usage/grok-cli.js";
 import { getKimiUsage } from "./usage/kimi.js";
 import { getDeepseekUsage } from "./usage/deepseek.js";
+import { getCompatibleUsage } from "./usage/compatible.js";
 import { getOpenCodeGoUsage } from "./usage/opencode-go.js";
 import { getOpenCodeZenUsage } from "./usage/opencode-zen.js";
 import { getOneProviderUsage } from "./usage/oneprovider.js";
@@ -101,24 +102,20 @@ async function getQoderUsageFor(c) {
 
 
 // OpenAI-compatible nodes (e.g. OpenScale) can carry a per-account concurrency
-// cap in providerSpecificData.maxAgents (plan "agent slots"). The upstream has
-// no usage API for it, so the quota view shows the router's live in-flight
-// count against that cap.
-async function getOpenAICompatibleUsage(connection) {
+// cap in providerSpecificData.maxAgents (plan "agent slots"). No upstream reports
+// it, so the quota view shows the router's live in-flight count against that cap,
+// next to what the host reports itself.
+async function getOpenAICompatibleUsage(connection, proxyOptions) {
   const maxAgents = Number(connection.providerSpecificData?.maxAgents);
-  if (!Number.isFinite(maxAgents) || maxAgents <= 0) {
-    return { message: `Usage API not implemented for ${connection.provider}` };
-  }
+  const agents = Number.isFinite(maxAgents) && maxAgents > 0
+    ? { agents: { name: "Agents", used: getInFlightCount(connection.id), total: Math.floor(maxAgents), emptyMessage: "Live" } }
+    : null;
+  const reported = await getCompatibleUsage(connection, proxyOptions);
+  if (!agents && !reported) return { message: `Usage API not implemented for ${connection.provider}` };
   return {
     plan: connection.providerSpecificData?.nodeName || "OpenAI-compatible",
-    quotas: {
-      agents: {
-        name: "Agents",
-        used: getInFlightCount(connection.id),
-        total: Math.floor(maxAgents),
-        emptyMessage: "Live",
-      },
-    },
+    ...reported,
+    quotas: { ...reported?.quotas, ...agents },
   };
 }
 
@@ -130,7 +127,7 @@ export async function getUsageForProvider(connection, proxyOptions = null, optio
   };
 
   if (typeof provider === "string" && provider.startsWith("openai-compatible-")) {
-    return await getOpenAICompatibleUsage(connection);
+    return await getOpenAICompatibleUsage(connection, proxyOptions);
   }
 
   const handler = USAGE_HANDLERS[provider];

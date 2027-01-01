@@ -13,6 +13,7 @@ import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
 import { parseAnthropicRateLimit } from "../services/claudeRateLimit.js";
 import { hasProviderRefreshHandler, isUnrecoverableRefreshError } from "../services/tokenRefresh.js";
 import { refreshProviderCredentials } from "../services/oauthCredentialManager.js";
+import { deepRelayPlanResetMs } from "../services/usage/deeprelay.js";
 
 const OAUTH_BETA_FLAG = "oauth-2025-04-20";
 
@@ -109,6 +110,8 @@ export class DefaultExecutor extends BaseExecutor {
   // the router guessed a backoff and could lock a key that frees in seconds.
   parseError(response, bodyText) {
     const base = super.parseError(response, bodyText);
+    const planResetMs = this.provider?.startsWith?.("openai-compatible-") ? deepRelayPlanResetMs(response, bodyText) : null;
+    if (planResetMs) return { ...base, resetsAtMs: planResetMs, lockScope: "account" };
     if (this.provider !== "claude" && this.provider !== "anthropic" && !this.provider?.startsWith?.("anthropic-compatible-")) return base;
     const limit = parseAnthropicRateLimit(response.headers, response.status);
     if (!limit) return base;
