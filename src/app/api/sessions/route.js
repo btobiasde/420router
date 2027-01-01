@@ -34,6 +34,7 @@ function costOf(s) {
 const CACHE_MS = { active: 2000, all: 15 * 1000 };
 const DEFAULT_PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 200;
+const MAX_MIN_MESSAGES = 1000;
 const LARGE_CONTEXT_TOKENS = 400000;
 const NO_KEY = "none";
 const SEARCH_FIELDS = ["apiKeyName", "model", "clientTool", "id"];
@@ -132,6 +133,7 @@ function parseQuery(searchParams) {
   return {
     includeInactive: searchParams.get("inactive") === "1",
     runningOnly: searchParams.get("running") === "1",
+    minMessages: int("minMessages", 0, MAX_MIN_MESSAGES),
     key: searchParams.get("key") || null,
     search: (searchParams.get("q") || "").trim().toLowerCase(),
     sort: Object.hasOwn(SORT_VALUES, sort || "") ? sort : "lastSeen",
@@ -140,7 +142,8 @@ function parseQuery(searchParams) {
   };
 }
 
-function matches(s, { runningOnly, key, search }) {
+function matches(s, { runningOnly, minMessages, key, search }) {
+  if (minMessages && (s.messages || 0) < minMessages) return false;
   if (runningOnly && s.status !== "running") return false;
   if (key && (s.apiKeyId || NO_KEY) !== key) return false;
   return !search || SEARCH_FIELDS.some((f) => String(s[f] || "").toLowerCase().includes(search));
@@ -165,7 +168,7 @@ function targetLabel(instruction, list) {
   return s ? `${s.apiKeyName || "No key"} · ${s.clientTool || "api"}` : null;
 }
 
-// GET /api/sessions?inactive=1&running=1&key=&q=&sort=&page=&pageSize=
+// GET /api/sessions?inactive=1&running=1&minMessages=&key=&q=&sort=&page=&pageSize=
 export async function GET(request) {
   if (!(await requireAdmin())) {
     return NextResponse.json({ success: false, data: null, message: "Forbidden" }, { status: 403 });

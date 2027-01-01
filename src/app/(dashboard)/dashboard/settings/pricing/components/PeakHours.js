@@ -226,7 +226,7 @@ export function PeakHoursCard({ rows, names, now }) {
   return (
     <Card title="Peak hours" subtitle={`Your local time, ${getLocalTimezone().replaceAll("_", " ")}`} padding="none">
       {prices.length === 0 && (
-        <EmptyState icon="schedule" title="No time-based prices" description="Turn on Peak hours in the rates of a model to charge by time of day." />
+        <EmptyState icon="schedule" title="No time-based prices" description="Turn on Peak hours in a model's rates to charge by time of day." />
       )}
       <ul className="divide-y divide-w-8">
         {[...prices, ...PLAN_ENTRIES].map((entry) => {

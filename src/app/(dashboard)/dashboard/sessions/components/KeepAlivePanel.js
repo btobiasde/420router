@@ -1,8 +1,9 @@
 "use client";
 
+import RowMenu from "@/shared/components/RowMenu";
 import { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Card, Dropdown, EmptyState, Input, Skeleton, StatTile, Toggle } from "@/shared/components/ui";
+import { Button, Card, EmptyState, Input, Skeleton, StatTile, Toggle } from "@/shared/components/ui";
 import { formatCompact, formatDateTime, formatInt, formatTime } from "@/shared/utils/format";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
 import { useNotificationStore } from "@/store/notificationStore";
@@ -430,55 +431,17 @@ function ResultLabel({ result, message }) {
 }
 
 function ConversationMenu({ c, busy, onAction }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef(null);
   const pending = typeof busy === "string" && busy.endsWith(`:${c.key}`);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (event) => {
-      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
-    };
-    const onKey = (event) => { if (event.key === "Escape") setOpen(false); };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  const choose = (tag, body) => {
-    setOpen(false);
-    onAction(tag, body);
-  };
-
   return (
-    <span ref={rootRef} className="relative inline-flex">
-      <Button
-        size="icon"
-        variant="ghost"
-        icon="more_horiz"
-        aria-label={`Actions for ${c.apiKeyName || "conversation"}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        loading={pending}
-        onClick={() => setOpen((v) => !v)}
-      />
-      <Dropdown open={open} align="right">
-        <Dropdown.Item onClick={() => choose(`ping:${c.key}`, { action: "ping", key: c.key })}>
-          Ping now
-        </Dropdown.Item>
-        {KEEP_WARM_HOURS.map((hours) => (
-          <Dropdown.Item key={hours} onClick={() => choose(`warm:${c.key}`, { action: "keepWarm", key: c.key, hours })}>
-            {`Keep warm for ${hours} hours`}
-          </Dropdown.Item>
-        ))}
-        <Dropdown.Item danger={!c.stopped} onClick={() => choose(`stop:${c.key}`, { action: "stop", key: c.key, stopped: !c.stopped })}>
-          {c.stopped ? "Allow pings" : "Stop pings"}
-        </Dropdown.Item>
-      </Dropdown>
-    </span>
+    <RowMenu
+      label={`Actions for ${c.apiKeyName || "conversation"}`}
+      disabled={pending}
+      items={[
+        { label: "Ping now", icon: "send", onClick: () => onAction(`ping:${c.key}`, { action: "ping", key: c.key }) },
+        ...KEEP_WARM_HOURS.map((hours) => ({ label: `Keep warm for ${hours} hours`, icon: "schedule", onClick: () => onAction(`warm:${c.key}`, { action: "keepWarm", key: c.key, hours }) })),
+        { label: c.stopped ? "Allow pings" : "Stop pings", icon: c.stopped ? "play_arrow" : "stop", danger: !c.stopped, onClick: () => onAction(`stop:${c.key}`, { action: "stop", key: c.key, stopped: !c.stopped }) },
+      ]}
+    />
   );
 }
 

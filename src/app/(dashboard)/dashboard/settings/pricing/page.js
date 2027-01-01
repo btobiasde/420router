@@ -1,12 +1,12 @@
 "use client";
 
+import RowMenu from "@/shared/components/RowMenu";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Card,
   Button,
   Badge,
   Drawer,
-  Dropdown,
   EmptyState,
   Input,
   Pagination,
@@ -75,7 +75,6 @@ export default function PricingSettingsPage() {
   const [sortKey, setSortKey] = useState("provider");
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
-  const [openMenu, setOpenMenu] = useState(null);
   const [showHelp, setShowHelp] = useState(false);
   const [edit, setEdit] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -182,7 +181,6 @@ export default function PricingSettingsPage() {
   };
 
   const openEdit = (row) => {
-    setOpenMenu(null);
     setEditError("");
     setEdit({
       provider: row.provider,
@@ -284,7 +282,7 @@ export default function PricingSettingsPage() {
     <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
       <PageHeader
         title="Pricing"
-        description="Rates per 1M tokens for cost tracking and calculations"
+        description="Prices per 1M tokens, used for cost calculations."
         count={loading ? undefined : formatInt(rows.length)}
         actions={
           <>
@@ -387,7 +385,7 @@ export default function PricingSettingsPage() {
           <EmptyState
             icon="sell"
             title="No pricing data"
-            description="No model rates are available right now. Reload the page or add custom rates."
+            description="No prices available right now. Reload the page or add your own."
             actionLabel="Retry"
             onAction={loadPricing}
           />
@@ -444,34 +442,14 @@ export default function PricingSettingsPage() {
                       </td>
                       {["input", "output", "cached", "cache_creation"].map((field) => <RateCell key={field} row={row} field={field} now={now} />)}
                       <td className="text-right">
-                        <div className="relative inline-block">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            icon="more_horiz"
-                            aria-label={`Actions for ${row.provider} ${row.model}`}
-                            aria-haspopup="menu"
-                            aria-expanded={openMenu === `${row.provider}:${row.model}`}
-                            onClick={() => setOpenMenu((cur) => (cur === `${row.provider}:${row.model}` ? null : `${row.provider}:${row.model}`))}
-                          />
-                          <Dropdown open={openMenu === `${row.provider}:${row.model}`} align="right">
-                            <Dropdown.Item onClick={() => openEdit(row)}>Edit rates</Dropdown.Item>
-                            <Dropdown.Item
-                              onClick={() => { copy(row.model, "pricing-model"); setOpenMenu(null); }}
-                            >
-                              Copy model id
-                            </Dropdown.Item>
-                            {row.custom && (
-                              <Dropdown.Item
-                                danger
-                                onClick={() => { setOpenMenu(null); setResetTarget(row); }}
-                              >
-                                Reset to default
-                              </Dropdown.Item>
-                            )}
-                          </Dropdown>
-                        </div>
+                        <RowMenu
+                          label={`Actions for ${row.provider} ${row.model}`}
+                          items={[
+                            { label: "Edit rates", icon: "edit", onClick: () => openEdit(row) },
+                            { label: "Copy model id", icon: "content_copy", onClick: () => copy(row.model, "pricing-model") },
+                            row.custom && { label: "Reset to default", icon: "restart_alt", onClick: () => setResetTarget(row), danger: true },
+                          ]}
+                        />
                       </td>
                     </tr>
                   ))}

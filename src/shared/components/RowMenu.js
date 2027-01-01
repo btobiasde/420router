@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import Button from "./Button";
@@ -23,9 +23,14 @@ export default function RowMenu({ label, items, disabled = false, className }) {
     if (restoreFocus) triggerRef.current?.focus();
   };
 
-  const openMenu = () => {
-    const rect = triggerRef.current.getBoundingClientRect();
-    const height = entries.length * ITEM_HEIGHT + MENU_PADDING;
+  const count = entries.length;
+  const place = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect || rect.bottom < 0 || rect.top > window.innerHeight) {
+      setPosition(null);
+      return;
+    }
+    const height = count * ITEM_HEIGHT + MENU_PADDING;
     const below = window.innerHeight - rect.bottom - MARGIN;
     const above = rect.top - MARGIN;
     const flip = below < height && above > below;
@@ -34,7 +39,7 @@ export default function RowMenu({ label, items, disabled = false, className }) {
       maxHeight: Math.max(ITEM_HEIGHT * 2, flip ? above : below),
       ...(flip ? { bottom: window.innerHeight - rect.top + GAP } : { top: rect.bottom + GAP }),
     });
-  };
+  }, [count]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -44,7 +49,7 @@ export default function RowMenu({ label, items, disabled = false, className }) {
       setPosition(null);
     };
     const onScroll = (event) => {
-      if (!menuRef.current?.contains(event.target)) setPosition(null);
+      if (!menuRef.current?.contains(event.target)) place();
     };
     const onResize = () => setPosition(null);
     document.addEventListener("mousedown", onPointer);
@@ -55,7 +60,7 @@ export default function RowMenu({ label, items, disabled = false, className }) {
       document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [open]);
+  }, [open, place]);
 
   const onKeyDown = (event) => {
     if (event.key === "Escape" || event.key === "Tab") {
@@ -83,7 +88,7 @@ export default function RowMenu({ label, items, disabled = false, className }) {
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => (open ? close() : openMenu())}
+        onClick={() => (open ? close() : place())}
         className={className}
       />
       {open && createPortal(

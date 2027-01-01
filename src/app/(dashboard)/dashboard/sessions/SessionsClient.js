@@ -1,8 +1,8 @@
 "use client";
 
+import RowMenu from "@/shared/components/RowMenu";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { Badge, Button, Card, Dropdown, Input, Modal, PageHeader, Pagination, SegmentedControl, Select, Skeleton, StatTile, Tooltip } from "@/shared/components/ui";
+import { Badge, Button, Card, Input, Modal, PageHeader, Pagination, SegmentedControl, Select, Skeleton, StatTile, Tooltip } from "@/shared/components/ui";
 import { fmtPct, fmtRelative, fmtTokens, fmtUsd } from "../insights/format";
 import { peekJson, primeJson } from "@/shared/services/clientFetchCache";
 import useVisiblePolling from "@/shared/hooks/useVisiblePolling";
@@ -13,12 +13,12 @@ import { TONE_CLASS, fmtMs, fmtTps, verdict } from "./speed";
 
 const REFRESH_MS = 5000;
 const SEARCH_DEBOUNCE_MS = 250;
-const DEFAULT_VIEW_URL = "/api/sessions?sort=lastSeen&page=1&pageSize=25";
+const DEFAULT_VIEW_URL = "/api/sessions?minMessages=3&sort=lastSeen&page=1&pageSize=20";
 const LARGE_CONTEXT = 400000;
 const ALL = "__all__";
 const BROADCAST = "*";
 const MAX_MESSAGE = 4000;
-const PAGE_SIZES = [10, 25, 50];
+const PAGE_SIZES = [10, 20, 50];
 const LIVE_SLOTS_MIN = 8;
 const ACCOUNT_POPOVER_VIEWPORT_MARGIN = 8;
 
@@ -27,6 +27,13 @@ const STATUS_FILTERS = [
   { value: "running", label: "Running" },
   { value: "all", label: "Last 7 days" },
 ];
+
+const SCOPE_FILTERS = [
+  { value: "conversations", label: "Conversations" },
+  { value: "all", label: "All" },
+];
+
+const MIN_CONVERSATION_MESSAGES = 3;
 
 const STATUS_BADGE = {
   running: { label: "Running", variant: "success" },
@@ -41,6 +48,7 @@ export default function SessionsClient() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!data);
   const [statusFilter, setStatusFilter] = useState("active");
+  const [scope, setScope] = useState("conversations");
   const [keyFilter, setKeyFilter] = useState(ALL);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
@@ -60,13 +68,14 @@ export default function SessionsClient() {
     const params = new URLSearchParams();
     if (statusFilter === "all") params.set("inactive", "1");
     if (statusFilter === "running") params.set("running", "1");
+    if (scope === "conversations") params.set("minMessages", String(MIN_CONVERSATION_MESSAGES));
     if (keyFilter !== ALL) params.set("key", keyFilter);
     if (search) params.set("q", search);
     params.set("sort", sort);
     params.set("page", String(page));
     params.set("pageSize", String(pageSize));
     return `/api/sessions?${params}`;
-  }, [statusFilter, keyFilter, search, sort, page, pageSize]);
+  }, [statusFilter, scope, keyFilter, search, sort, page, pageSize]);
 
   const load = useCallback(async () => {
     const id = ++latestRequest.current;
@@ -101,8 +110,8 @@ export default function SessionsClient() {
   const header = (
     <PageHeader
       title="Sessions"
-      description="Live per-conversation metrics: context size, speed, cost and operator messages"
-      count={data ? activeCount : undefined}
+      description="Every chat and agent that uses the router: account, context size, speed and cost."
+      count={data ? totalItems : undefined}
       actions={
         <Button icon="campaign" onClick={() => setCompose({ target: BROADCAST })}>
           Message all
@@ -147,24 +156,22 @@ export default function SessionsClient() {
     <div className="flex min-w-0 flex-col gap-4 px-1 sm:gap-6 sm:px-0">
       {header}
       <div className="grid grid-cols-1 gap-px border border-w-10 bg-w-10 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Active sessions" value={activeCount} subtitle="Not inactive" className="min-w-0" />
-        <StatTile label="Running now" value={running} subtitle={`${Math.max(activeCount - running, 0)} idle`} active={running > 0} className="min-w-0">
-          <LiveSlots running={running} />
-        </StatTile>
-        <StatTile label="Context over 400K" value={large} subtitle="Large context sessions" className="min-w-0" />
-        <StatTile label="Open messages" value={openInstructions.length} subtitle="Pending instructions" className="min-w-0" />
+        <StatTile label="Active sessions" value={activeCount} subtitle="Used in the last hour" className="min-w-0" />
+        <StatTile label="Running now" value={running} subtitle={`${Math.max(activeCount - running, 0)} idle`} active={running > 0} className="min-w-0" />
+        <StatTile label="Context over 400K" value={large} subtitle="Large and slow to restart" className="min-w-0" />
+        <StatTile label="Your messages" value={openInstructions.length} subtitle="Waiting for delivery" className="min-w-0" />
       </div>
 
-      <Link
-        href="/dashboard/live"
-        className="inline-flex items-center gap-1 self-start text-xs font-medium text-muted transition-[background-color,border-color,color,opacity] duration-150 ease-terminal hover:text-w-90"
-      >
-        <span className="material-symbols-outlined text-[14px]" aria-hidden="true">monitoring</span>
-        Router speed and health in Live
-      </Link>
-
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <SegmentedControl options={STATUS_FILTERS} value={statusFilter} onChange={changeFilter(setStatusFilter)} className="w-full sm:w-auto" />
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+          <div role="group" aria-label="Session status">
+            <SegmentedControl options={STATUS_FILTERS} value={statusFilter} onChange={changeFilter(setStatusFilter)} className="w-full sm:w-auto" />
+          </div>
+          <div role="group" aria-label="Session scope">
+            <SegmentedControl options={SCOPE_FILTERS} value={scope} onChange={changeFilter(setScope)} className="w-full sm:w-auto" />
+          </div>
+          <span className="text-[11px] text-muted">Conversations show sessions with 3 or more messages.</span>
+        </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] lg:w-[720px]">
           <Input aria-label="Search sessions" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search key, model, client" inputClassName="text-xs" />
           <Select aria-label="Filter by key" options={keyOptions} value={keyFilter} onChange={(e) => changeFilter(setKeyFilter)(e.target.value)} />
@@ -184,8 +191,6 @@ export default function SessionsClient() {
         </div>
       </div>
 
-      <KeepAlivePanel keys={data?.keys} />
-
       {error && (
         <Card className="flex items-center justify-between gap-3 border-danger/30 bg-danger-soft p-3 text-sm" role="alert">
           <span className="text-danger">{error}</span>
@@ -195,8 +200,8 @@ export default function SessionsClient() {
 
       {loading && !data ? null : (
         <Card className="min-w-0 overflow-hidden p-0">
-          {totalItems === 0 ? (
-            <EmptyState filtered={(data?.totals?.sessions ?? 0) > 0} />
+          {totalItems === 0 || sessions.length === 0 ? (
+            <EmptyState filtered={(data?.totals?.sessions ?? 0) > 0} scope={scope} />
           ) : (
             <>
               <div className="overflow-x-auto">
@@ -204,7 +209,7 @@ export default function SessionsClient() {
                   <thead>
                     <tr>
                       <th>Status</th>
-                      <th>Key / client</th>
+                      <th>Key and client</th>
                       <th>Model</th>
                       <th className="text-right">Context</th>
                       <th className="text-right">Requests</th>
@@ -235,6 +240,8 @@ export default function SessionsClient() {
         </Card>
       )}
 
+      <KeepAlivePanel keys={data?.keys} />
+
       <InstructionsPanel instructions={data?.instructions || []} onChanged={load} />
 
       <p className="text-[11px] text-muted">
@@ -248,40 +255,12 @@ export default function SessionsClient() {
   );
 }
 
-function LiveSlots({ running }) {
-  const filled = Math.max(running || 0, 0);
-  const count = Math.max(filled, LIVE_SLOTS_MIN);
-  return (
-    <div className="mt-2 flex flex-wrap items-end gap-0.5" aria-hidden="true">
-      {Array.from({ length: count }, (_, i) => (
-        <span
-          key={i}
-          className={`h-[30px] w-[14px] border ${i < filled ? "border-highlight bg-highlight" : "border-w-24"}`}
-        />
-      ))}
-    </div>
-  );
-}
-
 function SessionRow({ s, instructions, onMessage, onOpen }) {
   const st = STATUS_BADGE[s.status] || STATUS_BADGE.idle;
+  const currentAccount = (s.accounts || []).find((a) => a.current) || (s.accounts || [])[0] || null;
+  const accountName = currentAccount?.name || null;
   const pending = instructions.filter((i) => i.target === s.id && !i.cancelledAt && !i.deliveredTo?.[s.id]).length;
   const delivered = instructions.filter((i) => i.deliveredTo?.[s.id] != null).length;
-  const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const onDown = (event) => {
-      if (event.target.closest && event.target.closest(`[data-session-menu="${s.id}"]`)) return;
-      setMenuOpen(false);
-    };
-    const onKey = (event) => { if (event.key === "Escape") setMenuOpen(false); };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen, s.id]);
   const messagesWaiting = pending > 0 ? `${pending} message${pending === 1 ? "" : "s"} waiting` : delivered > 0 ? `${delivered} message${delivered === 1 ? "" : "s"} sent` : null;
   const rewriteSummary = summarizeRewriteCauses(s.rewriteCauses);
 
@@ -294,6 +273,7 @@ function SessionRow({ s, instructions, onMessage, onOpen }) {
         <div className="flex min-w-0 flex-col">
           <button type="button" onClick={onOpen} className="truncate text-left text-xs font-medium text-w-90 hover:text-foreground hover:underline" title="Show timings of this session">{s.apiKeyName || "No key"}</button>
           <span className="text-[11px] text-muted">{s.clientTool || "api"} · {s.messages} messages</span>
+          {accountName ? <span className="truncate text-[11px] text-muted" title={`Account ${accountName}`}>{accountName}</span> : null}
         </div>
       </td>
       <td className="px-3 py-2.5">
@@ -340,27 +320,13 @@ function SessionRow({ s, instructions, onMessage, onOpen }) {
           {messagesWaiting ? (
             <span className="hidden whitespace-nowrap text-[11px] text-muted sm:inline" title="Messages waiting or sent to this session">{messagesWaiting}</span>
           ) : null}
-          <span className="relative inline-flex" data-session-menu={s.id}>
-            <Button
-              size="icon"
-              variant="ghost"
-              icon="more_horiz"
-              aria-label={`Actions for session of ${s.apiKeyName || "unknown key"}`}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((value) => !value)}
-            />
-            <Dropdown open={menuOpen} align="right">
-              <Dropdown.Item onClick={() => { setMenuOpen(false); onMessage(); }}>
-                <span aria-hidden="true" className="material-symbols-outlined text-[14px] text-icon">chat</span>
-                Send message
-              </Dropdown.Item>
-              <Dropdown.Item onClick={() => { setMenuOpen(false); onOpen(); }}>
-                <span aria-hidden="true" className="material-symbols-outlined text-[14px] text-icon">speed</span>
-                Show timings
-              </Dropdown.Item>
-            </Dropdown>
-          </span>
+          <RowMenu
+            label={`Actions for session of ${s.apiKeyName || "unknown key"}`}
+            items={[
+              { label: "Send message", icon: "chat", onClick: onMessage },
+              { label: "Show timings", icon: "speed", onClick: onOpen },
+            ]}
+          />
         </div>
       </td>
     </tr>
@@ -453,27 +419,32 @@ function SpeedCell({ s, onOpen }) {
       type="button"
       onClick={onOpen}
       className="flex w-full flex-col items-end whitespace-nowrap hover:underline"
-      title={`Router p50 ${fmtMs(s.speed.routerP50)} · First token p50 ${fmtMs(s.speed.ttftP50)} · Output p50 ${fmtTps(s.speed.tpsP50)}. Click for details.`}
+      title={`Router p50 ${fmtMs(s.speed.routerP50)} · Start p50 ${fmtMs(s.speed.ttftP50)} · Speed p50 ${fmtTps(s.speed.tpsP50)}. Click for details.`}
     >
       <span className="text-w-90">
         {tps}
         <span className="text-[11px] font-normal text-muted"> tok/s</span>
       </span>
-      <span className="text-[11px] text-muted">TTFT {fmtMs(s.speed.ttftP50)}</span>
+      <span className="text-[11px] text-muted">Start {fmtMs(s.speed.ttftP50)}</span>
       {v && v.tone !== "success" && <span className={`text-[11px] ${TONE_CLASS[v.tone]}`}>{v.label}</span>}
     </button>
   );
 }
 
-function EmptyState({ filtered }) {
+function EmptyState({ filtered, scope }) {
+  const hiddenByScope = scope === "conversations";
   return (
     <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
       <span className="material-symbols-outlined text-[32px] text-icon" aria-hidden="true">forum</span>
-      <span className="text-sm font-medium text-w-90">{filtered ? "No session matches the filters" : "No sessions yet"}</span>
+      <span className="text-sm font-medium text-w-90">
+        {hiddenByScope ? "No conversation matches" : filtered ? "No session matches the filters" : "No sessions yet"}
+      </span>
       <span className="max-w-md text-xs text-muted">
-        {filtered
-          ? "Clear the search or pick another key or status."
-          : "Sessions appear as soon as a client sends a request through the router. Each chat or CLI conversation is one session."}
+        {hiddenByScope
+          ? "Conversations hide sessions with fewer than 3 messages. Switch to All to see those too."
+          : filtered
+            ? "Clear the search or pick another key or status."
+            : "Sessions appear as soon as a client sends a request through the router. Each chat or CLI conversation is one session."}
       </span>
     </div>
   );

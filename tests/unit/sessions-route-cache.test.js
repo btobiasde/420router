@@ -48,6 +48,14 @@ describe("/api/sessions cache", () => {
     expect(getProviderNodes).toHaveBeenCalledTimes(1);
   });
 
+  it("filters short helper sessions before it counts pages", async () => {
+    listSessions.mockReturnValue([{ ...session("title", now), messages: 1 }, { ...session("chat", now - 1), messages: 12 }, session("unknown", now - 2)]);
+    const { data } = await get("http://x/api/sessions?minMessages=3&pageSize=1");
+    expect(data.sessions.map((s) => s.id)).toEqual(["chat"]);
+    expect(data.pagination.total).toBe(1);
+    expect((await get("http://x/api/sessions?minMessages=-1")).data.pagination.total).toBe(3);
+  });
+
   it("caches active and all-sessions views separately", async () => {
     listSessions.mockReturnValue([session("a", now)]);
     await get();
