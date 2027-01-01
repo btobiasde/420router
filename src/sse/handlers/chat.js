@@ -48,6 +48,9 @@ import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../s
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { acquireAgentSlot, AGENT_SLOT_WAIT_MS, AGENT_LIMIT_RETRY_AFTER_S } from "../services/agentSlots.js";
 import { parseSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
+import { lowerCap } from "open-sse/services/effortCap.js";
+import { limitRuleFor } from "@/lib/limitRules.js";
+import { ruleId } from "@/shared/utils/limitRuleModel.js";
 
 /**
  * A lock from a 401/403 is an auth failure, not a rate limit: answering 429
@@ -449,6 +452,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               keyPrompt: options.keyPrompt,
               liveSession: options.liveSession,
               clientRequestedModel: options.clientRequestedModel,
+              limitRules: options.limitRules,
               fastMode: comboFast,
             });
           },
@@ -472,6 +476,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         keyPrompt: options.keyPrompt,
         liveSession: options.liveSession,
         clientRequestedModel: options.clientRequestedModel,
+        limitRules: options.limitRules,
         fastMode: comboFast,
         ...step,
       });
@@ -504,6 +509,15 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+  // Rules of the Limits page: another target, a lower effort, or both.
+  const limitRule = await limitRuleFor(provider, model, options.limitRules);
+  const maxEffort = lowerCap(options.maxEffort, limitRule?.maxEffort);
+  if (limitRule?.to) {
+    log.info("ROUTING", `limit rule: ${provider}/${model} → ${limitRule.to}${maxEffort ? ` (effort up to ${maxEffort})` : ""}`);
+    return handleSingleModelChat(body, limitRule.to, clientRawRequest, request, apiKey, fallbackDepth, {
+      ...options, accounts: null, maxEffort, limitRules: [...(options.limitRules || []), ruleId(provider, model)],
+    });
+  }
   // Spend limits: provider/model-scoped rules and blocked models need the
   // resolved target. Combo members run through here one by one, so a blocked
   // member falls through to the next member like any other member error.
@@ -667,7 +681,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         requestedModel: options.clientRequestedModel || body.model || modelStr,
         fastMode: options.fastMode === true,
         apiKeyThinking: options.apiKeyThinking,
-        maxEffort: options.maxEffort || null,
+        maxEffort: maxEffort || null,
         keyPrompt: options.keyPrompt,
         liveSession: options.liveSession,
         clientSignal: request?.signal || null,
